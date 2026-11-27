@@ -58,9 +58,11 @@ clearly distinguish received/paid cash from accrual figures.
 
 ### FR-02 Customers
 
-Create, view, edit, search and deactivate customer records. Store
-name/company name, CPF/CNPJ where applicable, email, telephone,
-WhatsApp, address, registration date, status and notes.
+Create, view, edit, search and deactivate customer records using the
+collaborator profile: full name, unique validated CPF, RG, contact
+telephone, Google Drive email, CEP, street, address number, optional
+complement, neighborhood, city, Brazilian UF, optional CTF registration
+and optional Criatório UUID association.
 
 Show customer sales, payments, outstanding balances, negotiations and a
 chronological history.
@@ -72,6 +74,20 @@ cost, sale price, status and applicable stock settings.
 
 For physical products, support stock quantity, minimum stock and stock
 movement history. Services should not require inventory quantities.
+
+Product and service fields may differ by item type:
+
+- Product fields: `code`, `description`, `ncm`, `cst_csosn`, `cfop`,
+  `unit`, `quantity`, `unit_price`, `total_price`, `discount`,
+  `icms_base`, `icms_value`, and `ipi_value`.
+- Service fields: `code`, `description`, `quantity`, `unit_price`,
+  `total_price`, `issqn_base`, and `issqn_value`.
+
+Fiscal codes must use string types to preserve leading zeros. Monetary
+amounts and quantities must use exact decimal representations. Set
+unavailable or non-applicable fields to null. Extract each product or
+service as a separate line item and preserve the original invoice
+description.
 
 ### FR-04 Sales
 
@@ -206,7 +222,31 @@ Use `pt-BR`, `BRL`, `DD/MM/YYYY` and `America/Sao_Paulo`. Store
 timestamps consistently (prefer UTC in the database) and convert for
 display.
 
-## 5. Acceptance criteria
+## 5. Domain glossary
+
+- **Sale:** A commercial record of goods or services provided to a
+  customer, including its line items, quantities, prices, discounts and
+  terms. A sale is not itself proof that money was received.
+- **Receivable:** An amount owed by a customer to the company, created
+  from a sale or an explicitly permitted manual entry. It tracks the
+  amount due, due date, outstanding balance and settlement status.
+- **Payable:** An amount the company owes to a supplier or other
+  creditor, with a due date and outstanding balance. A payable is an
+  obligation and is distinct from the expense classification and the
+  payment that settles it.
+- **Expense:** A business cost recorded with its classification and
+  recognition date or period. Recording an expense does not by itself
+  mean that cash has been paid.
+- **Payment:** A recorded transfer of money, either received by the
+  company or disbursed by it. Payments are separate from receivables and
+  payables and may be allocated to one or more obligations; partial
+  payments are supported.
+- **Cash movement:** An actual cash inflow or outflow recorded on the
+  date money is received or disbursed. Net cash movement for a period is
+  its cash inflows minus its cash outflows; it is not the same as profit
+  or an accrual-basis operating result.
+
+## 6. Acceptance criteria
 
 A feature is accepted only when: 1. The UI workflow is functional. 2.
 Backend validation and authorization are enforced. 3. Data persists

@@ -1,28 +1,39 @@
 package br.com.financial.shared.config;
 
+import br.com.financial.auth.AuthRateLimitInterceptor;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * Allows the configured frontend origins to call the versioned API from the browser.
  *
- * <p>Origins are explicit (no wildcard) and come from {@code APP_CORS_ALLOWED_ORIGINS}. This will
- * move into the Spring Security configuration when authentication is added.
+ * <p>Origins are explicit (no wildcard) and come from {@code APP_CORS_ALLOWED_ORIGINS}. Spring
+ * Security uses this MVC CORS policy for preflight requests.
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
 
   private final List<String> allowedOrigins;
+  private final AuthRateLimitInterceptor authRateLimitInterceptor;
 
-  public WebConfig(@Value("${app.cors.allowed-origins}") List<String> allowedOrigins) {
+  public WebConfig(
+      @Value("${app.cors.allowed-origins}") List<String> allowedOrigins,
+      AuthRateLimitInterceptor authRateLimitInterceptor) {
     this.allowedOrigins =
         allowedOrigins.stream()
             .map(s -> s == null ? "" : s.trim())
             .filter(s -> !s.isEmpty())
             .toList();
+    this.authRateLimitInterceptor = authRateLimitInterceptor;
+  }
+
+  @Override
+  public void addInterceptors(InterceptorRegistry registry) {
+    registry.addInterceptor(authRateLimitInterceptor).addPathPatterns("/api/v1/auth/**");
   }
 
   @Override

@@ -49,7 +49,17 @@ Copy-Item frontend\.env.example frontend\.env.local
 ```
 
 Edit `.env` and set local-only values. `POSTGRES_PASSWORD` and
-`DB_PASSWORD` must match. Do not use production credentials.
+`DB_PASSWORD` must match. Replace `APP_AUTH_JWT_SECRET` with a
+Base64-encoded random key of at least 32 bytes; generate one with
+`openssl rand -base64 32`, or in Windows PowerShell:
+
+```powershell
+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+```
+
+Do not use production credentials locally. In production, inject database
+and signing secrets through the deployment environment or a secret manager;
+never commit them to source control.
 
 | Variable | Used by | Purpose |
 | --- | --- | --- |
@@ -58,6 +68,7 @@ Edit `.env` and set local-only values. `POSTGRES_PASSWORD` and
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Backend | JDBC connection |
 | `SERVER_PORT` | Backend | HTTP port (default `8080`) |
 | `APP_CORS_ALLOWED_ORIGINS` | Backend | Browser origins allowed to call `/api/**` |
+| `APP_AUTH_JWT_SECRET` | Backend | Required Base64 signing key (at least 32 random bytes) |
 | `NEXT_PUBLIC_API_URL` | Frontend (`frontend/.env.local`) | Backend API base URL |
 
 How configuration is loaded:

@@ -11,7 +11,46 @@ Modules should communicate through explicit service interfaces and
 domain-level operations. Avoid direct access to another module's
 repositories where a service API is appropriate.
 
-## 2. Logical architecture
+The architecture decisions are recorded in [the ADR set](./adr/):
+[0001: modular monolith](./adr/0001-modular-monolith.md),
+[0002: PostgreSQL and Flyway](./adr/0002-postgresql-and-flyway.md),
+[0003: payment and allocation model](./adr/0003-payment-and-allocation-model.md),
+[0004: inventory quantity tracking](./adr/0004-inventory-quantity-tracking.md),
+and [0005: cash and accrual reporting](./adr/0005-cash-and-accrual-reporting.md).
+
+## 2. System context
+
+The diagram shows the MVP system boundary and its external actors and
+services. Users access the application through a browser; the backend
+owns authorization and business rules. Email and WhatsApp are outbound
+providers, while PostgreSQL and file storage are infrastructure
+dependencies.
+
+```mermaid
+flowchart LR
+    Admin[Administrator]
+    Finance[Financial manager]
+    Sales[Sales manager]
+    Employee[Employee]
+    Browser[Web browser]
+    System[Financial Management System]
+    DB[(PostgreSQL)]
+    Files[(File storage)]
+    Email[Email provider]
+    WhatsApp[WhatsApp Business Cloud API]
+
+    Admin --> Browser
+    Finance --> Browser
+    Sales --> Browser
+    Employee --> Browser
+    Browser <-->|HTTPS / JSON| System
+    System <-->|Read and write business data| DB
+    System <-->|Store and retrieve attachments and generated documents| Files
+    System -->|Payment reminders| Email
+    System -->|Payment reminders| WhatsApp
+```
+
+## 3. Logical architecture
 
 ``` text
 Browser / Mobile browser
@@ -45,7 +84,7 @@ PostgreSQL database
                          +---- WhatsApp Business Cloud API
 ```
 
-## 3. Technology choices
+## 4. Technology choices
 
 ### Frontend
 
@@ -85,7 +124,7 @@ PostgreSQL database
 Pin compatible dependency versions when initializing the repository; do
 not assume that every library's latest release is mutually compatible.
 
-## 4. Single-company model
+## 5. Single-company model
 
 The initial application serves one company. Store company identity and
 configuration in a `company` record, and associate company-owned
@@ -100,45 +139,53 @@ If multi-tenancy is added later, it requires a separate security and
 data-isolation design review. Adding a `company_id` column alone does
 not make an application safely multi-tenant.
 
-## 5. Backend module boundaries
+## 6. Backend module boundaries
 
-Suggested packages:
+Suggested packages, aligned with the existing `br.com.financial`
+root package and the feature-oriented packages already used for
+`auth`, `user`, and `account`:
 
 ``` text
-com.financesystem
-├── config
-├── security
-├── authentication
+br.com.financial
+├── auth
+├── user
 ├── company
-├── users
-├── customers
-├── products
+├── customer
+├── supplier
+├── product
 ├── inventory
-├── sales
-├── finance
-│   ├── receivables
-│   ├── payables
-│   ├── payments
-│   └── expenses
+├── sale
+├── receivable
+├── payable
+├── expense
+├── payment
+├── account                 # existing foundation; map to a domain owner before expansion
+├── transaction             # existing foundation; map to a domain owner before expansion
+├── shared                  # configuration, exceptions, health, pagination
 ├── payroll
-├── negotiations
-├── notifications
-├── reports
-├── audit
-└── common
+├── negotiation
+├── notification
+├── report
+└── audit
 ```
 
-Each module may contain: - `controller`: HTTP endpoints and
-request/response mapping. - `service`: business use cases and
-transaction boundaries. - `repository`: persistence interfaces. -
-`entity`: persistence model. - `dto`: request and response objects. -
-`mapper`: entity/DTO mapping. - `validation`: module-specific
-validation.
+Keep each business feature as a package under `br.com.financial`.
+Place its controllers, services, repositories, persistence models,
+request/response types, mappers, and validation alongside one another;
+introduce subpackages only when a feature's size warrants them. Services
+own business rules and transaction boundaries. A module must not access
+another module's repositories directly; use an explicit service
+operation instead.
 
 Controllers must not contain business logic. Do not return JPA entities
 directly from public APIs.
 
-## 6. Frontend module boundaries
+The `account` and `transaction` packages are present in the current
+foundation. Their ownership and relationship to the planned finance
+modules must be resolved before extending them; do not silently create
+duplicate account or transaction concepts.
+
+## 7. Frontend module boundaries
 
 ``` text
 frontend/
@@ -167,7 +214,7 @@ Keep presentation components reusable and feature-specific logic within
 its feature. Enforce authorization on the backend even when the frontend
 hides unavailable navigation items.
 
-## 7. Financial transaction boundaries
+## 8. Financial transaction boundaries
 
 Financial operations must be atomic. For example, converting a sale into
 receivables should either create all required records or create none.
@@ -183,7 +230,7 @@ payment registration and external callbacks.
 Never derive the authoritative balance from a client-submitted total.
 Recalculate on the backend using persisted records.
 
-## 8. Background processing
+## 9. Background processing
 
 Notifications and scheduled work must not block HTTP requests.
 
@@ -197,7 +244,7 @@ next-attempt time. - Use bounded retries with exponential backoff. -
 Make handlers idempotent. - Record provider message IDs and delivery
 outcomes. - Provide a way to inspect and retry failed jobs safely.
 
-## 9. File and document storage
+## 10. File and document storage
 
 Use a storage abstraction for negotiation attachments, receipts and
 generated PDFs. Local filesystem storage may be used for development;
@@ -210,7 +257,7 @@ Creation timestamp.
 Validate file type and size, generate storage names server-side, and do
 not trust client-provided paths.
 
-## 10. Security architecture
+## 11. Security architecture
 
 -   Spring Security must protect every non-public endpoint.
 -   Use password hashing (BCrypt or Argon2).
@@ -225,7 +272,7 @@ not trust client-provided paths.
 -   Keep secrets out of Git and logs.
 -   Audit sensitive financial and administrative operations.
 
-## 11. Future SaaS expansion
+## 12. Future SaaS expansion
 
 Future multi-tenant support is explicitly outside the initial scope.
 Before adding it, define: - Tenant identity and resolution. -

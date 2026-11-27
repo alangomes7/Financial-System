@@ -1,5 +1,7 @@
 package br.com.financial.shared.exceptions;
 
+import br.com.financial.auth.InvalidCredentialsException;
+import br.com.financial.auth.RateLimitExceededException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.HashMap;
 import java.util.Map;
@@ -11,11 +13,39 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
   private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+  @ExceptionHandler(RateLimitExceededException.class)
+  public ResponseEntity<ApiErrorResponse> handleRateLimitExceeded(
+      RateLimitExceededException ex, HttpServletRequest request) {
+    ApiErrorResponse response =
+        new ApiErrorResponse(
+            HttpStatus.TOO_MANY_REQUESTS.value(),
+            HttpStatus.TOO_MANY_REQUESTS.getReasonPhrase(),
+            ex.getMessage(),
+            request.getRequestURI());
+    return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+        .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+        .body(response);
+  }
+
+  @ExceptionHandler(InvalidCredentialsException.class)
+  public ResponseEntity<ApiErrorResponse> handleInvalidCredentials(
+      InvalidCredentialsException ex, HttpServletRequest request) {
+
+    ApiErrorResponse response =
+        new ApiErrorResponse(
+            HttpStatus.UNAUTHORIZED.value(),
+            HttpStatus.UNAUTHORIZED.getReasonPhrase(),
+            ex.getMessage(),
+            request.getRequestURI());
+    return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(response);
+  }
 
   @ExceptionHandler(InvalidRequestException.class)
   public ResponseEntity<ApiErrorResponse> handleInvalidRequest(
@@ -77,6 +107,19 @@ public class GlobalExceptionHandler {
     response.setValidationErrors(errors);
 
     return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response);
+  }
+
+  @ExceptionHandler(MaxUploadSizeExceededException.class)
+  public ResponseEntity<ApiErrorResponse> handleMaxUploadSizeExceeded(
+      MaxUploadSizeExceededException ex, HttpServletRequest request) {
+    HttpStatus status = HttpStatus.valueOf(413);
+    ApiErrorResponse response =
+        new ApiErrorResponse(
+            status.value(),
+            status.getReasonPhrase(),
+            "Uploaded file exceeds the maximum allowed size",
+            request.getRequestURI());
+    return ResponseEntity.status(status).body(response);
   }
 
   // Handles 500 Internal Server Error (Fallback for unhandled exceptions)

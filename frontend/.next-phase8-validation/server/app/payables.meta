@@ -1,0 +1,35 @@
+{
+  "status": 200,
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/payables/layout,_N_T_/payables/page,_N_T_/payables"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/payables/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 49216,
+    "slots": {
+      "children": {
+        "hints": 49248,
+        "slots": {
+          "children": {
+            "hints": 49312,
+            "slots": null
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/b9a2ccece5a91411d98491ea81664e0cd0b6e160ef8f523f34aea91d5a230c38/$/payables",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/payables/page"
+    },
+    "isFallback": false
+  }
+}

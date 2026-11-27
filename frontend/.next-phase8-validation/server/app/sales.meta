@@ -1,0 +1,35 @@
+{
+  "status": 200,
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/sales/layout,_N_T_/sales/page,_N_T_/sales"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/sales/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 49216,
+    "slots": {
+      "children": {
+        "hints": 49248,
+        "slots": {
+          "children": {
+            "hints": 49312,
+            "slots": null
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/48bb48ede133dc77bc35eaa9252580f2dc01b14aecd241ad665d89b673ce585e/$/sales",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/sales/page"
+    },
+    "isFallback": false
+  }
+}

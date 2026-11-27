@@ -4,9 +4,11 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import br.com.financial.auth.RateLimitExceededException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -70,6 +72,11 @@ class GlobalExceptionHandlerTest {
     @GetMapping("/invalid-request")
     public void triggerInvalidRequest() {
       throw new InvalidRequestException("Invalid parameter value provided");
+    }
+
+    @GetMapping("/rate-limited")
+    public void triggerRateLimit() {
+      throw new RateLimitExceededException(30);
     }
 
     @GetMapping("/unhandled")
@@ -144,6 +151,16 @@ class GlobalExceptionHandlerTest {
         .andExpect(jsonPath("$.error", is("Bad Request")))
         .andExpect(jsonPath("$.message", is("Invalid parameter value provided")))
         .andExpect(jsonPath("$.path", is("/test/exceptions/invalid-request")));
+  }
+
+  @Test
+  void handlesRateLimitExceptionWithRetryAfterHeader() throws Exception {
+    mockMvc
+        .perform(get("/test/exceptions/rate-limited"))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(header().string("Retry-After", "30"))
+        .andExpect(jsonPath("$.status", is(429)))
+        .andExpect(jsonPath("$.message", is("Too many authentication requests")));
   }
 
   @Test

@@ -16,4 +16,11 @@ public interface AccountRepository extends JpaRepository<AccountModel, UUID> {
 
   Page<AccountModel> findByAccountNumberContainingIgnoreCase(
       String accountNumber, Pageable pageable);
+
+  Page<AccountModel> findByUserId(UUID userId, Pageable pageable);
+
+  Page<AccountModel> findByUserIdAndAccountNumberContainingIgnoreCase(
+      UUID userId, String accountNumber, Pageable pageable);
+
+  Optional<AccountModel> findByIdAndUserId(UUID id, UUID userId);
 }

@@ -135,8 +135,10 @@ cp frontend/.env.example frontend/.env.local      # Windows: Copy-Item frontend\
 ```
 
 Review `.env` and replace the development placeholders (at least
-`POSTGRES_PASSWORD` and the matching `DB_PASSWORD`). Never use
-production credentials in local development.
+`POSTGRES_PASSWORD`, the matching `DB_PASSWORD`, and
+`APP_AUTH_JWT_SECRET`). Generate the JWT key as described in
+[Development Setup](docs/development.md). Never use production credentials
+in local development.
 
 Start the database and wait until it reports `(healthy)`:
 
@@ -166,6 +168,33 @@ cd frontend
 npm ci
 npm run dev
 ```
+
+### Initial developer superuser
+
+On a fresh database, Flyway migration `V7` seeds a developer account:
+
+| Name | Email | Password | Roles |
+| --- | --- | --- | --- |
+| Super User Developer | `dev@financial.com` | `Admin@123456!` | `SUPERUSER`, `ADMINISTRATOR` |
+
+The migration stores the Argon2id hash of this local development password. To
+reset or change the password locally, run the following in an interactive
+terminal from `backend/`:
+
+```powershell
+.\mvnw.cmd package -DskipTests
+java -jar target\backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.admin.reset-superuser-password=true
+```
+
+```bash
+./mvnw package -DskipTests
+java -jar target/backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.admin.reset-superuser-password=true
+```
+
+The command prompts for a new password without echoing it, requires at least
+12 characters, confirms it, and stores only its Argon2id hash. Do not pass
+passwords as command-line arguments or commit them to files. This account is
+for development only and must not be used in production.
 
 Local URLs:
 

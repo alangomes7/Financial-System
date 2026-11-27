@@ -1,0 +1,15 @@
+{
+  "/_global-error/page": "app/_global-error/page.js",
+  "/_not-found/page": "app/_not-found/page.js",
+  "/customers/page": "app/customers/page.js",
+  "/expenses/page": "app/expenses/page.js",
+  "/favicon.ico/route": "app/favicon.ico/route.js",
+  "/login/page": "app/login/page.js",
+  "/page": "app/page.js",
+  "/payables/page": "app/payables/page.js",
+  "/payments/page": "app/payments/page.js",
+  "/products/page": "app/products/page.js",
+  "/receivables/page": "app/receivables/page.js",
+  "/sales/page": "app/sales/page.js",
+  "/suppliers/page": "app/suppliers/page.js"
+}

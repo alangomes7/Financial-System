@@ -28,6 +28,7 @@
         <!-- Dependency & Plugin Versions -->
         <springdoc.version>3.2.0</springdoc.version>
         <fmt-maven-plugin.version>2.29</fmt-maven-plugin.version>
+        <bouncycastle.version>1.86</bouncycastle.version>
     </properties>
 
     <!-- Dependencies -->
@@ -52,6 +53,19 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>${bouncycastle.version}</version>
         </dependency>
 
         <!-- Persistence & Migrations -->
@@ -152,7 +166,7 @@
                 <version>${fmt-maven-plugin.version}</version>
                 <executions>
                     <execution>
-                        <?m2e execute onConfiguration,onIncremental?>
+                        <?m2e ignore?>
                         <goals>
                             <goal>format</goal>
                         </goals>
@@ -171,6 +185,15 @@
                             <artifactId>lombok</artifactId>
                         </exclude>
                     </excludes>
+                </configuration>
+            </plugin>
+
+            <!-- Surefire Test Configuration (ByteBuddy Java Agent for Mockito) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>-javaagent:"${settings.localRepository}/net/bytebuddy/byte-buddy-agent/${byte-buddy.version}/byte-buddy-agent-${byte-buddy.version}.jar"</argLine>
                 </configuration>
             </plugin>
 

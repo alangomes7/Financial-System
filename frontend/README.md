@@ -28,16 +28,31 @@ never put secrets in them.
 | `npm run lint`      | ESLint                                           |
 | `npm run typecheck` | Generate Next.js route types and run `tsc`       |
 | `npm test`          | Unit tests (Vitest)                              |
+| `npm run test:e2e`  | End-to-end tests (Playwright)                    |
 
 ## Structure
 
 ```text
+e2e/              # End-to-end Playwright journeys & responsive layout checks
 src/
-├── app/          # Routes (App Router)
-├── components/   # Reusable UI components
+├── app/          # Routes (App Router: /, /customers, /suppliers, /products, /sales, /receivables, /expenses, /payables, /payments)
+├── components/   # Reusable UI components (AppNavigation, ConfirmDialog, ProtectedRoute, UserNav)
 └── lib/          # API client and framework-agnostic helpers (+ *.test.ts)
 ```
 
-The home page calls `GET /api/v1/health` from the browser to show whether the
-backend and database are reachable. The backend must allow the frontend
-origin through `APP_CORS_ALLOWED_ORIGINS` (default `http://localhost:3000`).
+The frontend calls protected backend APIs from the browser. The backend must
+allow the frontend origin through `APP_CORS_ALLOWED_ORIGINS` (default
+`http://localhost:3000`).
+
+## Dashboard
+
+After signing in, the shared navigation links the finance modules and the
+home page shows the current reconciled receivable and payable balances, the
+combined overdue balance, and an estimated cash position. The overdue figure
+is split into receivables and payables. Cash position is the sum of cash
+account opening balances plus all-time net posted cash movement.
+
+The date filter applies to the cash-flow section only. That report uses the
+backend's cash-basis `paymentDate` totals for inflows, outflows, and net
+movement; it is not a profit calculation. Outstanding and overdue balances
+are current snapshots and are not restricted to the selected date range.
