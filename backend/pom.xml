@@ -28,7 +28,7 @@
         <!-- Dependency & Plugin Versions -->
         <springdoc.version>3.2.0</springdoc.version>
         <fmt-maven-plugin.version>2.29</fmt-maven-plugin.version>
-        <bouncycastle.version>1.86</bouncycastle.version>
+        <bouncycastle.version>1.87</bouncycastle.version>
         <poi.version>5.4.1</poi.version>
     </properties>
 
