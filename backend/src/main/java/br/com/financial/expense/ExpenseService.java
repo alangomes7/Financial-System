@@ -2,6 +2,7 @@ package br.com.financial.expense;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.sale.PaymentAllocationModel;
 import br.com.financial.sale.PaymentAllocationRepository;
 import br.com.financial.sale.PaymentDirection;
@@ -119,19 +120,20 @@ public class ExpenseService {
   // ---------------------------------------------------------------------------
 
   @Transactional(readOnly = true)
-  public List<ExpenseCategoryResponse> getCategories(Boolean active) {
+  public List<ExpenseCategoryResponse> getCategories(UUID companyId, Boolean active) {
     List<ExpenseCategoryModel> categories =
         active == null
-            ? categoryRepository.findAllByOrderByNameAsc()
-            : categoryRepository.findByActiveOrderByNameAsc(active);
+            ? categoryRepository.findAllByCompanyIdOrderByNameAsc(companyId)
+            : categoryRepository.findByCompanyIdAndActiveOrderByNameAsc(companyId, active);
     return categories.stream().map(ExpenseCategoryResponse::from).toList();
   }
 
   @Transactional
-  public ExpenseCategoryResponse createCategory(ExpenseCategoryRequest request, UUID actorId) {
+  public ExpenseCategoryResponse createCategory(
+      UUID companyId, ExpenseCategoryRequest request, UUID actorId) {
     String normalizedName = request.name().trim();
     categoryRepository
-        .findByNameIgnoreCase(normalizedName)
+        .findByCompanyIdAndNameIgnoreCase(companyId, normalizedName)
         .ifPresent(
             existing -> {
               throw new BusinessRuleException(
@@ -139,6 +141,7 @@ public class ExpenseService {
             });
 
     ExpenseCategoryModel model = new ExpenseCategoryModel();
+    model.setCompanyId(companyId);
     model.setName(normalizedName);
     model.setDescription(trimToNull(request.description()));
     model.setActive(true);
@@ -147,21 +150,26 @@ public class ExpenseService {
 
     ExpenseCategoryModel saved = categoryRepository.save(model);
     auditService.record(
-        actorId, AuditAction.EXPENSE_CATEGORY_CREATED, "EXPENSE_CATEGORY", saved.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.EXPENSE_CATEGORY_CREATED,
+        "EXPENSE_CATEGORY",
+        saved.getId());
     return ExpenseCategoryResponse.from(saved);
   }
 
   @Transactional
   public ExpenseCategoryResponse updateCategory(
-      UUID id, ExpenseCategoryRequest request, UUID actorId) {
+      UUID companyId, UUID id, ExpenseCategoryRequest request, UUID actorId) {
     ExpenseCategoryModel model =
         categoryRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Expense category not found: " + id));
 
     String normalizedName = request.name().trim();
     categoryRepository
-        .findByNameIgnoreCase(normalizedName)
+        .findByCompanyIdAndNameIgnoreCase(companyId, normalizedName)
         .filter(existing -> !existing.getId().equals(id))
         .ifPresent(
             existing -> {
@@ -175,21 +183,31 @@ public class ExpenseService {
 
     ExpenseCategoryModel saved = categoryRepository.save(model);
     auditService.record(
-        actorId, AuditAction.EXPENSE_CATEGORY_UPDATED, "EXPENSE_CATEGORY", saved.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.EXPENSE_CATEGORY_UPDATED,
+        "EXPENSE_CATEGORY",
+        saved.getId());
     return ExpenseCategoryResponse.from(saved);
   }
 
   @Transactional
-  public void deactivateCategory(UUID id, UUID actorId) {
+  public void deactivateCategory(UUID companyId, UUID id, UUID actorId) {
     ExpenseCategoryModel model =
         categoryRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Expense category not found: " + id));
     model.setActive(false);
     model.setUpdatedBy(actorId);
     categoryRepository.save(model);
     auditService.record(
-        actorId, AuditAction.EXPENSE_CATEGORY_DEACTIVATED, "EXPENSE_CATEGORY", model.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.EXPENSE_CATEGORY_DEACTIVATED,
+        "EXPENSE_CATEGORY",
+        model.getId());
   }
 
   // ---------------------------------------------------------------------------
@@ -197,10 +215,10 @@ public class ExpenseService {
   // ---------------------------------------------------------------------------
 
   @Transactional
-  public ExpenseResponse createExpense(ExpenseCreateRequest request, UUID actorId) {
+  public ExpenseResponse createExpense(UUID companyId, ExpenseCreateRequest request, UUID actorId) {
     ExpenseCategoryModel category =
         categoryRepository
-            .findById(request.categoryId())
+            .findByIdAndCompanyId(request.categoryId(), companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException(
@@ -211,7 +229,7 @@ public class ExpenseService {
 
     SupplierModel supplier =
         supplierRepository
-            .findById(request.supplierId())
+            .findByIdAndCompanyId(request.supplierId(), companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Supplier not found: " + request.supplierId()));
     if (!supplier.isActive()) {
@@ -244,6 +262,7 @@ public class ExpenseService {
     BigDecimal totalAmount = money(amount.multiply(BigDecimal.valueOf(installmentCount)));
 
     ExpenseModel expense = new ExpenseModel();
+    expense.setCompanyId(companyId);
     expense.setCategory(category);
     expense.setSupplier(supplier);
     expense.setDescription(request.description().trim());
@@ -260,7 +279,13 @@ public class ExpenseService {
     expense.setUpdatedBy(actorId);
 
     ExpenseModel savedExpense = expenseRepository.save(expense);
-    auditService.record(actorId, AuditAction.EXPENSE_CREATED, "EXPENSE", savedExpense.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.EXPENSE_CREATED,
+        "EXPENSE",
+        savedExpense.getId());
 
     List<AccountPayableModel> createdPayables = new ArrayList<>();
     for (int i = 1; i <= installmentCount; i++) {
@@ -268,6 +293,7 @@ public class ExpenseService {
           recurring ? interval.advance(request.dueDate(), i - 1) : request.dueDate();
 
       AccountPayableModel payable = new AccountPayableModel();
+      payable.setCompanyId(companyId);
       payable.setExpense(savedExpense);
       payable.setSupplier(supplier);
       payable.setInstallmentNumber(i);
@@ -283,7 +309,12 @@ public class ExpenseService {
       AccountPayableModel savedPayable = payableRepository.save(payable);
       createdPayables.add(savedPayable);
       auditService.record(
-          actorId, AuditAction.PAYABLE_CREATED, "ACCOUNT_PAYABLE", savedPayable.getId());
+          companyId,
+          actorId,
+          AccountType.COMPANY,
+          AuditAction.PAYABLE_CREATED,
+          "ACCOUNT_PAYABLE",
+          savedPayable.getId());
     }
 
     return buildExpenseResponse(savedExpense, createdPayables, Map.of(), List.of());
@@ -291,6 +322,7 @@ public class ExpenseService {
 
   @Transactional(readOnly = true)
   public Page<ExpenseResponse> getExpenses(
+      UUID companyId,
       String search,
       UUID categoryId,
       UUID supplierId,
@@ -301,6 +333,7 @@ public class ExpenseService {
       Pageable pageable) {
     Page<ExpenseModel> page =
         expenseRepository.searchExpenses(
+            companyId,
             trimToNull(search),
             categoryId,
             supplierId,
@@ -312,34 +345,39 @@ public class ExpenseService {
     return page.map(
         expense -> {
           List<AccountPayableModel> payables =
-              payableRepository.findByExpenseIdOrderByInstallmentNumberAsc(expense.getId());
+              payableRepository.findByCompanyIdAndExpenseIdOrderByInstallmentNumberAsc(
+                  companyId, expense.getId());
           List<ExpenseAttachmentModel> attachments =
-              attachmentRepository.findByExpenseIdOrderByCreatedAtDesc(expense.getId());
+              attachmentRepository.findByCompanyIdAndExpenseIdOrderByCreatedAtDesc(
+                  companyId, expense.getId());
           return buildExpenseResponse(expense, payables, Map.of(), attachments);
         });
   }
 
   @Transactional(readOnly = true)
-  public ExpenseResponse getExpenseById(UUID id) {
+  public ExpenseResponse getExpenseById(UUID companyId, UUID id) {
     ExpenseModel expense =
         expenseRepository
-            .findWithDetailsById(id)
+            .findWithDetailsByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Expense not found: " + id));
     List<AccountPayableModel> payables =
-        payableRepository.findByExpenseIdOrderByInstallmentNumberAsc(expense.getId());
+        payableRepository.findByCompanyIdAndExpenseIdOrderByInstallmentNumberAsc(
+            companyId, expense.getId());
     List<UUID> payableIds = payables.stream().map(AccountPayableModel::getId).toList();
     Map<UUID, List<PayablePaymentAllocationResponse>> allocationsByPayable =
-        groupAllocationsByPayable(payableIds);
+        groupAllocationsByPayable(companyId, payableIds);
     List<ExpenseAttachmentModel> attachments =
-        attachmentRepository.findByExpenseIdOrderByCreatedAtDesc(expense.getId());
+        attachmentRepository.findByCompanyIdAndExpenseIdOrderByCreatedAtDesc(
+            companyId, expense.getId());
     return buildExpenseResponse(expense, payables, allocationsByPayable, attachments);
   }
 
   @Transactional
-  public ExpenseResponse cancelExpense(UUID id, ReasonRequest request, UUID actorId) {
+  public ExpenseResponse cancelExpense(
+      UUID companyId, UUID id, ReasonRequest request, UUID actorId) {
     ExpenseModel expense =
         expenseRepository
-            .findWithDetailsById(id)
+            .findWithDetailsByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Expense not found: " + id));
 
     if (expense.getStatus() == ExpenseStatus.CANCELLED) {
@@ -347,7 +385,8 @@ public class ExpenseService {
     }
 
     List<AccountPayableModel> payables =
-        payableRepository.findByExpenseIdOrderByInstallmentNumberAsc(expense.getId());
+        payableRepository.findByCompanyIdAndExpenseIdOrderByInstallmentNumberAsc(
+            companyId, expense.getId());
     for (AccountPayableModel payable : payables) {
       if (payable.getAllocatedAmount().compareTo(ZERO) > 0
           || payable.getStatus() == PayableStatus.PAID
@@ -371,7 +410,12 @@ public class ExpenseService {
         payable.setUpdatedBy(actorId);
         payableRepository.save(payable);
         auditService.record(
-            actorId, AuditAction.PAYABLE_CANCELLED, "ACCOUNT_PAYABLE", payable.getId());
+            companyId,
+            actorId,
+            AccountType.COMPANY,
+            AuditAction.PAYABLE_CANCELLED,
+            "ACCOUNT_PAYABLE",
+            payable.getId());
       }
     }
 
@@ -381,10 +425,17 @@ public class ExpenseService {
     expense.setCancelledBy(actorId);
     expense.setUpdatedBy(actorId);
     ExpenseModel savedExpense = expenseRepository.save(expense);
-    auditService.record(actorId, AuditAction.EXPENSE_CANCELLED, "EXPENSE", savedExpense.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.EXPENSE_CANCELLED,
+        "EXPENSE",
+        savedExpense.getId());
 
     List<ExpenseAttachmentModel> attachments =
-        attachmentRepository.findByExpenseIdOrderByCreatedAtDesc(savedExpense.getId());
+        attachmentRepository.findByCompanyIdAndExpenseIdOrderByCreatedAtDesc(
+            companyId, savedExpense.getId());
     return buildExpenseResponse(savedExpense, payables, Map.of(), attachments);
   }
 
@@ -394,6 +445,7 @@ public class ExpenseService {
 
   @Transactional(readOnly = true)
   public Page<AccountPayableResponse> getPayables(
+      UUID companyId,
       String search,
       UUID supplierId,
       UUID expenseId,
@@ -409,6 +461,7 @@ public class ExpenseService {
 
     Page<AccountPayableModel> page =
         payableRepository.searchPayables(
+            companyId,
             trimToNull(search),
             supplierId,
             expenseId,
@@ -425,13 +478,13 @@ public class ExpenseService {
   }
 
   @Transactional(readOnly = true)
-  public AccountPayableResponse getPayableById(UUID id) {
+  public AccountPayableResponse getPayableById(UUID companyId, UUID id) {
     AccountPayableModel payable =
         payableRepository
-            .findWithDetailsById(id)
+            .findWithDetailsByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Account payable not found: " + id));
     List<PayablePaymentAllocationResponse> history =
-        allocationRepository.findByPayableIdOrderByCreatedAtDesc(id).stream()
+        allocationRepository.findByCompanyIdAndPayableIdOrderByCreatedAtDesc(companyId, id).stream()
             .map(PayablePaymentAllocationResponse::from)
             .toList();
     return buildPayableResponse(payable, history, today());
@@ -439,10 +492,10 @@ public class ExpenseService {
 
   @Transactional
   public AccountPayableResponse recordPayablePayment(
-      UUID payableId, PayablePaymentRequest request, UUID actorId) {
+      UUID companyId, UUID payableId, PayablePaymentRequest request, UUID actorId) {
     AccountPayableModel payable =
         payableRepository
-            .findByIdForUpdate(payableId)
+            .findByIdAndCompanyIdForUpdate(payableId, companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Account payable not found: " + payableId));
 
@@ -463,6 +516,7 @@ public class ExpenseService {
     }
 
     PaymentModel payment = new PaymentModel();
+    payment.setCompanyId(companyId);
     payment.setDirection(PaymentDirection.DISBURSEMENT);
     payment.setAmount(paymentAmount);
     payment.setPaymentDate(request.paymentDate());
@@ -474,6 +528,7 @@ public class ExpenseService {
     PaymentModel savedPayment = paymentRepository.save(payment);
 
     PaymentAllocationModel allocation = new PaymentAllocationModel();
+    allocation.setCompanyId(companyId);
     allocation.setPayment(savedPayment);
     allocation.setPayableId(payable.getId());
     allocation.setAmount(paymentAmount);
@@ -488,20 +543,29 @@ public class ExpenseService {
     payable.setUpdatedBy(actorId);
     AccountPayableModel savedPayable = payableRepository.save(payable);
 
-    auditService.record(actorId, AuditAction.PAYMENT_POSTED, "PAYMENT", savedPayment.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PAYMENT_POSTED,
+        "PAYMENT",
+        savedPayment.getId());
 
     List<PayablePaymentAllocationResponse> history =
-        allocationRepository.findByPayableIdOrderByCreatedAtDesc(savedPayable.getId()).stream()
+        allocationRepository
+            .findByCompanyIdAndPayableIdOrderByCreatedAtDesc(companyId, savedPayable.getId())
+            .stream()
             .map(PayablePaymentAllocationResponse::from)
             .toList();
     return buildPayableResponse(savedPayable, history, today());
   }
 
   @Transactional
-  public AccountPayableResponse cancelPayable(UUID payableId, ReasonRequest request, UUID actorId) {
+  public AccountPayableResponse cancelPayable(
+      UUID companyId, UUID payableId, ReasonRequest request, UUID actorId) {
     AccountPayableModel payable =
         payableRepository
-            .findByIdForUpdate(payableId)
+            .findByIdAndCompanyIdForUpdate(payableId, companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Account payable not found: " + payableId));
 
@@ -518,31 +582,39 @@ public class ExpenseService {
     payable.setUpdatedBy(actorId);
     AccountPayableModel saved = payableRepository.save(payable);
 
-    auditService.record(actorId, AuditAction.PAYABLE_CANCELLED, "ACCOUNT_PAYABLE", saved.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PAYABLE_CANCELLED,
+        "ACCOUNT_PAYABLE",
+        saved.getId());
 
     return buildPayableResponse(saved, List.of(), today());
   }
 
   // ---------------------------------------------------------------------------
-  // Attachments (with file type, size, signature, and access controls)
+  // Attachments (with file type, size, signature, and tenant access controls)
   // ---------------------------------------------------------------------------
 
   @Transactional(readOnly = true)
-  public List<ExpenseAttachmentResponse> listAttachments(UUID expenseId) {
-    if (!expenseRepository.existsById(expenseId)) {
+  public List<ExpenseAttachmentResponse> listAttachments(UUID companyId, UUID expenseId) {
+    if (!expenseRepository.existsByIdAndCompanyId(expenseId, companyId)) {
       throw new ResourceNotFoundException("Expense not found: " + expenseId);
     }
-    return attachmentRepository.findByExpenseIdOrderByCreatedAtDesc(expenseId).stream()
+    return attachmentRepository
+        .findByCompanyIdAndExpenseIdOrderByCreatedAtDesc(companyId, expenseId)
+        .stream()
         .map(ExpenseAttachmentResponse::from)
         .toList();
   }
 
   @Transactional
   public ExpenseAttachmentResponse uploadAttachment(
-      UUID expenseId, MultipartFile file, UUID actorId) {
+      UUID companyId, UUID expenseId, MultipartFile file, UUID actorId) {
     ExpenseModel expense =
         expenseRepository
-            .findById(expenseId)
+            .findByIdAndCompanyId(expenseId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Expense not found: " + expenseId));
     if (expense.getStatus() == ExpenseStatus.CANCELLED) {
       throw new BusinessRuleException("Cannot upload attachments to a cancelled expense");
@@ -584,9 +656,10 @@ public class ExpenseService {
     validateFileSignature(contentType, content);
 
     String storageKey = UUID.randomUUID() + extension;
-    attachmentStorage.store(storageKey, content);
+    attachmentStorage.store(companyId, storageKey, content);
 
     ExpenseAttachmentModel attachment = new ExpenseAttachmentModel();
+    attachment.setCompanyId(companyId);
     attachment.setExpense(expense);
     attachment.setOriginalFilename(sanitizedFilename);
     attachment.setContentType(contentType);
@@ -596,20 +669,25 @@ public class ExpenseService {
 
     ExpenseAttachmentModel saved = attachmentRepository.save(attachment);
     auditService.record(
-        actorId, AuditAction.EXPENSE_ATTACHMENT_UPLOADED, "EXPENSE_ATTACHMENT", saved.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.EXPENSE_ATTACHMENT_UPLOADED,
+        "EXPENSE_ATTACHMENT",
+        saved.getId());
     return ExpenseAttachmentResponse.from(saved);
   }
 
   @Transactional(readOnly = true)
-  public AttachmentDownload downloadAttachment(UUID expenseId, UUID attachmentId) {
+  public AttachmentDownload downloadAttachment(UUID companyId, UUID expenseId, UUID attachmentId) {
     ExpenseAttachmentModel attachment =
         attachmentRepository
-            .findByIdAndExpenseId(attachmentId, expenseId)
+            .findByIdAndExpenseIdAndCompanyId(attachmentId, expenseId, companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException(
                         "Attachment not found for expense: " + attachmentId));
-    byte[] content = attachmentStorage.load(attachment.getStorageKey());
+    byte[] content = attachmentStorage.load(companyId, attachment.getStorageKey());
     return new AttachmentDownload(
         attachment.getOriginalFilename(),
         attachment.getContentType(),
@@ -618,10 +696,10 @@ public class ExpenseService {
   }
 
   @Transactional
-  public void deleteAttachment(UUID expenseId, UUID attachmentId, UUID actorId) {
+  public void deleteAttachment(UUID companyId, UUID expenseId, UUID attachmentId, UUID actorId) {
     ExpenseModel expense =
         expenseRepository
-            .findById(expenseId)
+            .findByIdAndCompanyId(expenseId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Expense not found: " + expenseId));
     if (expense.getStatus() == ExpenseStatus.CANCELLED) {
       throw new BusinessRuleException("Cannot delete attachments from a cancelled expense");
@@ -629,16 +707,21 @@ public class ExpenseService {
 
     ExpenseAttachmentModel attachment =
         attachmentRepository
-            .findByIdAndExpenseId(attachmentId, expenseId)
+            .findByIdAndExpenseIdAndCompanyId(attachmentId, expenseId, companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException(
                         "Attachment not found for expense: " + attachmentId));
 
     attachmentRepository.delete(attachment);
-    attachmentStorage.delete(attachment.getStorageKey());
+    attachmentStorage.delete(companyId, attachment.getStorageKey());
     auditService.record(
-        actorId, AuditAction.EXPENSE_ATTACHMENT_DELETED, "EXPENSE_ATTACHMENT", attachmentId);
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.EXPENSE_ATTACHMENT_DELETED,
+        "EXPENSE_ATTACHMENT",
+        attachmentId);
   }
 
   // ---------------------------------------------------------------------------
@@ -646,13 +729,14 @@ public class ExpenseService {
   // ---------------------------------------------------------------------------
 
   private Map<UUID, List<PayablePaymentAllocationResponse>> groupAllocationsByPayable(
-      List<UUID> payableIds) {
+      UUID companyId, List<UUID> payableIds) {
     if (payableIds.isEmpty()) {
       return Map.of();
     }
     Map<UUID, List<PayablePaymentAllocationResponse>> grouped = new LinkedHashMap<>();
     for (PaymentAllocationModel allocation :
-        allocationRepository.findByPayableIdInOrderByCreatedAtDesc(payableIds)) {
+        allocationRepository.findByCompanyIdAndPayableIdInOrderByCreatedAtDesc(
+            companyId, payableIds)) {
       grouped
           .computeIfAbsent(allocation.getPayableId(), ignored -> new ArrayList<>())
           .add(PayablePaymentAllocationResponse.from(allocation));

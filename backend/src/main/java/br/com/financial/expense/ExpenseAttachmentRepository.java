@@ -9,7 +9,9 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ExpenseAttachmentRepository extends JpaRepository<ExpenseAttachmentModel, UUID> {
 
-  List<ExpenseAttachmentModel> findByExpenseIdOrderByCreatedAtDesc(UUID expenseId);
+  List<ExpenseAttachmentModel> findByCompanyIdAndExpenseIdOrderByCreatedAtDesc(
+      UUID companyId, UUID expenseId);
 
-  Optional<ExpenseAttachmentModel> findByIdAndExpenseId(UUID id, UUID expenseId);
+  Optional<ExpenseAttachmentModel> findByIdAndExpenseIdAndCompanyId(
+      UUID id, UUID expenseId, UUID companyId);
 }

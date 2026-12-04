@@ -1,5 +1,7 @@
 package br.com.financial.sale;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import br.com.financial.shared.exceptions.InvalidRequestException;
 import br.com.financial.shared.pagination.PageResponse;
 import jakarta.validation.Valid;
@@ -11,6 +13,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/finance/receivables")
+@PreAuthorize("hasRole('COMPANY')")
 public class ReceivableController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
@@ -34,9 +38,11 @@ public class ReceivableController {
           "createdAt");
 
   private final SaleService saleService;
+  private final PrincipalResolver principalResolver;
 
-  public ReceivableController(SaleService saleService) {
+  public ReceivableController(SaleService saleService, PrincipalResolver principalResolver) {
     this.saleService = saleService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
@@ -48,7 +54,9 @@ public class ReceivableController {
       @RequestParam(required = false) LocalDate dueFrom,
       @RequestParam(required = false) LocalDate dueTo,
       @PageableDefault(size = 20, sort = "dueDate", direction = Sort.Direction.ASC)
-          Pageable pageable) {
+          Pageable pageable,
+      Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     pageable.getSort().stream()
         .map(Sort.Order::getProperty)
         .filter(property -> !SORTABLE_PROPERTIES.contains(property))
@@ -59,13 +67,16 @@ public class ReceivableController {
             });
 
     Page<AccountReceivableResponse> receivables =
-        saleService.getReceivables(search, customerId, saleId, status, dueFrom, dueTo, pageable);
+        saleService.getReceivables(
+            principal.companyId(), search, customerId, saleId, status, dueFrom, dueTo, pageable);
     return ResponseEntity.ok(PageResponse.from(receivables));
   }
 
   @GetMapping("/{id}")
-  public ResponseEntity<AccountReceivableResponse> getReceivable(@PathVariable UUID id) {
-    return ResponseEntity.ok(saleService.getReceivableById(id));
+  public ResponseEntity<AccountReceivableResponse> getReceivable(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(saleService.getReceivableById(principal.companyId(), id));
   }
 
   @PostMapping("/{id}/payments")
@@ -73,9 +84,10 @@ public class ReceivableController {
       @PathVariable UUID id,
       @Valid @RequestBody SalePaymentRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
         saleService.recordReceivablePayment(
-            id, request, UUID.fromString(authentication.getName())));
+            principal.companyId(), id, request, principal.accountId()));
   }
 
   @PostMapping("/{id}/cancel")
@@ -83,8 +95,9 @@ public class ReceivableController {
       @PathVariable UUID id,
       @Valid @RequestBody ReasonRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        saleService.cancelReceivable(id, request, UUID.fromString(authentication.getName())));
+        saleService.cancelReceivable(principal.companyId(), id, request, principal.accountId()));
   }
 
   @PostMapping("/{id}/write-off")
@@ -92,7 +105,8 @@ public class ReceivableController {
       @PathVariable UUID id,
       @Valid @RequestBody ReasonRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        saleService.writeOffReceivable(id, request, UUID.fromString(authentication.getName())));
+        saleService.writeOffReceivable(principal.companyId(), id, request, principal.accountId()));
   }
 }

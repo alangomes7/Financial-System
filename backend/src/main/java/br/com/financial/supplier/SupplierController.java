@@ -1,5 +1,7 @@
 package br.com.financial.supplier;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import br.com.financial.shared.exceptions.InvalidRequestException;
 import br.com.financial.shared.pagination.PageResponse;
 import jakarta.validation.Valid;
@@ -11,6 +13,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,15 +28,18 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @RestController
 @RequestMapping("/api/v1/suppliers")
+@PreAuthorize("hasRole('COMPANY')")
 public class SupplierController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
       Set.of("legalName", "tradeName", "taxDocument", "createdAt", "updatedAt");
 
   private final SupplierService supplierService;
+  private final PrincipalResolver principalResolver;
 
-  public SupplierController(SupplierService supplierService) {
+  public SupplierController(SupplierService supplierService, PrincipalResolver principalResolver) {
     this.supplierService = supplierService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
@@ -41,7 +47,9 @@ public class SupplierController {
       @RequestParam(required = false) String search,
       @RequestParam(required = false) Boolean active,
       @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC)
-          Pageable pageable) {
+          Pageable pageable,
+      Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     pageable.getSort().stream()
         .map(Sort.Order::getProperty)
         .filter(property -> !SORTABLE_PROPERTIES.contains(property))
@@ -51,15 +59,17 @@ public class SupplierController {
               throw new InvalidRequestException("Unsupported sort property: " + property);
             });
 
-    Page<SupplierResponse> suppliers = supplierService.getSuppliers(search, active, pageable);
+    Page<SupplierResponse> suppliers =
+        supplierService.getSuppliers(principal.companyId(), search, active, pageable);
     return ResponseEntity.ok(PageResponse.from(suppliers));
   }
 
   @PostMapping
   public ResponseEntity<SupplierResponse> createSupplier(
       @Valid @RequestBody SupplierRequest request, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     SupplierResponse created =
-        supplierService.createSupplier(request, UUID.fromString(authentication.getName()));
+        supplierService.createSupplier(principal.companyId(), request, principal.accountId());
     URI location =
         ServletUriComponentsBuilder.fromCurrentRequest()
             .path("/{id}")
@@ -69,8 +79,10 @@ public class SupplierController {
   }
 
   @GetMapping("/{id}")
-  public ResponseEntity<SupplierResponse> getSupplier(@PathVariable UUID id) {
-    return ResponseEntity.ok(supplierService.getSupplierById(id));
+  public ResponseEntity<SupplierResponse> getSupplier(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(supplierService.getSupplierById(principal.companyId(), id));
   }
 
   @PutMapping("/{id}")
@@ -78,14 +90,16 @@ public class SupplierController {
       @PathVariable UUID id,
       @Valid @RequestBody SupplierRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        supplierService.updateSupplier(id, request, UUID.fromString(authentication.getName())));
+        supplierService.updateSupplier(principal.companyId(), id, request, principal.accountId()));
   }
 
   @DeleteMapping("/{id}")
   public ResponseEntity<SupplierResponse> deactivateSupplier(
       @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        supplierService.deactivateSupplier(id, UUID.fromString(authentication.getName())));
+        supplierService.deactivateSupplier(principal.companyId(), id, principal.accountId()));
   }
 }

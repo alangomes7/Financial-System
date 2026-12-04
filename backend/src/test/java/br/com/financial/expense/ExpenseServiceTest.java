@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.sale.PaymentAllocationModel;
 import br.com.financial.sale.PaymentAllocationRepository;
 import br.com.financial.sale.PaymentDirection;
@@ -58,6 +59,7 @@ class ExpenseServiceTest {
   private final AuditService auditService = mock(AuditService.class);
 
   private ExpenseService expenseService;
+  private final UUID companyId = UUID.randomUUID();
   private final UUID actorId = UUID.randomUUID();
 
   @BeforeEach
@@ -85,8 +87,10 @@ class ExpenseServiceTest {
     ExpenseCategoryModel category = activeCategory(categoryId, "Aluguel");
     SupplierModel supplier = activeSupplier(supplierId, "Imobiliária Central Ltda");
 
-    when(categoryRepository.findById(categoryId)).thenReturn(Optional.of(category));
-    when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(supplier));
+    when(categoryRepository.findByIdAndCompanyId(categoryId, companyId))
+        .thenReturn(Optional.of(category));
+    when(supplierRepository.findByIdAndCompanyId(supplierId, companyId))
+        .thenReturn(Optional.of(supplier));
     when(expenseRepository.save(any(ExpenseModel.class)))
         .thenAnswer(
             inv -> {
@@ -119,7 +123,7 @@ class ExpenseServiceTest {
             null,
             "Contrato 2026");
 
-    ExpenseResponse response = expenseService.createExpense(request, actorId);
+    ExpenseResponse response = expenseService.createExpense(companyId, request, actorId);
 
     assertThat(response.categoryName()).isEqualTo("Aluguel");
     assertThat(response.supplierName()).isEqualTo("Imobiliária Central Ltda");
@@ -132,18 +136,31 @@ class ExpenseServiceTest {
     assertThat(response.payables().get(0).status()).isEqualTo(PayableStatus.OPEN);
     assertThat(response.payables().get(0).dueDate()).isEqualTo(LocalDate.of(2026, 12, 5));
 
-    verify(auditService).record(eq(actorId), eq(AuditAction.EXPENSE_CREATED), eq("EXPENSE"), any());
     verify(auditService)
-        .record(eq(actorId), eq(AuditAction.PAYABLE_CREATED), eq("ACCOUNT_PAYABLE"), any());
+        .record(
+            eq(companyId),
+            eq(actorId),
+            eq(AccountType.COMPANY),
+            eq(AuditAction.EXPENSE_CREATED),
+            eq("EXPENSE"),
+            any());
+    verify(auditService)
+        .record(
+            eq(companyId),
+            eq(actorId),
+            eq(AccountType.COMPANY),
+            eq(AuditAction.PAYABLE_CREATED),
+            eq("ACCOUNT_PAYABLE"),
+            any());
   }
 
   @Test
   void createsRecurringExpenseWithMultipleScheduledPayables() {
     UUID categoryId = UUID.randomUUID();
     UUID supplierId = UUID.randomUUID();
-    when(categoryRepository.findById(categoryId))
+    when(categoryRepository.findByIdAndCompanyId(categoryId, companyId))
         .thenReturn(Optional.of(activeCategory(categoryId, "Internet e Telefonia")));
-    when(supplierRepository.findById(supplierId))
+    when(supplierRepository.findByIdAndCompanyId(supplierId, companyId))
         .thenReturn(Optional.of(activeSupplier(supplierId, "Fibra Sul Telecom")));
     when(expenseRepository.save(any(ExpenseModel.class)))
         .thenAnswer(
@@ -173,7 +190,7 @@ class ExpenseServiceTest {
             3,
             null);
 
-    ExpenseResponse response = expenseService.createExpense(request, actorId);
+    ExpenseResponse response = expenseService.createExpense(companyId, request, actorId);
 
     assertThat(response.recurring()).isTrue();
     assertThat(response.totalAmount()).isEqualByComparingTo("1050.00");
@@ -192,7 +209,8 @@ class ExpenseServiceTest {
     UUID payableId = payable.getId();
 
     List<PaymentAllocationModel> allocations = new ArrayList<>();
-    when(payableRepository.findByIdForUpdate(payableId)).thenReturn(Optional.of(payable));
+    when(payableRepository.findByIdAndCompanyIdForUpdate(payableId, companyId))
+        .thenReturn(Optional.of(payable));
     when(payableRepository.save(any(AccountPayableModel.class)))
         .thenAnswer(inv -> inv.getArgument(0));
     when(paymentRepository.save(any(PaymentModel.class)))
@@ -211,11 +229,12 @@ class ExpenseServiceTest {
               allocations.add(0, a);
               return a;
             });
-    when(allocationRepository.findByPayableIdOrderByCreatedAtDesc(payableId))
+    when(allocationRepository.findByCompanyIdAndPayableIdOrderByCreatedAtDesc(companyId, payableId))
         .thenAnswer(inv -> List.copyOf(allocations));
 
     AccountPayableResponse afterPartial =
         expenseService.recordPayablePayment(
+            companyId,
             payableId,
             new PayablePaymentRequest(
                 new BigDecimal("400.00"), LocalDate.of(2026, 11, 26), PaymentMethod.PIX, "PIX-01"),
@@ -229,6 +248,7 @@ class ExpenseServiceTest {
     assertThatThrownBy(
             () ->
                 expenseService.recordPayablePayment(
+                    companyId,
                     payableId,
                     new PayablePaymentRequest(
                         new BigDecimal("600.01"),
@@ -241,6 +261,7 @@ class ExpenseServiceTest {
 
     AccountPayableResponse afterFinal =
         expenseService.recordPayablePayment(
+            companyId,
             payableId,
             new PayablePaymentRequest(
                 new BigDecimal("600.00"),
@@ -261,17 +282,20 @@ class ExpenseServiceTest {
     ExpenseModel expense = payable.getExpense();
     UUID expenseId = expense.getId();
 
-    when(expenseRepository.findWithDetailsById(expenseId)).thenReturn(Optional.of(expense));
-    when(payableRepository.findByExpenseIdOrderByInstallmentNumberAsc(expenseId))
+    when(expenseRepository.findWithDetailsByIdAndCompanyId(expenseId, companyId))
+        .thenReturn(Optional.of(expense));
+    when(payableRepository.findByCompanyIdAndExpenseIdOrderByInstallmentNumberAsc(
+            companyId, expenseId))
         .thenReturn(List.of(payable));
     when(payableRepository.save(any(AccountPayableModel.class)))
         .thenAnswer(inv -> inv.getArgument(0));
     when(expenseRepository.save(any(ExpenseModel.class))).thenAnswer(inv -> inv.getArgument(0));
-    when(attachmentRepository.findByExpenseIdOrderByCreatedAtDesc(expenseId)).thenReturn(List.of());
+    when(attachmentRepository.findByCompanyIdAndExpenseIdOrderByCreatedAtDesc(companyId, expenseId))
+        .thenReturn(List.of());
 
     ExpenseResponse cancelled =
         expenseService.cancelExpense(
-            expenseId, new ReasonRequest("Duplicidade no lançamento"), actorId);
+            companyId, expenseId, new ReasonRequest("Duplicidade no lançamento"), actorId);
 
     assertThat(cancelled.status()).isEqualTo(ExpenseStatus.CANCELLED);
     assertThat(cancelled.cancellationReason()).isEqualTo("Duplicidade no lançamento");
@@ -286,24 +310,28 @@ class ExpenseServiceTest {
     paidPayable.setStatus(PayableStatus.PARTIALLY_PAID);
     UUID paidExpenseId = paidPayable.getExpense().getId();
 
-    when(expenseRepository.findWithDetailsById(paidExpenseId))
+    when(expenseRepository.findWithDetailsByIdAndCompanyId(paidExpenseId, companyId))
         .thenReturn(Optional.of(paidPayable.getExpense()));
-    when(payableRepository.findByExpenseIdOrderByInstallmentNumberAsc(paidExpenseId))
+    when(payableRepository.findByCompanyIdAndExpenseIdOrderByInstallmentNumberAsc(
+            companyId, paidExpenseId))
         .thenReturn(List.of(paidPayable));
 
     assertThatThrownBy(
-            () -> expenseService.cancelExpense(paidExpenseId, new ReasonRequest("Erro"), actorId))
+            () ->
+                expenseService.cancelExpense(
+                    companyId, paidExpenseId, new ReasonRequest("Erro"), actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessageContaining("paid, partially paid");
   }
 
   @Test
-  void validatesAttachmentTypeSignatureSizeAndOwnership() {
+  void validatesAttachmentTypeSignatureSizeAndTenantOwnership() {
     AccountPayableModel payable = openPayable(new BigDecimal("200.00"), LocalDate.of(2026, 12, 10));
     ExpenseModel expense = payable.getExpense();
     UUID expenseId = expense.getId();
 
-    when(expenseRepository.findById(expenseId)).thenReturn(Optional.of(expense));
+    when(expenseRepository.findByIdAndCompanyId(expenseId, companyId))
+        .thenReturn(Optional.of(expense));
     when(attachmentRepository.save(any(ExpenseAttachmentModel.class)))
         .thenAnswer(
             inv -> {
@@ -312,58 +340,59 @@ class ExpenseServiceTest {
               return m;
             });
 
-    // Reject unsupported MIME type
     MockMultipartFile exeFile =
         new MockMultipartFile(
             "file", "malware.exe", "application/octet-stream", new byte[] {0x4D, 0x5A, 0x00});
-    assertThatThrownBy(() -> expenseService.uploadAttachment(expenseId, exeFile, actorId))
+    assertThatThrownBy(
+            () -> expenseService.uploadAttachment(companyId, expenseId, exeFile, actorId))
         .isInstanceOf(InvalidRequestException.class)
         .hasMessageContaining("Unsupported attachment file type");
 
-    // Reject spoofed PDF (wrong magic bytes)
     MockMultipartFile fakePdf =
         new MockMultipartFile(
             "file",
             "nota.pdf",
             "application/pdf",
             "not-a-real-pdf".getBytes(StandardCharsets.UTF_8));
-    assertThatThrownBy(() -> expenseService.uploadAttachment(expenseId, fakePdf, actorId))
+    assertThatThrownBy(
+            () -> expenseService.uploadAttachment(companyId, expenseId, fakePdf, actorId))
         .isInstanceOf(InvalidRequestException.class)
         .hasMessageContaining("does not match declared file type");
 
-    // Reject oversized file
     attachmentProperties.setMaxSizeBytes(10);
     byte[] validPdfBytes = "%PDF-1.7\n1234567890".getBytes(StandardCharsets.US_ASCII);
     MockMultipartFile oversizedPdf =
         new MockMultipartFile("file", "nota.pdf", "application/pdf", validPdfBytes);
-    assertThatThrownBy(() -> expenseService.uploadAttachment(expenseId, oversizedPdf, actorId))
+    assertThatThrownBy(
+            () -> expenseService.uploadAttachment(companyId, expenseId, oversizedPdf, actorId))
         .isInstanceOf(InvalidRequestException.class)
         .hasMessageContaining("exceeds maximum allowed size");
 
-    // Accept valid PDF
     attachmentProperties.setMaxSizeBytes(1024 * 1024);
     MockMultipartFile validPdf =
         new MockMultipartFile("file", "../sub/fatura-11.pdf", "application/pdf", validPdfBytes);
     ExpenseAttachmentResponse uploaded =
-        expenseService.uploadAttachment(expenseId, validPdf, actorId);
+        expenseService.uploadAttachment(companyId, expenseId, validPdf, actorId);
 
     assertThat(uploaded.originalFilename()).isEqualTo("fatura-11.pdf");
     assertThat(uploaded.contentType()).isEqualTo("application/pdf");
     assertThat(uploaded.fileSize()).isEqualTo(validPdfBytes.length);
-    verify(attachmentStorage).store(any(), eq(validPdfBytes));
+    verify(attachmentStorage).store(eq(companyId), any(), eq(validPdfBytes));
 
-    // Reject cross-expense download
-    UUID otherExpenseId = UUID.randomUUID();
-    when(attachmentRepository.findByIdAndExpenseId(uploaded.id(), otherExpenseId))
+    UUID otherCompanyId = UUID.randomUUID();
+    when(attachmentRepository.findByIdAndExpenseIdAndCompanyId(
+            uploaded.id(), expenseId, otherCompanyId))
         .thenReturn(Optional.empty());
-    assertThatThrownBy(() -> expenseService.downloadAttachment(otherExpenseId, uploaded.id()))
+    assertThatThrownBy(
+            () -> expenseService.downloadAttachment(otherCompanyId, expenseId, uploaded.id()))
         .isInstanceOf(ResourceNotFoundException.class);
-    verify(attachmentStorage, never()).load(any());
+    verify(attachmentStorage, never()).load(any(), any());
   }
 
   private ExpenseCategoryModel activeCategory(UUID id, String name) {
     ExpenseCategoryModel category = new ExpenseCategoryModel();
     category.setId(id);
+    category.setCompanyId(companyId);
     category.setName(name);
     category.setActive(true);
     return category;
@@ -372,6 +401,7 @@ class ExpenseServiceTest {
   private SupplierModel activeSupplier(UUID id, String legalName) {
     SupplierModel supplier = new SupplierModel();
     supplier.setId(id);
+    supplier.setCompanyId(companyId);
     supplier.setLegalName(legalName);
     supplier.setActive(true);
     return supplier;
@@ -383,6 +413,7 @@ class ExpenseServiceTest {
 
     ExpenseModel expense = new ExpenseModel();
     expense.setId(UUID.randomUUID());
+    expense.setCompanyId(companyId);
     expense.setCategory(category);
     expense.setSupplier(supplier);
     expense.setDescription("Compra de insumos");
@@ -394,6 +425,7 @@ class ExpenseServiceTest {
 
     AccountPayableModel payable = new AccountPayableModel();
     payable.setId(UUID.randomUUID());
+    payable.setCompanyId(companyId);
     payable.setExpense(expense);
     payable.setSupplier(supplier);
     payable.setInstallmentNumber(1);

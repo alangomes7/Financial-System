@@ -10,5 +10,5 @@ import org.springframework.stereotype.Repository;
 public interface SaleItemRepository extends JpaRepository<SaleItemModel, UUID> {
 
   @EntityGraph(attributePaths = {"product"})
-  List<SaleItemModel> findBySaleIdOrderByCreatedAtAsc(UUID saleId);
+  List<SaleItemModel> findByCompanyIdAndSaleIdOrderByCreatedAtAsc(UUID companyId, UUID saleId);
 }

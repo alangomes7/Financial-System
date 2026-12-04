@@ -2,6 +2,7 @@ package br.com.financial.product;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.shared.exceptions.BusinessRuleException;
 import br.com.financial.shared.exceptions.ResourceNotFoundException;
 import java.math.BigDecimal;
@@ -32,21 +33,23 @@ public class ProductService {
 
   @Transactional(readOnly = true)
   public Page<ProductResponse> getProducts(
-      String search, ProductKind kind, Boolean active, Pageable pageable) {
+      UUID companyId, String search, ProductKind kind, Boolean active, Pageable pageable) {
     return productRepository
-        .searchProducts(normalizeOptional(search), kind, active, pageable)
+        .searchProducts(companyId, normalizeOptional(search), kind, active, pageable)
         .map(this::toResponse);
   }
 
   @Transactional(readOnly = true)
-  public ProductResponse getProductById(UUID id) {
-    return toResponse(findProduct(id));
+  public ProductResponse getProductById(UUID companyId, UUID id) {
+    return toResponse(findProduct(companyId, id));
   }
 
   @Transactional
-  public ProductResponse createProduct(ProductRequest request, UUID actorId) {
+  public ProductResponse createProduct(UUID companyId, ProductRequest request, UUID actorId) {
     validateTypeSpecificFields(request);
+    validateCodeUniqueness(companyId, request.code(), null);
     ProductModel product = new ProductModel();
+    product.setCompanyId(companyId);
     applyRequest(product, request);
     product.setActive(true);
 
@@ -66,19 +69,29 @@ public class ProductService {
               new InventoryMovementModel(
                   savedProduct, savedProduct.getQuantityOnHand(), "Initial stock", actorId));
       auditService.record(
+          companyId,
           actorId,
+          AccountType.COMPANY,
           AuditAction.INVENTORY_MOVEMENT_CREATED,
           "INVENTORY_MOVEMENT",
           initialMovement.getId());
     }
-    auditService.record(actorId, AuditAction.PRODUCT_CREATED, "PRODUCT", savedProduct.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PRODUCT_CREATED,
+        "PRODUCT",
+        savedProduct.getId());
     return toResponse(savedProduct);
   }
 
   @Transactional
-  public ProductResponse updateProduct(UUID id, ProductRequest request, UUID actorId) {
+  public ProductResponse updateProduct(
+      UUID companyId, UUID id, ProductRequest request, UUID actorId) {
     validateTypeSpecificFields(request);
-    ProductModel product = findProduct(id);
+    ProductModel product = findProduct(companyId, id);
+    validateCodeUniqueness(companyId, request.code(), id);
     if (request.quantity() != null
         && (product.getKind() != ProductKind.PRODUCT
             || request.quantity().compareTo(product.getQuantityOnHand()) != 0)) {
@@ -91,32 +104,47 @@ public class ProductService {
 
     applyRequest(product, request);
     ProductModel updatedProduct = productRepository.save(product);
-    auditService.record(actorId, AuditAction.PRODUCT_UPDATED, "PRODUCT", updatedProduct.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PRODUCT_UPDATED,
+        "PRODUCT",
+        updatedProduct.getId());
     return toResponse(updatedProduct);
   }
 
   @Transactional
-  public ProductResponse deactivateProduct(UUID id, UUID actorId) {
-    ProductModel product = findProduct(id);
+  public ProductResponse deactivateProduct(UUID companyId, UUID id, UUID actorId) {
+    ProductModel product = findProduct(companyId, id);
     product.setActive(false);
     ProductModel savedProduct = productRepository.save(product);
-    auditService.record(actorId, AuditAction.PRODUCT_DEACTIVATED, "PRODUCT", savedProduct.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PRODUCT_DEACTIVATED,
+        "PRODUCT",
+        savedProduct.getId());
     return toResponse(savedProduct);
   }
 
   @Transactional(readOnly = true)
-  public Page<InventoryMovementResponse> getMovements(UUID productId, Pageable pageable) {
-    ProductModel product = findProduct(productId);
+  public Page<InventoryMovementResponse> getMovements(
+      UUID companyId, UUID productId, Pageable pageable) {
+    ProductModel product = findProduct(companyId, productId);
     requirePhysicalProduct(product);
-    return movementRepository.findByProductId(productId, pageable).map(this::toMovementResponse);
+    return movementRepository
+        .findByCompanyIdAndProductId(companyId, productId, pageable)
+        .map(this::toMovementResponse);
   }
 
   @Transactional
   public InventoryMovementResponse createMovement(
-      UUID productId, InventoryMovementRequest request, UUID actorId) {
+      UUID companyId, UUID productId, InventoryMovementRequest request, UUID actorId) {
     ProductModel product =
         productRepository
-            .findByIdForUpdate(productId)
+            .findByIdAndCompanyIdForUpdate(productId, companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Product not found with ID: " + productId));
     requirePhysicalProduct(product);
@@ -136,17 +164,25 @@ public class ProductService {
         movementRepository.save(
             new InventoryMovementModel(product, delta, request.reason().trim(), actorId));
     auditService.record(
-        actorId, AuditAction.INVENTORY_MOVEMENT_CREATED, "INVENTORY_MOVEMENT", movement.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.INVENTORY_MOVEMENT_CREATED,
+        "INVENTORY_MOVEMENT",
+        movement.getId());
     return toMovementResponse(movement);
   }
 
   @Transactional
   public java.util.List<InvoiceLineItemResponse> importInvoiceLines(
-      InvoiceLineBatchImportRequest request, UUID actorId) {
+      UUID companyId, InvoiceLineBatchImportRequest request, UUID actorId) {
     java.util.List<InvoiceLineItemResponse> imported = new java.util.ArrayList<>();
     for (ProductRequest itemRequest : request.items()) {
+      validateUnit(itemRequest.unit());
       validateInvoiceLineFields(itemRequest);
+      validateCodeUniqueness(companyId, itemRequest.code(), null);
       ProductModel product = new ProductModel();
+      product.setCompanyId(companyId);
       applyRequest(product, itemRequest);
       product.setActive(true);
 
@@ -169,14 +205,23 @@ public class ProductService {
                     "Invoice line import",
                     actorId));
         auditService.record(
+            companyId,
             actorId,
+            AccountType.COMPANY,
             AuditAction.INVENTORY_MOVEMENT_CREATED,
             "INVENTORY_MOVEMENT",
             initialMovement.getId());
       }
-      auditService.record(actorId, AuditAction.PRODUCT_CREATED, "PRODUCT", savedProduct.getId());
+      auditService.record(
+          companyId,
+          actorId,
+          AccountType.COMPANY,
+          AuditAction.PRODUCT_CREATED,
+          "PRODUCT",
+          savedProduct.getId());
 
       InvoiceLineItemModel lineItem = new InvoiceLineItemModel();
+      lineItem.setCompanyId(companyId);
       lineItem.setProduct(savedProduct);
       lineItem.setKind(itemRequest.kind());
       lineItem.setCode(normalizeOptional(itemRequest.code()));
@@ -198,23 +243,29 @@ public class ProductService {
 
       InvoiceLineItemModel savedLine = invoiceLineItemRepository.save(lineItem);
       auditService.record(
-          actorId, AuditAction.INVOICE_LINE_ITEM_IMPORTED, "INVOICE_LINE_ITEM", savedLine.getId());
+          companyId,
+          actorId,
+          AccountType.COMPANY,
+          AuditAction.INVOICE_LINE_ITEM_IMPORTED,
+          "INVOICE_LINE_ITEM",
+          savedLine.getId());
       imported.add(toInvoiceLineResponse(savedLine));
     }
     return imported;
   }
 
   @Transactional(readOnly = true)
-  public Page<InvoiceLineItemResponse> getInvoiceLines(UUID productId, Pageable pageable) {
-    findProduct(productId);
+  public Page<InvoiceLineItemResponse> getInvoiceLines(
+      UUID companyId, UUID productId, Pageable pageable) {
+    findProduct(companyId, productId);
     return invoiceLineItemRepository
-        .findByProductId(productId, pageable)
+        .findByCompanyIdAndProductId(companyId, productId, pageable)
         .map(this::toInvoiceLineResponse);
   }
 
-  private ProductModel findProduct(UUID id) {
+  private ProductModel findProduct(UUID companyId, UUID id) {
     return productRepository
-        .findById(id)
+        .findByIdAndCompanyId(id, companyId)
         .orElseThrow(() -> new ResourceNotFoundException("Product not found with ID: " + id));
   }
 
@@ -225,6 +276,11 @@ public class ProductService {
   }
 
   private void validateTypeSpecificFields(ProductRequest request) {
+    String unit = normalizeOptional(request.unit());
+    if (unit != null && !ProductUnit.isSupported(unit)) {
+      throw new BusinessRuleException(
+          "Unsupported unit. Use one of: " + ProductUnit.supportedCodes());
+    }
     if (request.kind() == ProductKind.PRODUCT
         && (request.issqnBase() != null || request.issqnValue() != null)) {
       throw new BusinessRuleException("ISSQN fields are only available for services.");
@@ -239,6 +295,29 @@ public class ProductService {
             || request.ipiValue() != null)) {
       throw new BusinessRuleException(
           "Inventory and product tax fields are only available for products.");
+    }
+  }
+
+  private void validateUnit(String value) {
+    String unit = normalizeOptional(value);
+    if (unit != null && !ProductUnit.isSupported(unit)) {
+      throw new BusinessRuleException(
+          "Unsupported unit. Use one of: " + ProductUnit.supportedCodes());
+    }
+  }
+
+  private void validateCodeUniqueness(UUID companyId, String code, UUID currentId) {
+    String normalizedCode = normalizeOptional(code);
+    if (normalizedCode == null) {
+      return;
+    }
+    boolean alreadyExists =
+        currentId == null
+            ? productRepository.existsByCompanyIdAndCodeIgnoreCase(companyId, normalizedCode)
+            : productRepository.existsByCompanyIdAndCodeIgnoreCaseAndIdNot(
+                companyId, normalizedCode, currentId);
+    if (alreadyExists) {
+      throw new BusinessRuleException("Product or service code already exists.");
     }
   }
 
@@ -265,7 +344,8 @@ public class ProductService {
     product.setNcm(normalizeOptional(request.ncm()));
     product.setCstCsosn(normalizeOptional(request.cstCsosn()));
     product.setCfop(normalizeOptional(request.cfop()));
-    product.setUnit(normalizeOptional(request.unit()));
+    String unit = normalizeOptional(request.unit());
+    product.setUnit(unit == null ? null : unit.toUpperCase(java.util.Locale.ROOT));
     product.setUnitPrice(request.unitPrice());
     product.setTotalPrice(request.totalPrice());
     product.setDiscount(request.discount());

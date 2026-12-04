@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { Suspense } from "react";
 import { ToastContainer } from "react-toastify";
 import { AppNavigation } from "@/components/app-navigation";
 import { AuthProvider } from "@/lib/auth-context";
@@ -8,7 +8,9 @@ import { AuthProvider } from "@/lib/auth-context";
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <AuthProvider>
-      <AppNavigation />
+      <Suspense fallback={null}>
+        <AppNavigation />
+      </Suspense>
       {children}
       <ToastContainer
         position="top-right"

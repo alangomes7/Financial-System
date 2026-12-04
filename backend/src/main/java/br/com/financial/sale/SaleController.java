@@ -1,5 +1,7 @@
 package br.com.financial.sale;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import br.com.financial.shared.exceptions.InvalidRequestException;
 import br.com.financial.shared.pagination.PageResponse;
 import jakarta.validation.Valid;
@@ -12,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,15 +27,18 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @RestController
 @RequestMapping("/api/v1/sales")
+@PreAuthorize("hasRole('COMPANY')")
 public class SaleController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
       Set.of("saleDate", "totalAmount", "status", "createdAt", "updatedAt");
 
   private final SaleService saleService;
+  private final PrincipalResolver principalResolver;
 
-  public SaleController(SaleService saleService) {
+  public SaleController(SaleService saleService, PrincipalResolver principalResolver) {
     this.saleService = saleService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
@@ -41,7 +47,9 @@ public class SaleController {
       @RequestParam(required = false) UUID customerId,
       @RequestParam(required = false) SaleStatus status,
       @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC)
-          Pageable pageable) {
+          Pageable pageable,
+      Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     pageable.getSort().stream()
         .map(Sort.Order::getProperty)
         .filter(property -> !SORTABLE_PROPERTIES.contains(property))
@@ -51,15 +59,17 @@ public class SaleController {
               throw new InvalidRequestException("Unsupported sort property: " + property);
             });
 
-    Page<SaleResponse> sales = saleService.getSales(search, customerId, status, pageable);
+    Page<SaleResponse> sales =
+        saleService.getSales(principal.companyId(), search, customerId, status, pageable);
     return ResponseEntity.ok(PageResponse.from(sales));
   }
 
   @PostMapping
   public ResponseEntity<SaleResponse> createSale(
       @Valid @RequestBody SaleRequest request, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     SaleResponse created =
-        saleService.createSale(request, UUID.fromString(authentication.getName()));
+        saleService.createSale(principal.companyId(), request, principal.accountId());
     URI location =
         ServletUriComponentsBuilder.fromCurrentRequest()
             .path("/{id}")
@@ -69,15 +79,18 @@ public class SaleController {
   }
 
   @GetMapping("/{id}")
-  public ResponseEntity<SaleResponse> getSale(@PathVariable UUID id) {
-    return ResponseEntity.ok(saleService.getSaleById(id));
+  public ResponseEntity<SaleResponse> getSale(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(saleService.getSaleById(principal.companyId(), id));
   }
 
   @PostMapping("/{id}/confirm")
   public ResponseEntity<SaleResponse> confirmSale(
       @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        saleService.confirmSale(id, UUID.fromString(authentication.getName())));
+        saleService.confirmSale(principal.companyId(), id, principal.accountId()));
   }
 
   @PostMapping("/{id}/cancel")
@@ -85,8 +98,9 @@ public class SaleController {
       @PathVariable UUID id,
       @Valid @RequestBody ReasonRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        saleService.cancelSale(id, request, UUID.fromString(authentication.getName())));
+        saleService.cancelSale(principal.companyId(), id, request, principal.accountId()));
   }
 
   @PostMapping("/{id}/payments")
@@ -94,12 +108,15 @@ public class SaleController {
       @PathVariable UUID id,
       @Valid @RequestBody SalePaymentRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        saleService.recordSalePayment(id, request, UUID.fromString(authentication.getName())));
+        saleService.recordSalePayment(principal.companyId(), id, request, principal.accountId()));
   }
 
   @GetMapping("/{id}/receivables")
-  public ResponseEntity<List<AccountReceivableResponse>> getSaleReceivables(@PathVariable UUID id) {
-    return ResponseEntity.ok(saleService.getSaleReceivables(id));
+  public ResponseEntity<List<AccountReceivableResponse>> getSaleReceivables(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(saleService.getSaleReceivables(principal.companyId(), id));
   }
 }

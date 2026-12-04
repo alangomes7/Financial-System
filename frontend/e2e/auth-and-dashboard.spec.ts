@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   createInitialMockState,
   installMockApi,
-  loginAsAdmin,
+  loginAsCompany,
 } from "./fixtures/mock-api";
 
 test.describe("Authentication and Financial Dashboard", () => {
@@ -33,7 +33,7 @@ test.describe("Authentication and Financial Dashboard", () => {
     page,
   }) => {
     await installMockApi(page);
-    await loginAsAdmin(page);
+    await loginAsCompany(page);
 
     // Cards must match backend reconciliation, overdue items, and cash accounts + all-time net movement
     await expect(page.getByTestId("card-receivables")).toContainText("R$ 1.500,00");
@@ -78,7 +78,7 @@ test.describe("Authentication and Financial Dashboard", () => {
     const state = createInitialMockState();
     state.failReconciliationOnce = true;
     await installMockApi(page, state);
-    await loginAsAdmin(page);
+    await loginAsCompany(page);
 
     await expect(
       page.getByRole("alert").filter({ hasText: "Serviço temporariamente indisponível" }),

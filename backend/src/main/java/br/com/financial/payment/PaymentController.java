@@ -1,5 +1,7 @@
 package br.com.financial.payment;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import br.com.financial.sale.PaymentDirection;
 import br.com.financial.sale.PaymentMethod;
 import br.com.financial.sale.PaymentStatus;
@@ -15,6 +17,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -27,15 +30,18 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/finance/payments")
+@PreAuthorize("hasRole('COMPANY')")
 public class PaymentController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
       Set.of("paymentDate", "amount", "direction", "method", "status", "createdAt");
 
   private final PaymentService paymentService;
+  private final PrincipalResolver principalResolver;
 
-  public PaymentController(PaymentService paymentService) {
+  public PaymentController(PaymentService paymentService, PrincipalResolver principalResolver) {
     this.paymentService = paymentService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
@@ -48,7 +54,9 @@ public class PaymentController {
       @RequestParam(required = false) LocalDate dateFrom,
       @RequestParam(required = false) LocalDate dateTo,
       @PageableDefault(size = 20, sort = "paymentDate", direction = Sort.Direction.DESC)
-          Pageable pageable) {
+          Pageable pageable,
+      Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     pageable.getSort().stream()
         .map(Sort.Order::getProperty)
         .filter(property -> !SORTABLE_PROPERTIES.contains(property))
@@ -60,13 +68,23 @@ public class PaymentController {
 
     Page<PaymentResponse> page =
         paymentService.getPayments(
-            direction, status, method, cashAccountId, refund, dateFrom, dateTo, pageable);
+            principal.companyId(),
+            direction,
+            status,
+            method,
+            cashAccountId,
+            refund,
+            dateFrom,
+            dateTo,
+            pageable);
     return ResponseEntity.ok(PageResponse.from(page));
   }
 
   @GetMapping("/{id}")
-  public ResponseEntity<PaymentResponse> getPayment(@PathVariable UUID id) {
-    return ResponseEntity.ok(paymentService.getPaymentById(id));
+  public ResponseEntity<PaymentResponse> getPayment(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(paymentService.getPaymentById(principal.companyId(), id));
   }
 
   @PostMapping
@@ -74,9 +92,10 @@ public class PaymentController {
       @Valid @RequestBody PaymentPostRequest request,
       @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     PaymentResponse created =
         paymentService.postPayment(
-            request, idempotencyKey, UUID.fromString(authentication.getName()));
+            principal.companyId(), request, idempotencyKey, principal.accountId());
     return ResponseEntity.status(HttpStatus.CREATED).body(created);
   }
 
@@ -86,9 +105,10 @@ public class PaymentController {
       @Valid @RequestBody PaymentReversalRequest request,
       @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
         paymentService.reversePayment(
-            id, request, idempotencyKey, UUID.fromString(authentication.getName())));
+            principal.companyId(), id, request, idempotencyKey, principal.accountId()));
   }
 
   @PostMapping("/{id}/refund")
@@ -97,9 +117,10 @@ public class PaymentController {
       @Valid @RequestBody PaymentRefundRequest request,
       @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     PaymentResponse refunded =
         paymentService.refundPayment(
-            id, request, idempotencyKey, UUID.fromString(authentication.getName()));
+            principal.companyId(), id, request, idempotencyKey, principal.accountId());
     return ResponseEntity.status(HttpStatus.CREATED).body(refunded);
   }
 }

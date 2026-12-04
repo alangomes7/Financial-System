@@ -1,6 +1,5 @@
 package br.com.financial.auth;
 
-import br.com.financial.user.UserModel;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -18,8 +17,8 @@ public class RefreshToken {
   @Id private UUID id;
 
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "user_id", nullable = false)
-  private UserModel user;
+  @JoinColumn(name = "account_id", nullable = false)
+  private AuthAccountModel account;
 
   @Column(name = "token_hash", nullable = false, unique = true, length = 64)
   private String tokenHash;
@@ -30,26 +29,29 @@ public class RefreshToken {
   @Column(name = "revoked_at")
   private LocalDateTime revokedAt;
 
+  @Column(name = "created_at", nullable = false, updatable = false)
+  private LocalDateTime createdAt;
+
   protected RefreshToken() {}
 
   public RefreshToken(
-      UserModel user, String tokenHash, LocalDateTime expiresAt, LocalDateTime createdAt) {
+      AuthAccountModel account,
+      String tokenHash,
+      LocalDateTime expiresAt,
+      LocalDateTime createdAt) {
     this.id = UUID.randomUUID();
-    this.user = user;
+    this.account = account;
     this.tokenHash = tokenHash;
     this.expiresAt = expiresAt;
     this.createdAt = createdAt;
   }
 
-  @Column(name = "created_at", nullable = false, updatable = false)
-  private LocalDateTime createdAt;
-
   public UUID getId() {
     return id;
   }
 
-  public UserModel getUser() {
-    return user;
+  public AuthAccountModel getAccount() {
+    return account;
   }
 
   public String getTokenHash() {

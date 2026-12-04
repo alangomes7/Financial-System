@@ -9,5 +9,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface InvoiceLineItemRepository extends JpaRepository<InvoiceLineItemModel, UUID> {
 
-  Page<InvoiceLineItemModel> findByProductId(UUID productId, Pageable pageable);
+  Page<InvoiceLineItemModel> findByCompanyIdAndProductId(
+      UUID companyId, UUID productId, Pageable pageable);
 }

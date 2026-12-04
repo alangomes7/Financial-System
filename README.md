@@ -1,15 +1,8 @@
 # Financial Management System
 
-A modern, secure and modular financial management application for a
-single Brazilian company. It centralizes customers, products and
-services, sales, income, expenses, accounts payable and receivable,
-internal employee payslips, customer negotiations, payment reminders and
-financial reporting.
+A modern, secure, multi-company modular monolith for managing Brazilian companies with strict tenant isolation. It centralizes customers (CRM/business records only), suppliers, products and services, sales, income, expenses, accounts payable and receivable, internal payment statements, customer negotiations, payment reminders, and financial reporting.
 
-The initial release is a **single-company application**. The
-architecture should remain modular and extensible so that multi-tenant
-SaaS capabilities can be introduced in a future project phase without
-complicating the MVP.
+Each company operates in an isolated tenant workspace via a dedicated `COMPANY` account, while platform operators use a separate `SYSTEM_ADMINISTRATOR` account to create, update, activate/deactivate, and reset credentials for company accounts without access to company operational data.
 
 ## Project status
 
@@ -169,30 +162,23 @@ npm ci
 npm run dev
 ```
 
-### Initial developer superuser
+### Initial `SYSTEM_ADMINISTRATOR` bootstrap (no hardcoded credentials)
 
-On a fresh database, Flyway migration `V7` seeds a developer account:
+Hardcoded development credentials (`dev@financial.com`) are removed and blocked in production (`SystemAdminBootstrapService.verifyProductionSafety()`).
 
-| Name | Email | Password | Roles |
-| --- | --- | --- | --- |
-| Super User Developer | `dev@financial.com` | `Admin@123456!` | `SUPERUSER`, `ADMINISTRATOR` |
-
-The migration stores the Argon2id hash of this local development password. To
-reset or change the password locally, run the following in an interactive
-terminal from `backend/`:
+To bootstrap or update the initial `SYSTEM_ADMINISTRATOR` account from environment variables (`APP_BOOTSTRAP_SYSTEM_ADMIN_ENV_ENABLED=true`, `APP_BOOTSTRAP_SYSTEM_ADMIN_EMAIL`, `APP_BOOTSTRAP_SYSTEM_ADMIN_NAME`, `APP_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD`) or via an interactive CLI reset:
 
 ```powershell
 .\mvnw.cmd package -DskipTests
-java -jar target\backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.admin.reset-superuser-password=true
+java -jar target\backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.bootstrap.system-admin=true
 ```
 
 ```bash
 ./mvnw package -DskipTests
-java -jar target/backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.admin.reset-superuser-password=true
+java -jar target/backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.bootstrap.system-admin=true
 ```
 
-The command prompts for a new password without echoing it, requires at least
-12 characters, confirms it, and stores only its Argon2id hash. Do not pass
+The CLI command prompts for email, display name, and a password of at least 12 characters without echoing it, then stores its Argon2id hash in `auth_accounts`. Once logged in at `/admin/login` (or `POST /api/v1/auth/admin/login`), the `SYSTEM_ADMINISTRATOR` provisions company accounts under `/admin/companies` (`/api/v1/admin/companies`), which log in separately at `/login` (`POST /api/v1/auth/company/login`).
 passwords as command-line arguments or commit them to files. This account is
 for development only and must not be used in production.
 

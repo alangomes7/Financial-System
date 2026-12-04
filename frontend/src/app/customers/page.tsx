@@ -4,10 +4,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { FormErrorSummary } from "@/components/form-controls";
 import { ProtectedRoute } from "@/components/protected-route";
 import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
+import { firstFieldError, requiredField, validEmail } from "@/lib/validation";
+import { canManageMasterData } from "@/lib/permissions";
 import {
   Customer,
   CustomerRequest,
@@ -35,7 +38,8 @@ const EMPTY_FORM: CustomerRequest = {
 };
 
 export default function CustomersPage() {
-  const { token } = useAuth();
+  const { token, account } = useAuth();
+  const canManage = canManageMasterData(account);
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [totalElements, setTotalElements] = useState(0);
@@ -53,6 +57,7 @@ export default function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [formData, setFormData] = useState<CustomerRequest>(EMPTY_FORM);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [customerToDeactivate, setCustomerToDeactivate] = useState<Customer | null>(null);
   const [isDeactivating, setIsDeactivating] = useState(false);
 
@@ -97,6 +102,7 @@ export default function CustomersPage() {
   const openCreateForm = () => {
     setEditingCustomer(null);
     setFormData(EMPTY_FORM);
+    setFormError(null);
     setIsFormOpen(true);
   };
 
@@ -118,13 +124,19 @@ export default function CustomersPage() {
       ctf: customer.ctf || "",
       criatorio: customer.criatorio || "",
     });
+    setFormError(null);
     setIsFormOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !formData.colaborador.trim()) {
-      toast.error("O nome do cliente é obrigatório.");
+    const validationError = firstFieldError({
+      colaborador: requiredField(formData.colaborador, "Nome do cliente") ?? "",
+      email: validEmail(formData.emailGoogleDrive) ?? "",
+    });
+    if (!token || validationError) {
+      setFormError(validationError ?? "Sessão expirada. Entre novamente.");
+      toast.error(validationError ?? "Sessão expirada. Entre novamente.");
       return;
     }
 
@@ -150,7 +162,9 @@ export default function CustomersPage() {
       setIsFormOpen(false);
       triggerReload();
     } catch (err) {
-      toast.error(extractAuthErrorMessage(err));
+      const message = extractAuthErrorMessage(err);
+      setFormError(message);
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
@@ -194,13 +208,15 @@ export default function CustomersPage() {
             </h1>
           </div>
           <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={openCreateForm}
-              className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
-            >
-              Novo Cliente
-            </button>
+            {canManage ? (
+              <button
+                type="button"
+                onClick={openCreateForm}
+                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
+              >
+                Novo Cliente
+              </button>
+            ) : null}
             <UserNav />
           </div>
         </header>
@@ -281,7 +297,8 @@ export default function CustomersPage() {
                 Cancelar
               </button>
             </div>
-            <form onSubmit={handleSave} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormErrorSummary message={formError} />
+            <form onSubmit={handleSave} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label
                   htmlFor="customer-name"
@@ -291,6 +308,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-name"
+                  aria-label="Nome completo *"
                   type="text"
                   required
                   value={formData.colaborador}
@@ -308,6 +326,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-cpf"
+                  aria-label="CPF *"
                   type="text"
                   required
                   maxLength={14}
@@ -327,6 +346,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-rg"
+                  aria-label="RG *"
                   type="text"
                   required
                   value={formData.rg}
@@ -344,6 +364,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-email"
+                  aria-label="E-mail Google Drive"
                   type="email"
                   required
                   value={formData.emailGoogleDrive}
@@ -363,6 +384,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-phone"
+                  aria-label="Telefone *"
                   type="text"
                   required
                   maxLength={30}
@@ -382,6 +404,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-cep"
+                  aria-label="CEP *"
                   type="text"
                   required
                   maxLength={9}
@@ -401,6 +424,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-street"
+                  aria-label="Rua *"
                   type="text"
                   required
                   value={formData.rua}
@@ -418,6 +442,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-address-number"
+                  aria-label="Número do endereço *"
                   type="text"
                   required
                   value={formData.numeroEndereco}
@@ -451,6 +476,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-neighborhood"
+                  aria-label="Bairro *"
                   type="text"
                   required
                   value={formData.bairro}
@@ -468,6 +494,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-city"
+                  aria-label="Cidade *"
                   type="text"
                   required
                   value={formData.cidade}
@@ -485,6 +512,7 @@ export default function CustomersPage() {
                 </label>
                 <input
                   id="customer-state"
+                  aria-label="UF *"
                   type="text"
                   required
                   maxLength={2}
@@ -669,14 +697,16 @@ export default function CustomersPage() {
                           >
                             Ver
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditForm(customer)}
-                            className="rounded border border-zinc-300 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
-                          >
-                            Editar
-                          </button>
-                          {customer.active && (
+                          {canManage ? (
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(customer)}
+                              className="rounded border border-zinc-300 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+                            >
+                              Editar
+                            </button>
+                          ) : null}
+                          {canManage && customer.active && (
                             <button
                               type="button"
                               onClick={() => setCustomerToDeactivate(customer)}

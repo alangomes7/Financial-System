@@ -19,16 +19,24 @@ public class WebConfig implements WebMvcConfigurer {
 
   private final List<String> allowedOrigins;
   private final AuthRateLimitInterceptor authRateLimitInterceptor;
+  private final boolean requireHttps;
 
   public WebConfig(
       @Value("${app.cors.allowed-origins}") List<String> allowedOrigins,
-      AuthRateLimitInterceptor authRateLimitInterceptor) {
+      AuthRateLimitInterceptor authRateLimitInterceptor,
+      @Value("${app.security.require-https:false}") boolean requireHttps) {
     this.allowedOrigins =
         allowedOrigins.stream()
             .map(s -> s == null ? "" : s.trim())
             .filter(s -> !s.isEmpty())
             .toList();
     this.authRateLimitInterceptor = authRateLimitInterceptor;
+    this.requireHttps = requireHttps;
+    if (requireHttps
+        && this.allowedOrigins.stream().anyMatch(origin -> !origin.startsWith("https://"))) {
+      throw new IllegalStateException(
+          "Production CORS origins must use HTTPS (APP_CORS_ALLOWED_ORIGINS)");
+    }
   }
 
   @Override

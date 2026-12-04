@@ -1,5 +1,6 @@
 package br.com.financial.supplier;
 
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -11,14 +12,17 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface SupplierRepository extends JpaRepository<SupplierModel, UUID> {
 
-  boolean existsByTaxDocument(String taxDocument);
+  Optional<SupplierModel> findByIdAndCompanyId(UUID id, UUID companyId);
 
-  boolean existsByTaxDocumentAndIdNot(String taxDocument, UUID id);
+  boolean existsByCompanyIdAndTaxDocument(UUID companyId, String taxDocument);
+
+  boolean existsByCompanyIdAndTaxDocumentAndIdNot(UUID companyId, String taxDocument, UUID id);
 
   @Query(
       """
       SELECT s FROM SupplierModel s
-      WHERE (:active IS NULL OR s.active = :active)
+      WHERE s.companyId = :companyId
+        AND (:active IS NULL OR s.active = :active)
         AND (
           :search IS NULL
           OR LOWER(s.legalName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
@@ -29,5 +33,8 @@ public interface SupplierRepository extends JpaRepository<SupplierModel, UUID> {
         )
       """)
   Page<SupplierModel> searchSuppliers(
-      @Param("search") String search, @Param("active") Boolean active, Pageable pageable);
+      @Param("companyId") UUID companyId,
+      @Param("search") String search,
+      @Param("active") Boolean active,
+      Pageable pageable);
 }

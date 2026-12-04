@@ -1,0 +1,12 @@
+[Unit]
+Description=Financial System PostgreSQL backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=financial-app
+WorkingDirectory=/opt/financial-system
+Environment=BACKUP_DIR=/var/backups/financial-system
+Environment=BACKUP_RETENTION_DAYS=30
+ExecStart=/usr/bin/env bash /opt/financial-system/infrastructure/database/backup.sh

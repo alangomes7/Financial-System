@@ -16,19 +16,23 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface SaleRepository extends JpaRepository<SaleModel, UUID> {
 
+  boolean existsByIdAndCompanyId(UUID id, UUID companyId);
+
   @EntityGraph(attributePaths = {"customer"})
-  Optional<SaleModel> findWithCustomerById(UUID id);
+  Optional<SaleModel> findWithCustomerByIdAndCompanyId(UUID id, UUID companyId);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @EntityGraph(attributePaths = {"customer"})
-  @Query("SELECT s FROM SaleModel s WHERE s.id = :id")
-  Optional<SaleModel> findByIdForUpdate(@Param("id") UUID id);
+  @Query("SELECT s FROM SaleModel s WHERE s.id = :id AND s.companyId = :companyId")
+  Optional<SaleModel> findByIdAndCompanyIdForUpdate(
+      @Param("id") UUID id, @Param("companyId") UUID companyId);
 
   @EntityGraph(attributePaths = {"customer"})
   @Query(
       """
       SELECT s FROM SaleModel s
-      WHERE (:customerId IS NULL OR s.customer.id = :customerId)
+      WHERE s.companyId = :companyId
+        AND (:customerId IS NULL OR s.customer.id = :customerId)
         AND (:status IS NULL OR s.status = :status)
         AND (
           :overdue IS NULL
@@ -38,6 +42,7 @@ public interface SaleRepository extends JpaRepository<SaleModel, UUID> {
             AND EXISTS (
               SELECT r.id FROM AccountReceivableModel r
               WHERE r.sale = s
+                AND r.companyId = :companyId
                 AND r.status IN (br.com.financial.sale.ReceivableStatus.OPEN, br.com.financial.sale.ReceivableStatus.PARTIALLY_PAID)
                 AND r.outstandingAmount > 0
                 AND r.dueDate < :today
@@ -52,6 +57,7 @@ public interface SaleRepository extends JpaRepository<SaleModel, UUID> {
         )
       """)
   Page<SaleModel> searchSales(
+      @Param("companyId") UUID companyId,
       @Param("search") String search,
       @Param("customerId") UUID customerId,
       @Param("status") SaleStatus status,

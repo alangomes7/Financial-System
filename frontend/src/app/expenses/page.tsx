@@ -110,10 +110,8 @@ function payableStatusBadgeClass(status: PayableStatus): string {
 }
 
 export default function ExpensesPage() {
-  const { token, user } = useAuth();
-  const canManage = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canManage = account?.accountType === "COMPANY";
 
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);

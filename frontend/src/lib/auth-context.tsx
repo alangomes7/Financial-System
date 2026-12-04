@@ -4,22 +4,29 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
 import {
-  AuthenticatedUser,
+  AccountType,
+  AuthenticatedAccount,
+  AUTH_SESSION_UPDATED_EVENT,
   StoredSession,
   loadSession,
   saveSession,
   clearSession,
-  loginApi,
+  loginCompanyApi,
+  loginAdminApi,
   logoutApi,
   extractAuthErrorMessage,
 } from "./auth";
+import { refreshStoredSession } from "./api";
 
 interface AuthContextValue {
-  user: AuthenticatedUser | null;
+  account: AuthenticatedAccount | null;
+  accountType: AccountType | null;
   token: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  login: (email: string, password: string, redirectTo?: string) => Promise<boolean>;
+  loginCompany: (email: string, password: string, redirectTo?: string) => Promise<boolean>;
+  loginAdmin: (email: string, password: string, redirectTo?: string) => Promise<boolean>;
+  refreshAuth: () => Promise<string | null>;
   logout: () => Promise<void>;
 }
 
@@ -31,59 +38,108 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
-    try {
-      const existing = loadSession();
-      if (existing) {
-        setSession(existing);
+    let active = true;
+
+    async function hydrate() {
+      try {
+        const existing = loadSession();
+        if (!existing) {
+          return;
+        }
+        if (existing.expiresAt <= Date.now() + 5_000) {
+          const refreshed = await refreshStoredSession();
+          if (active) {
+            setSession(refreshed);
+          }
+        } else if (active) {
+          setSession(existing);
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
       }
-    } finally {
-      setIsLoading(false);
     }
+
+    const onSessionUpdated = (event: Event) => {
+      const custom = event as CustomEvent<StoredSession | null>;
+      setSession(custom.detail ?? loadSession());
+    };
+
+    window.addEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
+    void hydrate();
+
+    return () => {
+      active = false;
+      window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
+    };
   }, []);
 
-  const login = useCallback(
+  const loginCompany = useCallback(
     async (email: string, password: string, redirectTo?: string): Promise<boolean> => {
       try {
-        const tokenResponse = await loginApi({ email, password });
+        const tokenResponse = await loginCompanyApi({ email, password });
         const saved = saveSession(tokenResponse);
         setSession(saved);
-        toast.success(`Bem-vindo, ${saved.user.fullName}!`);
-        if (redirectTo) {
-          router.push(redirectTo);
-        } else {
-          router.push("/");
-        }
+        toast.success(`Bem-vindo, ${saved.account.displayName}!`);
+        router.push(redirectTo || "/");
         return true;
       } catch (err) {
-        const message = extractAuthErrorMessage(err);
-        toast.error(message);
+        toast.error(extractAuthErrorMessage(err));
         return false;
       }
     },
     [router],
   );
 
+  const loginAdmin = useCallback(
+    async (email: string, password: string, redirectTo?: string): Promise<boolean> => {
+      try {
+        const tokenResponse = await loginAdminApi({ email, password });
+        const saved = saveSession(tokenResponse);
+        setSession(saved);
+        toast.success(`Bem-vindo, ${saved.account.displayName}!`);
+        router.push(redirectTo || "/admin/companies");
+        return true;
+      } catch (err) {
+        toast.error(extractAuthErrorMessage(err));
+        return false;
+      }
+    },
+    [router],
+  );
+
+  const refreshAuth = useCallback(async (): Promise<string | null> => {
+    const refreshed = await refreshStoredSession();
+    setSession(refreshed);
+    return refreshed?.accessToken ?? null;
+  }, []);
+
   const logout = useCallback(async (): Promise<void> => {
     const currentSession = session || loadSession();
+    const wasAdmin = currentSession?.account.accountType === "SYSTEM_ADMINISTRATOR";
     if (currentSession?.refreshToken) {
       try {
         await logoutApi(currentSession.refreshToken);
       } catch {
-        // ignore logout errors, clear locally anyway
+        // Clear locally regardless of backend result
       }
     }
     clearSession();
     setSession(null);
     toast.info("Você saiu do sistema.");
-    router.push("/login");
+    router.push(wasAdmin ? "/admin/login" : "/login");
   }, [session, router]);
 
   const value: AuthContextValue = {
-    user: session?.user || null,
-    token: session?.accessToken || null,
+    account: session?.account ?? null,
+    accountType: session?.account.accountType ?? null,
+    token: session?.accessToken ?? null,
     isLoading,
     isAuthenticated: Boolean(session?.accessToken),
-    login,
+    loginCompany,
+    loginAdmin,
+    refreshAuth,
     logout,
   };
 

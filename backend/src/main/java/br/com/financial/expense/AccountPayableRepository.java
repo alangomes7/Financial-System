@@ -17,22 +17,27 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface AccountPayableRepository extends JpaRepository<AccountPayableModel, UUID> {
 
-  @EntityGraph(attributePaths = {"expense", "expense.category", "supplier"})
-  List<AccountPayableModel> findByExpenseIdOrderByInstallmentNumberAsc(UUID expenseId);
+  List<AccountPayableModel> findAllByCompanyId(UUID companyId);
 
   @EntityGraph(attributePaths = {"expense", "expense.category", "supplier"})
-  Optional<AccountPayableModel> findWithDetailsById(UUID id);
+  List<AccountPayableModel> findByCompanyIdAndExpenseIdOrderByInstallmentNumberAsc(
+      UUID companyId, UUID expenseId);
+
+  @EntityGraph(attributePaths = {"expense", "expense.category", "supplier"})
+  Optional<AccountPayableModel> findWithDetailsByIdAndCompanyId(UUID id, UUID companyId);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @EntityGraph(attributePaths = {"expense", "expense.category", "supplier"})
-  @Query("SELECT p FROM AccountPayableModel p WHERE p.id = :id")
-  Optional<AccountPayableModel> findByIdForUpdate(@Param("id") UUID id);
+  @Query("SELECT p FROM AccountPayableModel p WHERE p.id = :id AND p.companyId = :companyId")
+  Optional<AccountPayableModel> findByIdAndCompanyIdForUpdate(
+      @Param("id") UUID id, @Param("companyId") UUID companyId);
 
   @EntityGraph(attributePaths = {"expense", "expense.category", "supplier"})
   @Query(
       """
       SELECT p FROM AccountPayableModel p
-      WHERE (:supplierId IS NULL OR p.supplier.id = :supplierId)
+      WHERE p.companyId = :companyId
+        AND (:supplierId IS NULL OR p.supplier.id = :supplierId)
         AND (:expenseId IS NULL OR p.expense.id = :expenseId)
         AND (:categoryId IS NULL OR p.expense.category.id = :categoryId)
         AND (:status IS NULL OR p.status = :status)
@@ -63,6 +68,7 @@ public interface AccountPayableRepository extends JpaRepository<AccountPayableMo
         )
       """)
   Page<AccountPayableModel> searchPayables(
+      @Param("companyId") UUID companyId,
       @Param("search") String search,
       @Param("supplierId") UUID supplierId,
       @Param("expenseId") UUID expenseId,

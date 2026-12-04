@@ -14,14 +14,19 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ExpenseRepository extends JpaRepository<ExpenseModel, UUID> {
 
+  boolean existsByIdAndCompanyId(UUID id, UUID companyId);
+
+  Optional<ExpenseModel> findByIdAndCompanyId(UUID id, UUID companyId);
+
   @EntityGraph(attributePaths = {"category", "supplier"})
-  Optional<ExpenseModel> findWithDetailsById(UUID id);
+  Optional<ExpenseModel> findWithDetailsByIdAndCompanyId(UUID id, UUID companyId);
 
   @EntityGraph(attributePaths = {"category", "supplier"})
   @Query(
       """
       SELECT e FROM ExpenseModel e
-      WHERE (:categoryId IS NULL OR e.category.id = :categoryId)
+      WHERE e.companyId = :companyId
+        AND (:categoryId IS NULL OR e.category.id = :categoryId)
         AND (:supplierId IS NULL OR e.supplier.id = :supplierId)
         AND (:status IS NULL OR e.status = :status)
         AND (:recurring IS NULL OR e.recurring = :recurring)
@@ -36,6 +41,7 @@ public interface ExpenseRepository extends JpaRepository<ExpenseModel, UUID> {
         )
       """)
   Page<ExpenseModel> searchExpenses(
+      @Param("companyId") UUID companyId,
       @Param("search") String search,
       @Param("categoryId") UUID categoryId,
       @Param("supplierId") UUID supplierId,

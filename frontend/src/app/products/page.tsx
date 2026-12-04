@@ -4,10 +4,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { FormErrorSummary, TextField } from "@/components/form-controls";
 import { ProtectedRoute } from "@/components/protected-route";
 import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
+import { requiredField } from "@/lib/validation";
+import { canManageMasterData } from "@/lib/permissions";
 import {
   createInventoryMovement,
   createProduct,
@@ -51,6 +54,24 @@ const EMPTY_FORM: ProductFormData = {
 const INPUT_CLASS =
   "mt-1 block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900";
 
+const SUPPORTED_UNITS = [
+  ["UN", "Unidade"],
+  ["KG", "Quilograma"],
+  ["G", "Grama"],
+  ["L", "Litro"],
+  ["ML", "Mililitro"],
+  ["M", "Metro"],
+  ["CM", "Centímetro"],
+  ["HR", "Hora (HR)"],
+  ["HOUR", "Hora"],
+  ["DAY", "Dia"],
+  ["MONTH", "Mês"],
+  ["SERV", "Serviço"],
+  ["KIT", "Kit"],
+  ["BOX", "Caixa"],
+  ["PACK", "Pacote"],
+] as const;
+
 function optionalValue(value: string | null | undefined): string | null {
   return value?.trim() ? value.trim() : null;
 }
@@ -64,10 +85,8 @@ function formatDecimal(value: string | null | undefined): string {
 }
 
 export default function ProductsPage() {
-  const { token, user } = useAuth();
-  const canManage = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canManage = canManageMasterData(account);
   const [products, setProducts] = useState<Product[]>([]);
   const [totalElements, setTotalElements] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -85,6 +104,7 @@ export default function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [formData, setFormData] = useState<ProductFormData>(EMPTY_FORM);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [productToDeactivate, setProductToDeactivate] = useState<Product | null>(null);
   const [isDeactivating, setIsDeactivating] = useState(false);
   const [movementRows, setMovementRows] = useState<InventoryMovement[]>([]);
@@ -195,6 +215,7 @@ export default function ProductsPage() {
   const openCreateForm = () => {
     setEditingProduct(null);
     setFormData(EMPTY_FORM);
+    setFormError(null);
     setIsFormOpen(true);
   };
 
@@ -218,6 +239,7 @@ export default function ProductsPage() {
       issqnBase: product.issqnBase ?? "",
       issqnValue: product.issqnValue ?? "",
     });
+    setFormError(null);
     setIsFormOpen(true);
   };
 
@@ -239,8 +261,10 @@ export default function ProductsPage() {
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!token || !formData.description.trim()) {
-      toast.error("A descrição é obrigatória.");
+    const validationError = requiredField(formData.description, "Descrição");
+    if (!token || validationError) {
+      setFormError(validationError ?? "Sessão expirada. Entre novamente.");
+      toast.error(validationError ?? "Sessão expirada. Entre novamente.");
       return;
     }
 
@@ -278,7 +302,9 @@ export default function ProductsPage() {
       triggerReload();
       toast.success(editingProduct ? "Item atualizado." : "Item cadastrado.");
     } catch (error: unknown) {
-      toast.error(extractAuthErrorMessage(error));
+      const message = extractAuthErrorMessage(error);
+      setFormError(message);
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
@@ -1075,6 +1101,7 @@ export default function ProductsPage() {
 
         {isFormOpen && (
           <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 p-4">
+            <FormErrorSummary message={formError} />
             <form
               onSubmit={handleSave}
               className="mx-auto my-6 max-w-3xl rounded-lg bg-white p-6 shadow-xl"
@@ -1124,7 +1151,23 @@ export default function ProductsPage() {
                     required
                   />
                 </label>
-                <Field label="Unidade" name="unit" value={formData.unit} onChange={setFormData} />
+                <label className="text-sm text-zinc-700">
+                  Unidade
+                  <select
+                    className={INPUT_CLASS}
+                    value={formData.unit ?? ""}
+                    onChange={(event) =>
+                      setFormData((current) => ({ ...current, unit: event.target.value }))
+                    }
+                  >
+                    <option value="">Selecione uma unidade</option>
+                    {SUPPORTED_UNITS.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label} ({value})
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 {!editingProduct && formData.kind === "PRODUCT" && (
                   <Field
                     label="Estoque inicial"
@@ -1255,18 +1298,12 @@ function Field<K extends keyof ProductFormData>({
   decimal?: boolean;
 }) {
   return (
-    <label className="text-sm text-zinc-700">
-      {label}
-      <input
-        className={INPUT_CLASS}
-        type="text"
-        inputMode={decimal ? "decimal" : "text"}
-        value={value ?? ""}
-        onChange={(event) =>
-          onChange((current) => ({ ...current, [name]: event.target.value }))
-        }
-      />
-    </label>
+    <TextField
+      label={label}
+      value={value ?? ""}
+      inputMode={decimal ? "decimal" : "text"}
+      onChange={(nextValue) => onChange((current) => ({ ...current, [name]: nextValue }))}
+    />
   );
 }
 

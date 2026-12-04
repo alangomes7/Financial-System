@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { installMockApi, loginAsAdmin } from "./fixtures/mock-api";
+import { installMockApi, loginAsAdmin, navigateViaMenu } from "./fixtures/mock-api";
 
 test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
   test("customer workflow: create and deactivate with accessible confirmation dialog", async ({
@@ -8,7 +8,7 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     const state = await installMockApi(page);
     await loginAsAdmin(page);
 
-    await page.getByRole("link", { name: "Clientes" }).click();
+    await navigateViaMenu(page, "Clientes");
     await expect(page).toHaveURL(/\/customers/);
     await expect(page.getByText("Maria Silva")).toBeVisible();
     await page.getByRole("button", { name: "Novo Cliente" }).click();
@@ -51,7 +51,7 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     const state = await installMockApi(page);
     await loginAsAdmin(page);
 
-    await page.getByRole("link", { name: "Fornecedores" }).click();
+    await navigateViaMenu(page, "Fornecedores");
     await expect(page).toHaveURL(/\/suppliers/);
     await expect(page.getByText("Fornecedor Alpha Ltda")).toBeVisible();
     await page.getByRole("button", { name: "Novo Fornecedor" }).click();
@@ -80,7 +80,7 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
       nativeDialogTriggered = true;
     });
 
-    await page.getByRole("link", { name: "Produtos" }).click();
+    await navigateViaMenu(page, "Produtos");
     await expect(page).toHaveURL(/\/products/);
     await expect(page.getByText("Ração Premium 20kg")).toBeVisible();
     await page.getByRole("button", { name: "Novo item" }).click();
@@ -109,7 +109,7 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     const state = await installMockApi(page);
     await loginAsAdmin(page);
 
-    await page.getByRole("link", { name: "Vendas" }).click();
+    await navigateViaMenu(page, "Vendas");
     await expect(page.getByRole("heading", { name: "Vendas e Faturamento" })).toBeVisible();
     await page.getByRole("button", { name: "Nova venda" }).click();
 
@@ -128,7 +128,7 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     const state = await installMockApi(page);
     await loginAsAdmin(page);
 
-    await page.getByRole("link", { name: "Despesas" }).click();
+    await navigateViaMenu(page, "Despesas");
     await expect(page.getByRole("heading", { name: "Despesas" })).toBeVisible();
     await page.getByRole("button", { name: "Nova despesa" }).click();
 
@@ -151,7 +151,7 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     const state = await installMockApi(page);
     await loginAsAdmin(page);
 
-    await page.getByRole("link", { name: "Pagamentos" }).click();
+    await navigateViaMenu(page, "Pagamentos");
     await expect(page).toHaveURL(/\/payments/);
     await expect(page.getByText("Saldos conciliados")).toBeVisible();
     await expect(page.getByText("PIX-2026-001")).toBeVisible();

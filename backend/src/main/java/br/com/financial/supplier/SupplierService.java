@@ -2,6 +2,7 @@ package br.com.financial.supplier;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.shared.exceptions.BusinessRuleException;
 import br.com.financial.shared.exceptions.ResourceNotFoundException;
 import java.util.Locale;
@@ -23,65 +24,87 @@ public class SupplierService {
   }
 
   @Transactional(readOnly = true)
-  public Page<SupplierResponse> getSuppliers(String search, Boolean active, Pageable pageable) {
+  public Page<SupplierResponse> getSuppliers(
+      UUID companyId, String search, Boolean active, Pageable pageable) {
     return supplierRepository
-        .searchSuppliers(normalizeOptional(search), active, pageable)
+        .searchSuppliers(companyId, normalizeOptional(search), active, pageable)
         .map(this::toResponse);
   }
 
   @Transactional(readOnly = true)
-  public SupplierResponse getSupplierById(UUID id) {
+  public SupplierResponse getSupplierById(UUID companyId, UUID id) {
     return supplierRepository
-        .findById(id)
+        .findByIdAndCompanyId(id, companyId)
         .map(this::toResponse)
         .orElseThrow(() -> new ResourceNotFoundException("Supplier not found with ID: " + id));
   }
 
   @Transactional
-  public SupplierResponse createSupplier(SupplierRequest request, UUID actorId) {
+  public SupplierResponse createSupplier(UUID companyId, SupplierRequest request, UUID actorId) {
     String taxDocument = normalizeTaxDocument(request.taxDocument());
-    if (taxDocument != null && supplierRepository.existsByTaxDocument(taxDocument)) {
+    if (taxDocument != null
+        && supplierRepository.existsByCompanyIdAndTaxDocument(companyId, taxDocument)) {
       throw new BusinessRuleException("Supplier tax document already exists.");
     }
 
     SupplierModel supplier = new SupplierModel();
+    supplier.setCompanyId(companyId);
     applyRequest(supplier, request, taxDocument);
     supplier.setActive(true);
 
     SupplierModel savedSupplier = supplierRepository.save(supplier);
-    auditService.record(actorId, AuditAction.SUPPLIER_CREATED, "SUPPLIER", savedSupplier.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.SUPPLIER_CREATED,
+        "SUPPLIER",
+        savedSupplier.getId());
     return toResponse(savedSupplier);
   }
 
   @Transactional
-  public SupplierResponse updateSupplier(UUID id, SupplierRequest request, UUID actorId) {
+  public SupplierResponse updateSupplier(
+      UUID companyId, UUID id, SupplierRequest request, UUID actorId) {
     SupplierModel supplier =
         supplierRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Supplier not found with ID: " + id));
 
     String taxDocument = normalizeTaxDocument(request.taxDocument());
-    if (taxDocument != null && supplierRepository.existsByTaxDocumentAndIdNot(taxDocument, id)) {
+    if (taxDocument != null
+        && supplierRepository.existsByCompanyIdAndTaxDocumentAndIdNot(companyId, taxDocument, id)) {
       throw new BusinessRuleException("Supplier tax document already exists.");
     }
 
     applyRequest(supplier, request, taxDocument);
     SupplierModel updatedSupplier = supplierRepository.save(supplier);
-    auditService.record(actorId, AuditAction.SUPPLIER_UPDATED, "SUPPLIER", updatedSupplier.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.SUPPLIER_UPDATED,
+        "SUPPLIER",
+        updatedSupplier.getId());
     return toResponse(updatedSupplier);
   }
 
   @Transactional
-  public SupplierResponse deactivateSupplier(UUID id, UUID actorId) {
+  public SupplierResponse deactivateSupplier(UUID companyId, UUID id, UUID actorId) {
     SupplierModel supplier =
         supplierRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Supplier not found with ID: " + id));
 
     supplier.setActive(false);
     SupplierModel savedSupplier = supplierRepository.save(supplier);
     auditService.record(
-        actorId, AuditAction.SUPPLIER_DEACTIVATED, "SUPPLIER", savedSupplier.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.SUPPLIER_DEACTIVATED,
+        "SUPPLIER",
+        savedSupplier.getId());
     return toResponse(savedSupplier);
   }
 

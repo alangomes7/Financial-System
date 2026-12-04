@@ -19,16 +19,13 @@ backend is the authority for business rules and monetary calculations.
 ### Authentication
 
 ``` http
-POST /api/v1/auth/login
+POST /api/v1/auth/company/login
+POST /api/v1/auth/admin/login
 POST /api/v1/auth/refresh
 POST /api/v1/auth/logout
 ```
 
-`POST /api/v1/auth/login` accepts `email` and `password`, and returns a
-short-lived HS256 bearer access token, a refresh token, and the authenticated
-user's public identity, including its assigned roles. Send the access token as
-`Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes by
-default.
+`POST /api/v1/auth/company/login` authenticates a `COMPANY` account and `POST /api/v1/auth/admin/login` authenticates a `SYSTEM_ADMINISTRATOR` account. Both accept `email` and `password`, returning a short-lived HS256 bearer access token (carrying `account_type`, optional `company_id`, and `sid`), a rotating refresh token, and the authenticated account summary (`id`, `accountType`, `companyId`, `displayName`, `email`). Send the access token as `Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes by default.
 
 `POST /api/v1/auth/refresh` accepts the current `refreshToken` and returns a
 new token pair. Each refresh token is single-use; the previous token is
@@ -60,32 +57,13 @@ POST /api/v1/users/{id}/activate
 POST /api/v1/users/{id}/deactivate
 ```
 
-Company settings contain `legalName`, `displayName`, an uppercase
-three-letter `currency` code, an IANA `timezone`, and optional
-`contactEmail`, `contactPhone`, and `contactAddress` fields. `GET`
-returns `404 Not Found` until the initial settings have been saved.
-`PUT` creates or replaces the singleton company settings record and is
-administrator-only; `GET` requires authentication. The initial currency
-and timezone values should be configured as `BRL` and
-`America/Sao_Paulo`.
+Company settings (`GET /api/v1/company`, `PUT /api/v1/company`) contain `legalName`, `displayName`, an uppercase three-letter `currency` code, an IANA `timezone`, and optional `contactEmail`, `contactPhone`, and `contactAddress` fields scoped to the authenticated `COMPANY` tenant.
 
-User activation and deactivation are administrator-only. Deactivation
-blocks new logins, revokes all refresh-token sessions, and immediately
-invalidates access tokens from those sessions. Reactivation allows the
-user to log in again but does not restore revoked sessions.
+Platform administration endpoints (`/api/v1/admin/companies/**`) allow `SYSTEM_ADMINISTRATOR` accounts to list, inspect, create (auto-seeding default expense categories, cash accounts, and reminder rules), update, activate/deactivate, and reset credentials for `COMPANY` accounts. Company deactivation blocks new logins, revokes all refresh-token sessions, and immediately invalidates active access tokens. Reactivation allows the company to log in again without restoring revoked sessions.
 
-Successful and failed login, successful logout, company-settings
-updates, user activation/deactivation, and account creation/update/
-deletion are persisted as audit events. Events include the actor when
-known, action, resource type/ID, and timestamp; credentials, tokens,
-request bodies, and personal-data payloads are excluded.
+Successful and failed logins, successful logout, company-settings updates, company provisioning/activation/deactivation/password resets, and operational mutations are persisted as audit events (`audit_events`). Events include `company_id`, `actor_id`, `actor_type`, action, resource type/ID, and UTC timestamp; credentials, tokens, request bodies, and personal-data payloads are excluded.
 
-The implemented roles are `ADMINISTRATOR`, `CUSTOMER`, and `SUPERUSER`.
-Administrators and superusers can manage all accounts, customers, and
-users, and update company settings. Customers can read only their own
-accounts; they cannot create, update, or delete accounts, manage
-customers or users, or update company settings. Other authenticated
-endpoints remain protected by default.
+Exactly two authenticated principal types exist: `SYSTEM_ADMINISTRATOR` (`ROLE_SYSTEM_ADMINISTRATOR`) and `COMPANY` (`ROLE_COMPANY`). `SYSTEM_ADMINISTRATOR` is strictly blocked (`403 Forbidden`) from all company operational modules (`/api/v1/company/**`, `/api/v1/customers/**`, `/api/v1/suppliers/**`, `/api/v1/products/**`, `/api/v1/fiscal/**`, `/api/v1/sales/**`, `/api/v1/finance/**`, `/api/v1/notifications/**`, `/api/v1/payroll/**`, `/api/v1/reports/**`). `COMPANY` accounts cannot call `/api/v1/admin/**`. Customers have no authentication roles or login endpoints. Other unmapped routes are denied by default.
 
 ### Customers
 
@@ -135,7 +113,7 @@ PUT    /api/v1/suppliers/{id}
 DELETE /api/v1/suppliers/{id}
 ```
 
-Supplier management is restricted to administrators and superusers.
+Supplier management is restricted to the authenticated `COMPANY` tenant.
 `legalName` is required; `tradeName`, `taxDocument`, `contactName`,
 `email`, `phone`, `cep`, `street`, `addressNumber`, `complement`,
 `neighborhood`, `city`, `state`, `bankName`, `bankBranch`, `bankAccount`,
@@ -167,8 +145,9 @@ GET    /api/v1/products/{id}/invoice-lines
 ```
 
 Product and service records share the catalog API and are distinguished by
-`kind` (`PRODUCT` or `SERVICE`). Administrators and superusers may manage
-catalog records and inventory; other roles cannot access these endpoints.
+`kind` (`PRODUCT` or `SERVICE`). Authenticated `COMPANY` accounts manage
+catalog records and inventory within their own tenant; `SYSTEM_ADMINISTRATOR`
+accounts are blocked (`403`) from catalog endpoints.
 Create/update requests use `description` as provided, without trimming, so
 the original text is retained. `code`, `ncm`, `cstCsosn`, and `cfop` are
 strings and preserve leading zeros. Unavailable and non-applicable fields
@@ -218,7 +197,7 @@ POST /api/v1/sales/{id}/payments
 GET  /api/v1/sales/{id}/receivables
 ```
 
-Sales endpoints are restricted to administrators and superusers.
+Sales endpoints require an authenticated `COMPANY` account (`ROLE_COMPANY`) and scope all sales, items, stock deductions, receivables, write-offs, and cancellations to `principal.companyId()`.
 `POST /api/v1/sales` validates an active `customerId` and one or more active catalog `items` (`productId`, positive `quantity`, optional `unitPrice` falling back to the catalog price, and optional line `discount`). All monetary totals (`grossAmount`, `netAmount`, `subtotalAmount`, `itemDiscountTotal`, `saleDiscount`, `additionalCharges`, and `totalAmount`) are calculated on the backend with exact `BigDecimal` arithmetic (`NUMERIC(19, 2)`). When `confirmImmediately` is `true` (default), the sale is confirmed in the same database transaction: physical product stock is locked and decremented with an `INVENTORY_MOVEMENT` record, and one or more `accounts_receivable` installments are generated from either the schedule rules (`installmentCount`, `firstDueDate`, `installmentIntervalDays`) or explicit `installments`. When `confirmImmediately` is `false`, a `DRAFT` sale and its planned installment schedule are saved without deducting stock or creating receivables until `POST /api/v1/sales/{id}/confirm` is called.
 
 `POST /api/v1/sales/{id}/payments` records an incoming `RECEIPT` payment (`amount`, `paymentDate`, `method`, optional `reference`, and optional `receivableId`) and allocates it to the specified installment or across open installments in due-date order. Partial payments reduce `outstandingAmount` while preserving the full allocation history. Overpayments are rejected with `422 Unprocessable Entity`.
@@ -265,7 +244,7 @@ GET  /api/v1/finance/reconciliation
 
 `GET /api/v1/finance/receivables` supports `search` (customer name or CPF), `customerId`, `saleId`, `status` (`OPEN`, `PARTIALLY_PAID`, `PAID`, `OVERDUE`, `CANCELLED`, `WRITTEN_OFF`), `dueFrom`, `dueTo`, pagination, and sorting. `OVERDUE` is derived dynamically when `dueDate` is before the current date in `America/Sao_Paulo` and `outstandingAmount > 0`. `POST /api/v1/finance/receivables/{id}/payments` records a full or partial payment against the installment. `POST /api/v1/finance/receivables/{id}/write-off` records an explicit `write_offs` event with `is_write_off = true` and a required `reason`, closing the remaining balance as `WRITTEN_OFF`. `POST /api/v1/finance/receivables/{id}/cancel` cancels an unpaid open installment with a required `reason`.
 
-`POST /api/v1/finance/expenses` records an expense linked to an active `categoryId` and active `supplierId`, with `description`, exact `BigDecimal` `amount`, `issueDate`, `dueDate`, and optional recurrence settings (`recurring`, `recurrenceInterval` in `WEEKLY`/`BIWEEKLY`/`MONTHLY`/`QUARTERLY`/`YEARLY`, `recurrenceOccurrences` 2–60). In one transaction, it creates the expense and its linked `accounts_payable` record(s) (`OPEN`). `POST /api/v1/finance/expenses/{id}/cancel` requires a `reason` and cancels unpaid expenses and their open payables while preserving full history. Expense attachments (`POST/GET/DELETE /api/v1/finance/expenses/{id}/attachments`) enforce authentication and `ADMINISTRATOR`/`SUPERUSER` roles, validate MIME type allowlist (PDF, PNG, JPEG, WEBP, CSV, XLSX), file extension, magic bytes, and size limits (5 MB default), sanitize filenames, and serve downloads with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+`POST /api/v1/finance/expenses` records an expense linked to an active `categoryId` and active `supplierId`, with `description`, exact `BigDecimal` `amount`, `issueDate`, `dueDate`, and optional recurrence settings (`recurring`, `recurrenceInterval` in `WEEKLY`/`BIWEEKLY`/`MONTHLY`/`QUARTERLY`/`YEARLY`, `recurrenceOccurrences` 2–60). In one transaction, it creates the expense and its linked `accounts_payable` record(s) (`OPEN`). `POST /api/v1/finance/expenses/{id}/cancel` requires a `reason` and cancels unpaid expenses and their open payables while preserving full history. Expense attachments (`POST/GET/DELETE /api/v1/finance/expenses/{id}/attachments`) enforce `ROLE_COMPANY` tenant ownership (stored partitioned per `<storage-dir>/<companyId>/<key>`), validate MIME type allowlist (PDF, PNG, JPEG, WEBP, CSV, XLSX), file extension, magic bytes, and size limits (5 MB default), sanitize filenames, and serve downloads with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
 
 `GET /api/v1/finance/payables` supports `search`, `supplierId`, `expenseId`, `categoryId`, `status` (`OPEN`, `PARTIALLY_PAID`, `PAID`, `OVERDUE`, `CANCELLED`, `WRITTEN_OFF`), `dueFrom`, `dueTo`, pagination, and sorting, with `OVERDUE` derived dynamically in `America/Sao_Paulo`. `POST /api/v1/finance/payables/{id}/payments` locks the payable row, records a `DISBURSEMENT` payment and allocation, updates `allocatedAmount`/`outstandingAmount`/`status`, and rejects overpayments with `422 Unprocessable Entity`. `POST /api/v1/finance/payables/{id}/cancel` cancels an unpaid open payable with a required `reason`.
 
@@ -311,17 +290,12 @@ PUT  /api/v1/notification-templates/{id}
 ### Reports
 
 ``` http
-GET /api/v1/reports/sales
-GET /api/v1/reports/income
-GET /api/v1/reports/expenses
-GET /api/v1/reports/cash-flow
-GET /api/v1/reports/receivables
-GET /api/v1/reports/payables
-GET /api/v1/reports/negotiations
+GET /api/v1/reports/export?type=SALES&format=csv&from=2026-01-01&to=2026-12-31
 ```
 
-Use query parameters for filters, sorting and pagination. Define export
-endpoints or an explicit `format` parameter for PDF, XLSX and CSV.
+Supported `type` values: `RECEIVABLES`, `PAYABLES`, `INCOME_EXPENSE`, `SALES`,
+`CASH_FLOW`, `CUSTOMERS_SUPPLIERS`. Supported `format` values: `pdf`, `xlsx`,
+`csv`.
 
 ### Pagination, sorting, and filtering
 
@@ -332,7 +306,7 @@ or `desc`; each endpoint must document its supported properties and
 defaults. For example:
 
 ```http
-GET /api/v1/accounts?page=0&size=20&sort=createdAt,desc&accountNumber=123
+GET /api/v1/admin/companies?page=0&size=20&sort=legalName,asc&search=acme
 ```
 
 List responses use the same envelope:
@@ -348,13 +322,27 @@ List responses use the same envelope:
 ```
 
 Filters are optional named query parameters, applied server-side. Ignore
-blank filters and document each filter's matching behavior. Account
-search matches `accountNumber` case-insensitively by substring.
-The accounts collection supports sorting by `accountNumber`, `balance`,
-or `createdAt` (default: `createdAt,desc`); unsupported sort properties
-return `400 Bad Request`.
+blank filters and document each filter's matching behavior. Company
+search matches `legalName` or `displayName` case-insensitively by substring.
+The admin companies collection supports sorting by `legalName`, `displayName`,
+`createdAt`, `updatedAt`, or `active` (default: `createdAt,desc`); unsupported
+sort properties return `400 Bad Request`.
 
 ## 3. Response conventions
+
+### Fiscal inventory (initial foundation)
+
+```http
+GET  /api/v1/fiscal/birds?page=0&size=20&status=AVAILABLE
+POST /api/v1/fiscal/birds
+GET  /api/v1/fiscal/birds/{id}
+```
+
+All fiscal inventory routes require an authenticated `COMPANY` account (`ROLE_COMPANY`) and scope bird band-number uniqueness (`(company_id, band_number)`) and queries to `principal.companyId()`. Create
+accepts common/scientific names, species, unique band number and type, sex,
+optional birth date, and environmental/breeder registrations. This foundation
+does not create an NF-e or claim SEFAZ authorization. See
+[NF-e module status and plan](fiscal-nfe.md) for the implementation boundary.
 
 Use a consistent error structure, for example:
 

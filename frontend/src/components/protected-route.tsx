@@ -1,46 +1,48 @@
 "use client";
 
-import { useEffect } from "react";
+import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { AccountType } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  requiredRole?: string;
+  requiredAccountType?: AccountType;
 }
 
-export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
-  const { isAuthenticated, isLoading, user } = useAuth();
+export function ProtectedRoute({
+  children,
+  requiredAccountType = "COMPANY",
+}: ProtectedRouteProps) {
+  const { isAuthenticated, isLoading, accountType } = useAuth();
   const router = useRouter();
 
+  const isAuthorized = Boolean(
+    isAuthenticated && accountType && accountType === requiredAccountType,
+  );
+
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      const currentPath = window.location.pathname;
-      const redirectUrl = `/login?redirect=${encodeURIComponent(currentPath)}`;
-      router.replace(redirectUrl);
+    if (isLoading) return;
+
+    if (!isAuthenticated) {
+      router.replace(requiredAccountType === "SYSTEM_ADMINISTRATOR" ? "/admin/login" : "/login");
+      return;
     }
-  }, [isLoading, isAuthenticated, router]);
 
-  if (isLoading) {
+    if (accountType !== requiredAccountType) {
+      router.replace(accountType === "SYSTEM_ADMINISTRATOR" ? "/admin/companies" : "/");
+    }
+  }, [isAuthenticated, isLoading, accountType, requiredAccountType, router]);
+
+  if (isLoading || !isAuthorized) {
     return (
-      <div className="flex flex-1 items-center justify-center p-8">
-        <div className="flex items-center gap-3 text-zinc-500">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-400 border-t-transparent" />
-          <span>Verificando autenticação...</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return null;
-  }
-
-  if (requiredRole && !user?.roles?.includes(requiredRole)) {
-    return (
-      <div className="mx-auto my-12 max-w-md rounded-lg border border-red-200 bg-red-50 p-6 text-center text-red-700">
-        <h2 className="text-lg font-semibold">Acesso Restrito</h2>
-        <p className="mt-2 text-sm">Seu perfil de usuário não tem permissão para acessar esta área.</p>
+      <div className="flex min-h-[60vh] flex-col items-center justify-center p-8 text-center">
+        <div
+          className="h-8 w-8 animate-spin rounded-full border-4 border-zinc-300 border-t-zinc-900"
+          role="status"
+          aria-label="Verificando autenticação"
+        />
+        <p className="mt-4 text-sm text-zinc-500">Verificando sessão...</p>
       </div>
     );
   }

@@ -2,6 +2,7 @@ package br.com.financial.customer;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.shared.exceptions.BusinessRuleException;
 import br.com.financial.shared.exceptions.ResourceNotFoundException;
 import java.util.UUID;
@@ -22,67 +23,87 @@ public class CustomerService {
   }
 
   @Transactional(readOnly = true)
-  public Page<CustomerResponse> getCustomers(String search, Boolean active, Pageable pageable) {
+  public Page<CustomerResponse> getCustomers(
+      UUID companyId, String search, Boolean active, Pageable pageable) {
     String normalizedSearch = normalizeOptional(search);
     return customerRepository
-        .searchCustomers(normalizedSearch, active, pageable)
+        .searchCustomers(companyId, normalizedSearch, active, pageable)
         .map(this::toResponse);
   }
 
   @Transactional(readOnly = true)
-  public CustomerResponse getCustomerById(UUID id) {
+  public CustomerResponse getCustomerById(UUID companyId, UUID id) {
     return customerRepository
-        .findById(id)
+        .findByIdAndCompanyId(id, companyId)
         .map(this::toResponse)
         .orElseThrow(() -> new ResourceNotFoundException("Customer not found with ID: " + id));
   }
 
   @Transactional
-  public CustomerResponse createCustomer(CustomerRequest request, UUID actorId) {
+  public CustomerResponse createCustomer(UUID companyId, CustomerRequest request, UUID actorId) {
     String normalizedCpf = normalizeCpf(request.cpf());
-    if (customerRepository.existsByCpf(normalizedCpf)) {
+    if (customerRepository.existsByCompanyIdAndCpf(companyId, normalizedCpf)) {
       throw new BusinessRuleException("Customer CPF already exists.");
     }
 
     CustomerModel customer = new CustomerModel();
+    customer.setCompanyId(companyId);
     applyRequest(customer, request, normalizedCpf);
     customer.setActive(true);
 
     CustomerModel savedCustomer = customerRepository.save(customer);
-    auditService.record(actorId, AuditAction.CUSTOMER_CREATED, "CUSTOMER", savedCustomer.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.CUSTOMER_CREATED,
+        "CUSTOMER",
+        savedCustomer.getId());
     return toResponse(savedCustomer);
   }
 
   @Transactional
-  public CustomerResponse updateCustomer(UUID id, CustomerRequest request, UUID actorId) {
+  public CustomerResponse updateCustomer(
+      UUID companyId, UUID id, CustomerRequest request, UUID actorId) {
     CustomerModel customer =
         customerRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Customer not found with ID: " + id));
 
     String normalizedCpf = normalizeCpf(request.cpf());
-    if (customerRepository.existsByCpfAndIdNot(normalizedCpf, id)) {
+    if (customerRepository.existsByCompanyIdAndCpfAndIdNot(companyId, normalizedCpf, id)) {
       throw new BusinessRuleException("Customer CPF already exists.");
     }
 
     applyRequest(customer, request, normalizedCpf);
 
     CustomerModel updatedCustomer = customerRepository.save(customer);
-    auditService.record(actorId, AuditAction.CUSTOMER_UPDATED, "CUSTOMER", updatedCustomer.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.CUSTOMER_UPDATED,
+        "CUSTOMER",
+        updatedCustomer.getId());
     return toResponse(updatedCustomer);
   }
 
   @Transactional
-  public CustomerResponse deactivateCustomer(UUID id, UUID actorId) {
+  public CustomerResponse deactivateCustomer(UUID companyId, UUID id, UUID actorId) {
     CustomerModel customer =
         customerRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Customer not found with ID: " + id));
 
     customer.setActive(false);
     CustomerModel savedCustomer = customerRepository.save(customer);
     auditService.record(
-        actorId, AuditAction.CUSTOMER_DEACTIVATED, "CUSTOMER", savedCustomer.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.CUSTOMER_DEACTIVATED,
+        "CUSTOMER",
+        savedCustomer.getId());
     return toResponse(savedCustomer);
   }
 

@@ -9,9 +9,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ExpenseCategoryRepository extends JpaRepository<ExpenseCategoryModel, UUID> {
 
-  List<ExpenseCategoryModel> findAllByOrderByNameAsc();
+  List<ExpenseCategoryModel> findAllByCompanyIdOrderByNameAsc(UUID companyId);
 
-  List<ExpenseCategoryModel> findByActiveOrderByNameAsc(boolean active);
+  List<ExpenseCategoryModel> findByCompanyIdAndActiveOrderByNameAsc(UUID companyId, boolean active);
 
-  Optional<ExpenseCategoryModel> findByNameIgnoreCase(String name);
+  Optional<ExpenseCategoryModel> findByCompanyIdAndNameIgnoreCase(UUID companyId, String name);
+
+  Optional<ExpenseCategoryModel> findByIdAndCompanyId(UUID id, UUID companyId);
 }

@@ -19,13 +19,16 @@ public class CustomerModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @Column(name = "colaborador", nullable = false, length = 255)
   private String colaborador;
 
   @Column(name = "numero_contato", nullable = false, length = 30)
   private String numeroContato;
 
-  @Column(name = "cpf", nullable = false, unique = true, length = 11)
+  @Column(name = "cpf", nullable = false, length = 11)
   private String cpf;
 
   @Column(name = "rg", nullable = false, length = 30)
@@ -80,6 +83,14 @@ public class CustomerModel {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
+  public void setCompanyId(UUID companyId) {
+    this.companyId = companyId;
   }
 
   public String getColaborador() {

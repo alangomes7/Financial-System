@@ -5,15 +5,15 @@ public record TokenResponse(
     String accessToken,
     long expiresIn,
     String refreshToken,
-    AuthenticatedUserResponse user) {
+    AuthenticatedAccountResponse account) {
   @Override
   public String toString() {
     return "TokenResponse[tokenType="
         + tokenType
         + ", accessToken=[REDACTED], expiresIn="
         + expiresIn
-        + ", refreshToken=[REDACTED], user="
-        + user
+        + ", refreshToken=[REDACTED], account="
+        + account
         + "]";
   }
 }

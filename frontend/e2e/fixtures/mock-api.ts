@@ -1,4 +1,4 @@
-import { Page, Route } from "@playwright/test";
+import { expect, Page, Route } from "@playwright/test";
 import type { Expense, ExpenseCreatePayload } from "../../src/lib/expenses";
 import type { Sale, SaleRequest } from "../../src/lib/sales";
 
@@ -152,6 +152,31 @@ export interface MockApiState {
   }>;
   lastIdempotencyKeys: string[];
   failReconciliationOnce: boolean;
+  companySettings: {
+    id: string;
+    legalName: string;
+    displayName: string;
+    currency: string;
+    timezone: string;
+    contactEmail: string | null;
+    contactPhone: string | null;
+    contactAddress: string | null;
+  };
+  adminCompanies: Array<{
+    id: string;
+    legalName: string;
+    displayName: string;
+    currency: string;
+    timezone: string;
+    contactEmail: string | null;
+    contactPhone: string | null;
+    contactAddress: string | null;
+    loginEmail: string | null;
+    active: boolean;
+    createdAt: string;
+    updatedAt: string | null;
+    deactivatedAt: string | null;
+  }>;
 }
 
 export function createInitialMockState(): MockApiState {
@@ -313,6 +338,33 @@ export function createInitialMockState(): MockApiState {
     ],
     lastIdempotencyKeys: [],
     failReconciliationOnce: false,
+    companySettings: {
+      id: "comp-1",
+      legalName: "Empresa Exemplo Ltda.",
+      displayName: "Empresa Exemplo",
+      currency: "BRL",
+      timezone: "America/Sao_Paulo",
+      contactEmail: "financeiro@empresa.com.br",
+      contactPhone: "(11) 3000-0000",
+      contactAddress: "Av. Paulista, 1000 - São Paulo/SP",
+    },
+    adminCompanies: [
+      {
+        id: "comp-1",
+        legalName: "Empresa Exemplo Ltda.",
+        displayName: "Empresa Exemplo",
+        currency: "BRL",
+        timezone: "America/Sao_Paulo",
+        contactEmail: "financeiro@empresa.com.br",
+        contactPhone: "(11) 3000-0000",
+        contactAddress: "Av. Paulista, 1000 - São Paulo/SP",
+        loginEmail: "admin@empresa.com.br",
+        active: true,
+        createdAt: "2026-11-01T10:00:00Z",
+        updatedAt: null,
+        deactivatedAt: null,
+      },
+    ],
   };
 }
 
@@ -328,12 +380,20 @@ function pageOf<T>(content: T[]) {
   };
 }
 
-const ADMIN_USER = {
-  id: "user-1",
+const COMPANY_ACCOUNT = {
+  id: "acc-company-1",
+  accountType: "COMPANY" as const,
+  companyId: "comp-1",
+  displayName: "Empresa Exemplo",
   email: "admin@empresa.com.br",
-  fullName: "Admin Financeiro",
-  roles: ["ADMINISTRATOR"],
-  active: true,
+};
+
+const SYSTEM_ADMIN_ACCOUNT = {
+  id: "acc-admin-1",
+  accountType: "SYSTEM_ADMINISTRATOR" as const,
+  companyId: null,
+  displayName: "Admin Plataforma",
+  email: "sysadmin@plataforma.com.br",
 };
 
 export async function installMockApi(page: Page, state: MockApiState = createInitialMockState()) {
@@ -350,23 +410,49 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
         body: JSON.stringify(body),
       });
 
+    if (path === "/api/v1/health" && method === "GET") {
+      return json({ status: "UP", database: "UP", timestamp: "2026-11-27T12:00:00Z" });
+    }
+
     // Auth endpoints
-    if (path === "/api/v1/auth/login" && method === "POST") {
+    if (path === "/api/v1/auth/company/login" && method === "POST") {
       const payload = request.postDataJSON() as { email?: string; password?: string };
       if (payload.email === "admin@empresa.com.br" && payload.password === "Admin@123") {
         return json({
-          accessToken: "mock-jwt-token",
-          refreshToken: "mock-refresh-token",
+          accessToken: "mock-company-jwt-token",
+          refreshToken: "mock-company-refresh-token",
           tokenType: "Bearer",
-          expiresIn: 3600,
-          user: ADMIN_USER,
+          expiresIn: 900,
+          account: COMPANY_ACCOUNT,
         });
       }
       return json({ message: "Credenciais inválidas." }, 401);
     }
 
-    if (path === "/api/v1/auth/me" && method === "GET") {
-      return json(ADMIN_USER);
+    if (path === "/api/v1/auth/admin/login" && method === "POST") {
+      const payload = request.postDataJSON() as { email?: string; password?: string };
+      if (payload.email === "sysadmin@plataforma.com.br" && payload.password === "SysAdmin@12345") {
+        return json({
+          accessToken: "mock-admin-jwt-token",
+          refreshToken: "mock-admin-refresh-token",
+          tokenType: "Bearer",
+          expiresIn: 900,
+          account: SYSTEM_ADMIN_ACCOUNT,
+        });
+      }
+      return json({ message: "Credenciais inválidas." }, 401);
+    }
+
+    if (path === "/api/v1/auth/refresh" && method === "POST") {
+      const payload = request.postDataJSON() as { refreshToken?: string };
+      const isAdminToken = payload.refreshToken === "mock-admin-refresh-token";
+      return json({
+        accessToken: isAdminToken ? "mock-admin-jwt-token" : "mock-company-jwt-token",
+        refreshToken: isAdminToken ? "mock-admin-refresh-token" : "mock-company-refresh-token",
+        tokenType: "Bearer",
+        expiresIn: 900,
+        account: isAdminToken ? SYSTEM_ADMIN_ACCOUNT : COMPANY_ACCOUNT,
+      });
     }
 
     if (path === "/api/v1/auth/logout" && method === "POST") {
@@ -884,16 +970,121 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
       return json([{ id: "cat-1", name: "Utilidades", description: null, active: true, createdAt: "2026-11-01T10:00:00Z", updatedAt: null }]);
     }
 
+    // Company self-service settings
+    if (path === "/api/v1/company" && method === "GET") {
+      return json(state.companySettings);
+    }
+    if (path === "/api/v1/company" && method === "PUT") {
+      const payload = request.postDataJSON() as Partial<MockApiState["companySettings"]>;
+      state.companySettings = {
+        ...state.companySettings,
+        ...payload,
+      };
+      return json(state.companySettings);
+    }
+
+    // Platform Admin Company CRUD
+    if (path === "/api/v1/admin/companies" && method === "GET") {
+      const search = (url.searchParams.get("search") ?? "").toLowerCase();
+      const activeParam = url.searchParams.get("active");
+      const filtered = state.adminCompanies.filter((company) => {
+        const matchesSearch =
+          !search ||
+          company.displayName.toLowerCase().includes(search) ||
+          company.legalName.toLowerCase().includes(search);
+        const matchesActive =
+          activeParam === null || String(company.active) === activeParam;
+        return matchesSearch && matchesActive;
+      });
+      return json(pageOf(filtered));
+    }
+    if (path === "/api/v1/admin/companies" && method === "POST") {
+      const payload = request.postDataJSON() as {
+        legalName: string;
+        displayName: string;
+        currency: string;
+        timezone: string;
+        contactEmail?: string | null;
+        contactPhone?: string | null;
+        contactAddress?: string | null;
+        loginEmail: string;
+      };
+      const created = {
+        id: `comp-${state.adminCompanies.length + 1}`,
+        legalName: payload.legalName,
+        displayName: payload.displayName,
+        currency: payload.currency,
+        timezone: payload.timezone,
+        contactEmail: payload.contactEmail ?? null,
+        contactPhone: payload.contactPhone ?? null,
+        contactAddress: payload.contactAddress ?? null,
+        loginEmail: payload.loginEmail.toLowerCase(),
+        active: true,
+        createdAt: "2026-12-03T12:00:00Z",
+        updatedAt: null,
+        deactivatedAt: null,
+      };
+      state.adminCompanies.unshift(created);
+      return json(created, 201);
+    }
+    if (path.startsWith("/api/v1/admin/companies/") && method === "PUT") {
+      const id = path.split("/").pop() ?? "";
+      const target = state.adminCompanies.find((c) => c.id === id);
+      if (!target) return json({ message: "Empresa não encontrada." }, 404);
+      const payload = request.postDataJSON() as Partial<(typeof state.adminCompanies)[number]>;
+      Object.assign(target, payload, { updatedAt: "2026-12-03T12:05:00Z" });
+      return json(target);
+    }
+    if (path.endsWith("/activate") && path.startsWith("/api/v1/admin/companies/") && method === "POST") {
+      const segments = path.split("/");
+      const id = segments[segments.length - 2];
+      const target = state.adminCompanies.find((c) => c.id === id);
+      if (!target) return json({ message: "Empresa não encontrada." }, 404);
+      target.active = true;
+      target.deactivatedAt = null;
+      return json(target);
+    }
+    if (path.endsWith("/deactivate") && path.startsWith("/api/v1/admin/companies/") && method === "POST") {
+      const segments = path.split("/");
+      const id = segments[segments.length - 2];
+      const target = state.adminCompanies.find((c) => c.id === id);
+      if (!target) return json({ message: "Empresa não encontrada." }, 404);
+      target.active = false;
+      target.deactivatedAt = "2026-12-03T12:10:00Z";
+      return json(target);
+    }
+    if (path.endsWith("/reset-password") && path.startsWith("/api/v1/admin/companies/") && method === "POST") {
+      return route.fulfill({ status: 204 });
+    }
+
     return json({ message: `Rota não mockada: ${method} ${path}` }, 404);
   });
 
   return state;
 }
 
-export async function loginAsAdmin(page: Page) {
+export async function loginAsCompany(page: Page) {
   await page.goto("/login");
   await page.getByLabel(/e-mail/i).fill("admin@empresa.com.br");
   await page.getByLabel(/senha/i).fill("Admin@123");
   await page.getByRole("button", { name: /entrar/i }).click();
   await page.waitForURL("**/");
+}
+
+export const loginAsAdmin = loginAsCompany;
+
+export async function loginAsSystemAdmin(page: Page) {
+  await page.goto("/admin/login");
+  await page.getByLabel(/e-mail/i).fill("sysadmin@plataforma.com.br");
+  await page.getByLabel(/senha/i).fill("SysAdmin@12345");
+  await page.getByRole("button", { name: /entrar/i }).click();
+  await page.waitForURL("**/admin/companies");
+}
+
+export async function navigateViaMenu(page: Page, linkName: string) {
+  await page.getByRole("button", { name: "Abrir menu de navegação" }).click();
+  const drawer = page.getByRole("dialog", { name: "Navegação" });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("link", { name: linkName, exact: true }).click();
+  await expect(drawer).toBeHidden();
 }

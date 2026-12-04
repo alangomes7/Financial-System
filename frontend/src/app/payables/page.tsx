@@ -93,10 +93,8 @@ function paymentMethodLabel(method: PaymentMethod): string {
 }
 
 export default function PayablesPage() {
-  const { token, user } = useAuth();
-  const canManage = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canManage = account?.accountType === "COMPANY";
 
   const [payables, setPayables] = useState<AccountPayable[]>([]);
   const [totalElements, setTotalElements] = useState(0);

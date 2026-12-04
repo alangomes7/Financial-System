@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface WriteOffRepository extends JpaRepository<WriteOffModel, UUID> {
 
-  Optional<WriteOffModel> findByReceivableId(UUID receivableId);
+  Optional<WriteOffModel> findByCompanyIdAndReceivableId(UUID companyId, UUID receivableId);
 
-  List<WriteOffModel> findByReceivableSaleId(UUID saleId);
+  List<WriteOffModel> findByCompanyIdAndReceivableSaleId(UUID companyId, UUID saleId);
 }

@@ -1,5 +1,7 @@
 package br.com.financial.expense;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import br.com.financial.sale.ReasonRequest;
 import br.com.financial.shared.exceptions.InvalidRequestException;
 import br.com.financial.shared.pagination.PageResponse;
@@ -18,6 +20,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,15 +34,18 @@ import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/v1/finance/expenses")
+@PreAuthorize("hasRole('COMPANY')")
 public class ExpenseController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
       Set.of("issueDate", "dueDate", "amount", "totalAmount", "status", "createdAt");
 
   private final ExpenseService expenseService;
+  private final PrincipalResolver principalResolver;
 
-  public ExpenseController(ExpenseService expenseService) {
+  public ExpenseController(ExpenseService expenseService, PrincipalResolver principalResolver) {
     this.expenseService = expenseService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
@@ -52,7 +58,9 @@ public class ExpenseController {
       @RequestParam(required = false) LocalDate issueFrom,
       @RequestParam(required = false) LocalDate issueTo,
       @PageableDefault(size = 20, sort = "issueDate", direction = Sort.Direction.DESC)
-          Pageable pageable) {
+          Pageable pageable,
+      Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     pageable.getSort().stream()
         .map(Sort.Order::getProperty)
         .filter(property -> !SORTABLE_PROPERTIES.contains(property))
@@ -64,21 +72,32 @@ public class ExpenseController {
 
     Page<ExpenseResponse> page =
         expenseService.getExpenses(
-            search, categoryId, supplierId, status, recurring, issueFrom, issueTo, pageable);
+            principal.companyId(),
+            search,
+            categoryId,
+            supplierId,
+            status,
+            recurring,
+            issueFrom,
+            issueTo,
+            pageable);
     return ResponseEntity.ok(PageResponse.from(page));
   }
 
   @PostMapping
   public ResponseEntity<ExpenseResponse> createExpense(
       @Valid @RequestBody ExpenseCreateRequest request, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     ExpenseResponse created =
-        expenseService.createExpense(request, UUID.fromString(authentication.getName()));
+        expenseService.createExpense(principal.companyId(), request, principal.accountId());
     return ResponseEntity.status(HttpStatus.CREATED).body(created);
   }
 
   @GetMapping("/{id}")
-  public ResponseEntity<ExpenseResponse> getExpense(@PathVariable UUID id) {
-    return ResponseEntity.ok(expenseService.getExpenseById(id));
+  public ResponseEntity<ExpenseResponse> getExpense(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(expenseService.getExpenseById(principal.companyId(), id));
   }
 
   @PostMapping("/{id}/cancel")
@@ -86,13 +105,16 @@ public class ExpenseController {
       @PathVariable UUID id,
       @Valid @RequestBody ReasonRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        expenseService.cancelExpense(id, request, UUID.fromString(authentication.getName())));
+        expenseService.cancelExpense(principal.companyId(), id, request, principal.accountId()));
   }
 
   @GetMapping("/{id}/attachments")
-  public ResponseEntity<List<ExpenseAttachmentResponse>> listAttachments(@PathVariable UUID id) {
-    return ResponseEntity.ok(expenseService.listAttachments(id));
+  public ResponseEntity<List<ExpenseAttachmentResponse>> listAttachments(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(expenseService.listAttachments(principal.companyId(), id));
   }
 
   @PostMapping(value = "/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -100,15 +122,18 @@ public class ExpenseController {
       @PathVariable UUID id,
       @RequestParam("file") MultipartFile file,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     ExpenseAttachmentResponse uploaded =
-        expenseService.uploadAttachment(id, file, UUID.fromString(authentication.getName()));
+        expenseService.uploadAttachment(principal.companyId(), id, file, principal.accountId());
     return ResponseEntity.status(HttpStatus.CREATED).body(uploaded);
   }
 
   @GetMapping("/{id}/attachments/{attachmentId}/download")
   public ResponseEntity<byte[]> downloadAttachment(
-      @PathVariable UUID id, @PathVariable UUID attachmentId) {
-    AttachmentDownload download = expenseService.downloadAttachment(id, attachmentId);
+      @PathVariable UUID id, @PathVariable UUID attachmentId, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    AttachmentDownload download =
+        expenseService.downloadAttachment(principal.companyId(), id, attachmentId);
     ContentDisposition disposition =
         ContentDisposition.attachment()
             .filename(download.originalFilename(), StandardCharsets.UTF_8)
@@ -124,7 +149,8 @@ public class ExpenseController {
   @DeleteMapping("/{id}/attachments/{attachmentId}")
   public ResponseEntity<Void> deleteAttachment(
       @PathVariable UUID id, @PathVariable UUID attachmentId, Authentication authentication) {
-    expenseService.deleteAttachment(id, attachmentId, UUID.fromString(authentication.getName()));
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    expenseService.deleteAttachment(principal.companyId(), id, attachmentId, principal.accountId());
     return ResponseEntity.noContent().build();
   }
 }

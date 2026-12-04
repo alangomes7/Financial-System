@@ -1,5 +1,7 @@
 package br.com.financial.audit;
 
+import br.com.financial.auth.AccountType;
+import br.com.financial.auth.AuthenticatedPrincipal;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -16,13 +18,32 @@ public class AuditService {
   }
 
   @Transactional
-  public void record(UUID actorId, AuditAction action, String resourceType, UUID resourceId) {
+  public void record(
+      UUID companyId,
+      UUID actorId,
+      AccountType actorType,
+      AuditAction action,
+      String resourceType,
+      UUID resourceId) {
     auditEventRepository.save(
-        new AuditEventModel(actorId, action, resourceType, resourceId, Instant.now()));
+        new AuditEventModel(
+            companyId, actorId, actorType, action, resourceType, resourceId, Instant.now()));
+  }
+
+  @Transactional
+  public void recordCompanyAction(
+      AuthenticatedPrincipal principal, AuditAction action, String resourceType, UUID resourceId) {
+    record(
+        principal.companyId(),
+        principal.accountId(),
+        principal.accountType(),
+        action,
+        resourceType,
+        resourceId);
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void recordFailedLogin() {
-    record(null, AuditAction.AUTH_LOGIN_FAILED, "AUTH_SESSION", null);
+    record(null, null, null, AuditAction.AUTH_LOGIN_FAILED, "AUTH_SESSION", null);
   }
 }

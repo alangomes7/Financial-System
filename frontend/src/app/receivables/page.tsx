@@ -75,10 +75,8 @@ function receivableStatusBadgeClass(status: ReceivableStatus): string {
 }
 
 export default function ReceivablesPage() {
-  const { token, user } = useAuth();
-  const canManage = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canManage = account?.accountType === "COMPANY";
 
   const [receivables, setReceivables] = useState<AccountReceivable[]>([]);
   const [totalElements, setTotalElements] = useState(0);

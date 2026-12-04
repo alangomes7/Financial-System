@@ -10,23 +10,30 @@ import org.springframework.stereotype.Repository;
 public interface PaymentAllocationRepository extends JpaRepository<PaymentAllocationModel, UUID> {
 
   @EntityGraph(attributePaths = {"payment", "receivable"})
-  List<PaymentAllocationModel> findByReceivableIdOrderByCreatedAtDesc(UUID receivableId);
+  List<PaymentAllocationModel> findByCompanyIdAndReceivableIdOrderByCreatedAtDesc(
+      UUID companyId, UUID receivableId);
 
   @EntityGraph(attributePaths = {"payment", "receivable"})
-  List<PaymentAllocationModel> findByReceivableSaleIdOrderByCreatedAtDesc(UUID saleId);
+  List<PaymentAllocationModel> findByCompanyIdAndReceivableSaleIdOrderByCreatedAtDesc(
+      UUID companyId, UUID saleId);
 
   @EntityGraph(attributePaths = {"payment"})
-  List<PaymentAllocationModel> findByPayableIdOrderByCreatedAtDesc(UUID payableId);
+  List<PaymentAllocationModel> findByCompanyIdAndPayableIdOrderByCreatedAtDesc(
+      UUID companyId, UUID payableId);
 
   @EntityGraph(attributePaths = {"payment"})
-  List<PaymentAllocationModel> findByPayableIdInOrderByCreatedAtDesc(List<UUID> payableIds);
+  List<PaymentAllocationModel> findByCompanyIdAndPayableIdInOrderByCreatedAtDesc(
+      UUID companyId, List<UUID> payableIds);
 
   @EntityGraph(attributePaths = {"payment", "receivable"})
-  List<PaymentAllocationModel> findByPaymentIdOrderByCreatedAtAsc(UUID paymentId);
+  List<PaymentAllocationModel> findByCompanyIdAndPaymentIdOrderByCreatedAtAsc(
+      UUID companyId, UUID paymentId);
 
   @EntityGraph(attributePaths = {"payment", "receivable"})
-  List<PaymentAllocationModel> findByPaymentIdInOrderByCreatedAtAsc(List<UUID> paymentIds);
+  List<PaymentAllocationModel> findByCompanyIdAndPaymentIdInOrderByCreatedAtAsc(
+      UUID companyId, List<UUID> paymentIds);
 
   @EntityGraph(attributePaths = {"payment", "receivable"})
-  List<PaymentAllocationModel> findAllByPaymentStatus(PaymentStatus status);
+  List<PaymentAllocationModel> findAllByCompanyIdAndPaymentStatus(
+      UUID companyId, PaymentStatus status);
 }

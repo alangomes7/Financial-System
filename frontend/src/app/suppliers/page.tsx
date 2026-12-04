@@ -4,10 +4,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { FormErrorSummary } from "@/components/form-controls";
 import { ProtectedRoute } from "@/components/protected-route";
 import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
+import { firstFieldError, requiredField, validEmail } from "@/lib/validation";
+import { canManageMasterData } from "@/lib/permissions";
 import {
   createSupplier,
   deactivateSupplier,
@@ -54,10 +57,8 @@ const INPUT_CLASS =
   "mt-1 block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900";
 
 export default function SuppliersPage() {
-  const { token, user } = useAuth();
-  const canManage = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canManage = canManageMasterData(account);
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [totalElements, setTotalElements] = useState(0);
@@ -77,6 +78,7 @@ export default function SuppliersPage() {
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [formData, setFormData] = useState<SupplierFormData>(EMPTY_FORM);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [supplierToDeactivate, setSupplierToDeactivate] = useState<Supplier | null>(null);
   const [isDeactivating, setIsDeactivating] = useState(false);
 
@@ -114,6 +116,7 @@ export default function SuppliersPage() {
   const openCreateForm = () => {
     setEditingSupplier(null);
     setFormData(EMPTY_FORM);
+    setFormError(null);
     setIsFormOpen(true);
   };
 
@@ -142,13 +145,19 @@ export default function SuppliersPage() {
         supplier.defaultPaymentTermDays === null ? "" : String(supplier.defaultPaymentTermDays),
       notes: supplier.notes || "",
     });
+    setFormError(null);
     setIsFormOpen(true);
   };
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!token || !formData.legalName.trim()) {
-      toast.error("A razão social é obrigatória.");
+    const validationError = firstFieldError({
+      legalName: requiredField(formData.legalName, "Razão social") ?? "",
+      email: validEmail(formData.email) ?? "",
+    });
+    if (!token || validationError) {
+      setFormError(validationError ?? "Sessão expirada. Entre novamente.");
+      toast.error(validationError ?? "Sessão expirada. Entre novamente.");
       return;
     }
 
@@ -191,7 +200,9 @@ export default function SuppliersPage() {
       setIsFormOpen(false);
       triggerReload();
     } catch (error) {
-      toast.error(extractAuthErrorMessage(error));
+      const message = extractAuthErrorMessage(error);
+      setFormError(message);
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
@@ -352,7 +363,8 @@ export default function SuppliersPage() {
                   Cancelar
                 </button>
               </div>
-              <form onSubmit={handleSave} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormErrorSummary message={formError} />
+              <form onSubmit={handleSave} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="legal-name" className="block text-xs font-medium text-zinc-700">
                     Razão social *

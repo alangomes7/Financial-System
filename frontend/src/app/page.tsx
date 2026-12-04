@@ -194,10 +194,8 @@ function formatDate(date: string): string {
 }
 
 export default function Home() {
-  const { token, user } = useAuth();
-  const canViewFinancials = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canViewFinancials = account?.accountType === "COMPANY";
   const [period, setPeriod] = useState<DashboardPeriod | null>(null);
   const [appliedPeriod, setAppliedPeriod] = useState<DashboardPeriod | null>(null);
   const [activePreset, setActivePreset] = useState<DashboardPreset | null>("CURRENT_MONTH");

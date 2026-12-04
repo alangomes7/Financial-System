@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.shared.exceptions.BusinessRuleException;
 import java.math.BigDecimal;
 import java.util.Optional;
@@ -29,6 +30,7 @@ class ProductServiceTest {
   private final ProductService productService =
       new ProductService(
           productRepository, movementRepository, invoiceLineItemRepository, auditService);
+  private final UUID companyId = UUID.randomUUID();
   private final UUID actorId = UUID.randomUUID();
 
   @Test
@@ -46,6 +48,7 @@ class ProductServiceTest {
 
     ProductResponse response =
         productService.createProduct(
+            companyId,
             request(
                 ProductKind.PRODUCT,
                 " 001 ",
@@ -72,10 +75,14 @@ class ProductServiceTest {
     assertThat(response.quantity()).isEqualTo("2.5000");
     assertThat(response.unitPrice()).isEqualTo("15.2500");
     verify(movementRepository).save(any(InventoryMovementModel.class));
-    verify(auditService).record(actorId, AuditAction.PRODUCT_CREATED, "PRODUCT", id);
     verify(auditService)
         .record(
+            companyId, actorId, AccountType.COMPANY, AuditAction.PRODUCT_CREATED, "PRODUCT", id);
+    verify(auditService)
+        .record(
+            eq(companyId),
             eq(actorId),
+            eq(AccountType.COMPANY),
             eq(AuditAction.INVENTORY_MOVEMENT_CREATED),
             eq("INVENTORY_MOVEMENT"),
             nullable(UUID.class));
@@ -93,6 +100,7 @@ class ProductServiceTest {
 
     ProductResponse response =
         productService.createProduct(
+            companyId,
             request(
                 ProductKind.SERVICE,
                 "SRV-01",
@@ -119,14 +127,78 @@ class ProductServiceTest {
   }
 
   @Test
+  void rejectsDuplicateCodeIgnoringCase() {
+    when(productRepository.existsByCompanyIdAndCodeIgnoreCase(companyId, "sku-1")).thenReturn(true);
+
+    assertThatThrownBy(
+            () ->
+                productService.createProduct(
+                    companyId,
+                    request(
+                        ProductKind.PRODUCT,
+                        " sku-1 ",
+                        "Duplicate",
+                        null,
+                        null,
+                        null,
+                        "UN",
+                        "1.0000",
+                        "10.00",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null),
+                    actorId))
+        .isInstanceOf(BusinessRuleException.class)
+        .hasMessage("Product or service code already exists.");
+
+    verifyNoInteractions(movementRepository, invoiceLineItemRepository);
+  }
+
+  @Test
+  void rejectsUnsupportedUnit() {
+    assertThatThrownBy(
+            () ->
+                productService.createProduct(
+                    companyId,
+                    request(
+                        ProductKind.SERVICE,
+                        "SRV-UNIT",
+                        "Consulting",
+                        null,
+                        null,
+                        null,
+                        "INVALID",
+                        null,
+                        "100.00",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null),
+                    actorId))
+        .isInstanceOf(BusinessRuleException.class)
+        .hasMessageContaining("Unsupported unit");
+
+    verifyNoInteractions(productRepository, movementRepository, invoiceLineItemRepository);
+  }
+
+  @Test
   void rejectsInventoryMovementThatWouldMakeStockNegative() {
     UUID id = UUID.randomUUID();
     ProductModel product = product(id, "1.0000");
-    when(productRepository.findByIdForUpdate(id)).thenReturn(Optional.of(product));
+    when(productRepository.findByIdAndCompanyIdForUpdate(id, companyId))
+        .thenReturn(Optional.of(product));
 
     assertThatThrownBy(
             () ->
                 productService.createMovement(
+                    companyId,
                     id,
                     new InventoryMovementRequest(new BigDecimal("-1.0001"), "Correction"),
                     actorId))
@@ -141,13 +213,15 @@ class ProductServiceTest {
   void recordsStockAdjustmentAndUpdatesCurrentQuantity() {
     UUID id = UUID.randomUUID();
     ProductModel product = product(id, "1.0000");
-    when(productRepository.findByIdForUpdate(id)).thenReturn(Optional.of(product));
+    when(productRepository.findByIdAndCompanyIdForUpdate(id, companyId))
+        .thenReturn(Optional.of(product));
     when(productRepository.save(product)).thenReturn(product);
     when(movementRepository.save(any(InventoryMovementModel.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
     InventoryMovementResponse response =
         productService.createMovement(
+            companyId,
             id,
             new InventoryMovementRequest(new BigDecimal("2.2500"), "  Purchase received  "),
             actorId);
@@ -157,7 +231,12 @@ class ProductServiceTest {
     assertThat(response.reason()).isEqualTo("Purchase received");
     verify(auditService)
         .record(
-            actorId, AuditAction.INVENTORY_MOVEMENT_CREATED, "INVENTORY_MOVEMENT", response.id());
+            companyId,
+            actorId,
+            AccountType.COMPANY,
+            AuditAction.INVENTORY_MOVEMENT_CREATED,
+            "INVENTORY_MOVEMENT",
+            response.id());
   }
 
   @Test
@@ -181,6 +260,7 @@ class ProductServiceTest {
 
     var imported =
         productService.importInvoiceLines(
+            companyId,
             new InvoiceLineBatchImportRequest(
                 java.util.List.of(
                     request(
@@ -244,10 +324,20 @@ class ProductServiceTest {
 
     verify(auditService)
         .record(
-            actorId, AuditAction.INVOICE_LINE_ITEM_IMPORTED, "INVOICE_LINE_ITEM", productLine.id());
+            companyId,
+            actorId,
+            AccountType.COMPANY,
+            AuditAction.INVOICE_LINE_ITEM_IMPORTED,
+            "INVOICE_LINE_ITEM",
+            productLine.id());
     verify(auditService)
         .record(
-            actorId, AuditAction.INVOICE_LINE_ITEM_IMPORTED, "INVOICE_LINE_ITEM", serviceLine.id());
+            companyId,
+            actorId,
+            AccountType.COMPANY,
+            AuditAction.INVOICE_LINE_ITEM_IMPORTED,
+            "INVOICE_LINE_ITEM",
+            serviceLine.id());
   }
 
   @Test
@@ -255,6 +345,7 @@ class ProductServiceTest {
     assertThatThrownBy(
             () ->
                 productService.importInvoiceLines(
+                    companyId,
                     new InvoiceLineBatchImportRequest(
                         java.util.List.of(
                             request(
@@ -285,29 +376,37 @@ class ProductServiceTest {
   void deactivatesProductWhilePreservingMovementHistoryAccess() {
     UUID id = UUID.randomUUID();
     ProductModel existing = product(id, "4.0000");
-    when(productRepository.findById(id)).thenReturn(Optional.of(existing));
+    when(productRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
     when(productRepository.save(existing)).thenReturn(existing);
     var pageable = org.springframework.data.domain.PageRequest.of(0, 10);
     InventoryMovementModel movement =
         new InventoryMovementModel(existing, new BigDecimal("4.0000"), "Initial stock", actorId);
-    when(movementRepository.findByProductId(id, pageable))
+    when(movementRepository.findByCompanyIdAndProductId(companyId, id, pageable))
         .thenReturn(
             new org.springframework.data.domain.PageImpl<>(
                 java.util.List.of(movement), pageable, 1));
 
-    ProductResponse deactivated = productService.deactivateProduct(id, actorId);
-    var movements = productService.getMovements(id, pageable);
+    ProductResponse deactivated = productService.deactivateProduct(companyId, id, actorId);
+    var movements = productService.getMovements(companyId, id, pageable);
 
     assertThat(deactivated.active()).isFalse();
     assertThat(deactivated.quantity()).isEqualTo("4.0000");
     assertThat(movements.getTotalElements()).isEqualTo(1);
     assertThat(movements.getContent().get(0).quantityDelta()).isEqualTo("4.0000");
-    verify(auditService).record(actorId, AuditAction.PRODUCT_DEACTIVATED, "PRODUCT", id);
+    verify(auditService)
+        .record(
+            companyId,
+            actorId,
+            AccountType.COMPANY,
+            AuditAction.PRODUCT_DEACTIVATED,
+            "PRODUCT",
+            id);
   }
 
   private ProductModel product(UUID id, String quantity) {
     ProductModel product = new ProductModel();
     product.setId(id);
+    product.setCompanyId(companyId);
     product.setKind(ProductKind.PRODUCT);
     product.setDescription("Physical product");
     product.setQuantityOnHand(new BigDecimal(quantity));

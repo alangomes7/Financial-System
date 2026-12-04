@@ -2,6 +2,7 @@ package br.com.financial.sale;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.customer.CustomerModel;
 import br.com.financial.customer.CustomerRepository;
 import br.com.financial.product.InventoryMovementModel;
@@ -73,38 +74,46 @@ public class SaleService {
 
   @Transactional(readOnly = true)
   public Page<SaleResponse> getSales(
-      String search, UUID customerId, SaleStatus statusFilter, Pageable pageable) {
+      UUID companyId, String search, UUID customerId, SaleStatus statusFilter, Pageable pageable) {
     LocalDate today = businessToday();
     SaleStatus persistedStatus = statusFilter == SaleStatus.OVERDUE ? null : statusFilter;
     Boolean overdue = statusFilter == SaleStatus.OVERDUE ? Boolean.TRUE : null;
     return saleRepository
         .searchSales(
-            normalizeOptional(search), customerId, persistedStatus, overdue, today, pageable)
-        .map(sale -> toSaleResponse(sale, today));
+            companyId,
+            normalizeOptional(search),
+            customerId,
+            persistedStatus,
+            overdue,
+            today,
+            pageable)
+        .map(sale -> toSaleResponse(companyId, sale, today));
   }
 
   @Transactional(readOnly = true)
-  public SaleResponse getSaleById(UUID id) {
+  public SaleResponse getSaleById(UUID companyId, UUID id) {
     SaleModel sale =
         saleRepository
-            .findWithCustomerById(id)
+            .findWithCustomerByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Sale not found with ID: " + id));
-    return toSaleResponse(sale, businessToday());
+    return toSaleResponse(companyId, sale, businessToday());
   }
 
   @Transactional(readOnly = true)
-  public List<AccountReceivableResponse> getSaleReceivables(UUID saleId) {
-    if (!saleRepository.existsById(saleId)) {
+  public List<AccountReceivableResponse> getSaleReceivables(UUID companyId, UUID saleId) {
+    if (!saleRepository.existsByIdAndCompanyId(saleId, companyId)) {
       throw new ResourceNotFoundException("Sale not found with ID: " + saleId);
     }
     LocalDate today = businessToday();
     List<AccountReceivableModel> receivables =
-        receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId);
+        receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId);
     Map<UUID, List<PaymentAllocationModel>> allocationsByReceivable =
-        allocationRepository.findByReceivableSaleIdOrderByCreatedAtDesc(saleId).stream()
+        allocationRepository
+            .findByCompanyIdAndReceivableSaleIdOrderByCreatedAtDesc(companyId, saleId)
+            .stream()
             .collect(Collectors.groupingBy(a -> a.getReceivable().getId()));
     Map<UUID, WriteOffModel> writeOffByReceivable =
-        writeOffRepository.findByReceivableSaleId(saleId).stream()
+        writeOffRepository.findByCompanyIdAndReceivableSaleId(companyId, saleId).stream()
             .collect(Collectors.toMap(w -> w.getReceivable().getId(), w -> w));
 
     return receivables.stream()
@@ -120,6 +129,7 @@ public class SaleService {
 
   @Transactional(readOnly = true)
   public Page<AccountReceivableResponse> getReceivables(
+      UUID companyId,
       String search,
       UUID customerId,
       UUID saleId,
@@ -135,6 +145,7 @@ public class SaleService {
 
     return receivableRepository
         .searchReceivables(
+            companyId,
             normalizeOptional(search),
             customerId,
             saleId,
@@ -149,33 +160,36 @@ public class SaleService {
             receivable ->
                 toReceivableResponse(
                     receivable,
-                    allocationRepository.findByReceivableIdOrderByCreatedAtDesc(receivable.getId()),
-                    writeOffRepository.findByReceivableId(receivable.getId()).orElse(null),
+                    allocationRepository.findByCompanyIdAndReceivableIdOrderByCreatedAtDesc(
+                        companyId, receivable.getId()),
+                    writeOffRepository
+                        .findByCompanyIdAndReceivableId(companyId, receivable.getId())
+                        .orElse(null),
                     today));
   }
 
   @Transactional(readOnly = true)
-  public AccountReceivableResponse getReceivableById(UUID id) {
+  public AccountReceivableResponse getReceivableById(UUID companyId, UUID id) {
     AccountReceivableModel receivable =
         receivableRepository
-            .findWithSaleAndCustomerById(id)
+            .findWithSaleAndCustomerByIdAndCompanyId(id, companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Receivable not found with ID: " + id));
     return toReceivableResponse(
         receivable,
-        allocationRepository.findByReceivableIdOrderByCreatedAtDesc(id),
-        writeOffRepository.findByReceivableId(id).orElse(null),
+        allocationRepository.findByCompanyIdAndReceivableIdOrderByCreatedAtDesc(companyId, id),
+        writeOffRepository.findByCompanyIdAndReceivableId(companyId, id).orElse(null),
         businessToday());
   }
 
   @Transactional
-  public SaleResponse createSale(SaleRequest request, UUID actorId) {
-    CustomerModel customer = findActiveCustomer(request.customerId());
+  public SaleResponse createSale(UUID companyId, SaleRequest request, UUID actorId) {
+    CustomerModel customer = findActiveCustomer(companyId, request.customerId());
     LocalDate saleDate = request.saleDate() != null ? request.saleDate() : businessToday();
     boolean confirmImmediately =
         request.confirmImmediately() == null || request.confirmImmediately();
 
-    List<PreparedSaleItem> preparedItems = prepareItems(request.items());
+    List<PreparedSaleItem> preparedItems = prepareItems(companyId, request.items());
     BigDecimal subtotal =
         preparedItems.stream()
             .map(PreparedSaleItem::grossAmount)
@@ -199,6 +213,7 @@ public class SaleService {
         prepareInstallmentSchedule(request, saleDate, totalAmount);
 
     SaleModel sale = new SaleModel();
+    sale.setCompanyId(companyId);
     sale.setCustomer(customer);
     sale.setSaleDate(saleDate);
     sale.setStatus(SaleStatus.DRAFT);
@@ -216,6 +231,7 @@ public class SaleService {
     List<SaleItemModel> savedItems = new ArrayList<>();
     for (PreparedSaleItem prepared : preparedItems) {
       SaleItemModel item = new SaleItemModel();
+      item.setCompanyId(companyId);
       item.setSale(savedSale);
       item.setProduct(prepared.product());
       item.setKind(prepared.product().getKind());
@@ -233,6 +249,7 @@ public class SaleService {
     List<SaleInstallmentScheduleModel> savedSchedules = new ArrayList<>();
     for (PreparedInstallment inst : preparedSchedule) {
       SaleInstallmentScheduleModel schedule = new SaleInstallmentScheduleModel();
+      schedule.setCompanyId(companyId);
       schedule.setSale(savedSale);
       schedule.setInstallmentNumber(inst.installmentNumber());
       schedule.setInstallmentCount(inst.installmentCount());
@@ -241,20 +258,26 @@ public class SaleService {
       savedSchedules.add(scheduleRepository.save(schedule));
     }
 
-    auditService.record(actorId, AuditAction.SALE_CREATED, "SALE", savedSale.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.SALE_CREATED,
+        "SALE",
+        savedSale.getId());
 
     if (confirmImmediately) {
-      confirmDraftSaleInternal(savedSale, savedItems, savedSchedules, actorId);
+      confirmDraftSaleInternal(companyId, savedSale, savedItems, savedSchedules, actorId);
     }
 
-    return toSaleResponse(savedSale, businessToday());
+    return toSaleResponse(companyId, savedSale, businessToday());
   }
 
   @Transactional
-  public SaleResponse confirmSale(UUID saleId, UUID actorId) {
+  public SaleResponse confirmSale(UUID companyId, UUID saleId, UUID actorId) {
     SaleModel sale =
         saleRepository
-            .findByIdForUpdate(saleId)
+            .findByIdAndCompanyIdForUpdate(saleId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Sale not found with ID: " + saleId));
 
     if (sale.getStatus() != SaleStatus.DRAFT) {
@@ -268,18 +291,20 @@ public class SaleService {
       throw new BusinessRuleException("Cannot confirm sale for an inactive customer.");
     }
 
-    List<SaleItemModel> items = saleItemRepository.findBySaleIdOrderByCreatedAtAsc(saleId);
+    List<SaleItemModel> items =
+        saleItemRepository.findByCompanyIdAndSaleIdOrderByCreatedAtAsc(companyId, saleId);
     List<SaleInstallmentScheduleModel> schedules =
-        scheduleRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId);
+        scheduleRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId);
     if (schedules.isEmpty()) {
       throw new BusinessRuleException("Sale has no installment schedule to generate receivables.");
     }
 
-    confirmDraftSaleInternal(sale, items, schedules, actorId);
-    return toSaleResponse(sale, businessToday());
+    confirmDraftSaleInternal(companyId, sale, items, schedules, actorId);
+    return toSaleResponse(companyId, sale, businessToday());
   }
 
   private void confirmDraftSaleInternal(
+      UUID companyId,
       SaleModel sale,
       List<SaleItemModel> items,
       List<SaleInstallmentScheduleModel> schedules,
@@ -297,7 +322,7 @@ public class SaleService {
     for (UUID productId : sortedProductIds) {
       ProductModel lockedProduct =
           productRepository
-              .findByIdForUpdate(productId)
+              .findByIdAndCompanyIdForUpdate(productId, companyId)
               .orElseThrow(
                   () -> new ResourceNotFoundException("Product not found with ID: " + productId));
       if (!lockedProduct.isActive()) {
@@ -327,7 +352,12 @@ public class SaleService {
               new InventoryMovementModel(
                   lockedProduct, requiredQty.negate(), "Sale " + sale.getId(), actorId));
       auditService.record(
-          actorId, AuditAction.INVENTORY_MOVEMENT_CREATED, "INVENTORY_MOVEMENT", movement.getId());
+          companyId,
+          actorId,
+          AccountType.COMPANY,
+          AuditAction.INVENTORY_MOVEMENT_CREATED,
+          "INVENTORY_MOVEMENT",
+          movement.getId());
     }
 
     sale.setStatus(SaleStatus.PENDING);
@@ -336,6 +366,7 @@ public class SaleService {
 
     for (SaleInstallmentScheduleModel schedule : schedules) {
       AccountReceivableModel receivable = new AccountReceivableModel();
+      receivable.setCompanyId(companyId);
       receivable.setSale(sale);
       receivable.setCustomer(sale.getCustomer());
       receivable.setInstallmentNumber(schedule.getInstallmentNumber());
@@ -349,17 +380,23 @@ public class SaleService {
       receivable.setUpdatedBy(actorId);
       AccountReceivableModel savedReceivable = receivableRepository.save(receivable);
       auditService.record(
-          actorId, AuditAction.RECEIVABLE_CREATED, "RECEIVABLE", savedReceivable.getId());
+          companyId,
+          actorId,
+          AccountType.COMPANY,
+          AuditAction.RECEIVABLE_CREATED,
+          "RECEIVABLE",
+          savedReceivable.getId());
     }
 
-    auditService.record(actorId, AuditAction.SALE_CONFIRMED, "SALE", sale.getId());
+    auditService.record(
+        companyId, actorId, AccountType.COMPANY, AuditAction.SALE_CONFIRMED, "SALE", sale.getId());
   }
 
   @Transactional
-  public SaleResponse cancelSale(UUID saleId, ReasonRequest request, UUID actorId) {
+  public SaleResponse cancelSale(UUID companyId, UUID saleId, ReasonRequest request, UUID actorId) {
     SaleModel sale =
         saleRepository
-            .findByIdForUpdate(saleId)
+            .findByIdAndCompanyIdForUpdate(saleId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Sale not found with ID: " + saleId));
 
     if (sale.getStatus() == SaleStatus.CANCELLED) {
@@ -377,7 +414,8 @@ public class SaleService {
 
     if (sale.getStatus() != SaleStatus.DRAFT) {
       List<AccountReceivableModel> receivables =
-          receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId);
+          receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+              companyId, saleId);
       boolean hasPaymentsOrWriteOffs =
           receivables.stream()
               .anyMatch(
@@ -401,11 +439,17 @@ public class SaleService {
           receivable.setUpdatedBy(actorId);
           receivableRepository.save(receivable);
           auditService.record(
-              actorId, AuditAction.RECEIVABLE_CANCELLED, "RECEIVABLE", receivable.getId());
+              companyId,
+              actorId,
+              AccountType.COMPANY,
+              AuditAction.RECEIVABLE_CANCELLED,
+              "RECEIVABLE",
+              receivable.getId());
         }
       }
 
-      List<SaleItemModel> items = saleItemRepository.findBySaleIdOrderByCreatedAtAsc(saleId);
+      List<SaleItemModel> items =
+          saleItemRepository.findByCompanyIdAndSaleIdOrderByCreatedAtAsc(companyId, saleId);
       Map<UUID, BigDecimal> productQuantitiesToRestore = new HashMap<>();
       for (SaleItemModel item : items) {
         if (item.getKind() == ProductKind.PRODUCT) {
@@ -418,7 +462,7 @@ public class SaleService {
       for (UUID productId : sortedProductIds) {
         ProductModel lockedProduct =
             productRepository
-                .findByIdForUpdate(productId)
+                .findByIdAndCompanyIdForUpdate(productId, companyId)
                 .orElseThrow(
                     () -> new ResourceNotFoundException("Product not found with ID: " + productId));
         BigDecimal restoreQty = productQuantitiesToRestore.get(productId);
@@ -433,7 +477,9 @@ public class SaleService {
                     "Sale cancelled " + sale.getId() + ": " + reason,
                     actorId));
         auditService.record(
+            companyId,
             actorId,
+            AccountType.COMPANY,
             AuditAction.INVENTORY_MOVEMENT_CREATED,
             "INVENTORY_MOVEMENT",
             movement.getId());
@@ -446,16 +492,18 @@ public class SaleService {
     sale.setCancelledBy(actorId);
     sale.setUpdatedBy(actorId);
     saleRepository.save(sale);
-    auditService.record(actorId, AuditAction.SALE_CANCELLED, "SALE", sale.getId());
+    auditService.record(
+        companyId, actorId, AccountType.COMPANY, AuditAction.SALE_CANCELLED, "SALE", sale.getId());
 
-    return toSaleResponse(sale, businessToday());
+    return toSaleResponse(companyId, sale, businessToday());
   }
 
   @Transactional
-  public SaleResponse recordSalePayment(UUID saleId, SalePaymentRequest request, UUID actorId) {
+  public SaleResponse recordSalePayment(
+      UUID companyId, UUID saleId, SalePaymentRequest request, UUID actorId) {
     SaleModel sale =
         saleRepository
-            .findByIdForUpdate(saleId)
+            .findByIdAndCompanyIdForUpdate(saleId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Sale not found with ID: " + saleId));
 
     if (sale.getStatus() == SaleStatus.DRAFT
@@ -467,7 +515,7 @@ public class SaleService {
     }
 
     List<AccountReceivableModel> receivables =
-        receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId);
+        receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId);
     if (receivables.isEmpty()) {
       throw new BusinessRuleException("Sale has no receivables to apply payment.");
     }
@@ -478,7 +526,7 @@ public class SaleService {
     if (request.receivableId() != null) {
       AccountReceivableModel target =
           receivableRepository
-              .findByIdForUpdate(request.receivableId())
+              .findByIdAndCompanyIdForUpdate(request.receivableId(), companyId)
               .orElseThrow(
                   () ->
                       new ResourceNotFoundException(
@@ -500,7 +548,7 @@ public class SaleService {
       for (AccountReceivableModel rec : receivables) {
         AccountReceivableModel locked =
             receivableRepository
-                .findByIdForUpdate(rec.getId())
+                .findByIdAndCompanyIdForUpdate(rec.getId(), companyId)
                 .orElseThrow(
                     () ->
                         new ResourceNotFoundException(
@@ -529,6 +577,7 @@ public class SaleService {
 
     LocalDate paymentDate = request.paymentDate() != null ? request.paymentDate() : businessToday();
     PaymentModel payment = new PaymentModel();
+    payment.setCompanyId(companyId);
     payment.setDirection(PaymentDirection.RECEIPT);
     payment.setAmount(paymentAmount);
     payment.setPaymentDate(paymentDate);
@@ -551,6 +600,7 @@ public class SaleService {
       }
 
       PaymentAllocationModel allocation = new PaymentAllocationModel();
+      allocation.setCompanyId(companyId);
       allocation.setPayment(savedPayment);
       allocation.setReceivable(receivable);
       allocation.setAmount(allocationAmount);
@@ -570,18 +620,24 @@ public class SaleService {
       remainingToAllocate = remainingToAllocate.subtract(allocationAmount);
     }
 
-    auditService.record(actorId, AuditAction.PAYMENT_POSTED, "PAYMENT", savedPayment.getId());
-    recalculateSaleStatus(sale, actorId);
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PAYMENT_POSTED,
+        "PAYMENT",
+        savedPayment.getId());
+    recalculateSaleStatus(companyId, sale, actorId);
 
-    return toSaleResponse(sale, businessToday());
+    return toSaleResponse(companyId, sale, businessToday());
   }
 
   @Transactional
   public AccountReceivableResponse recordReceivablePayment(
-      UUID receivableId, SalePaymentRequest request, UUID actorId) {
+      UUID companyId, UUID receivableId, SalePaymentRequest request, UUID actorId) {
     AccountReceivableModel receivable =
         receivableRepository
-            .findWithSaleAndCustomerById(receivableId)
+            .findWithSaleAndCustomerByIdAndCompanyId(receivableId, companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException("Receivable not found with ID: " + receivableId));
@@ -593,22 +649,22 @@ public class SaleService {
             request.paymentDate(),
             request.method(),
             request.reference());
-    recordSalePayment(receivable.getSale().getId(), targetedRequest, actorId);
-    return getReceivableById(receivableId);
+    recordSalePayment(companyId, receivable.getSale().getId(), targetedRequest, actorId);
+    return getReceivableById(companyId, receivableId);
   }
 
   @Transactional
   public AccountReceivableResponse cancelReceivable(
-      UUID receivableId, ReasonRequest request, UUID actorId) {
+      UUID companyId, UUID receivableId, ReasonRequest request, UUID actorId) {
     AccountReceivableModel receivable =
         receivableRepository
-            .findByIdForUpdate(receivableId)
+            .findByIdAndCompanyIdForUpdate(receivableId, companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException("Receivable not found with ID: " + receivableId));
     SaleModel sale =
         saleRepository
-            .findByIdForUpdate(receivable.getSale().getId())
+            .findByIdAndCompanyIdForUpdate(receivable.getSale().getId(), companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException(
@@ -637,24 +693,30 @@ public class SaleService {
     receivable.setUpdatedBy(actorId);
     receivableRepository.save(receivable);
 
-    auditService.record(actorId, AuditAction.RECEIVABLE_CANCELLED, "RECEIVABLE", receivableId);
-    recalculateSaleStatus(sale, actorId);
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.RECEIVABLE_CANCELLED,
+        "RECEIVABLE",
+        receivableId);
+    recalculateSaleStatus(companyId, sale, actorId);
 
-    return getReceivableById(receivableId);
+    return getReceivableById(companyId, receivableId);
   }
 
   @Transactional
   public AccountReceivableResponse writeOffReceivable(
-      UUID receivableId, ReasonRequest request, UUID actorId) {
+      UUID companyId, UUID receivableId, ReasonRequest request, UUID actorId) {
     AccountReceivableModel receivable =
         receivableRepository
-            .findByIdForUpdate(receivableId)
+            .findByIdAndCompanyIdForUpdate(receivableId, companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException("Receivable not found with ID: " + receivableId));
     SaleModel sale =
         saleRepository
-            .findByIdForUpdate(receivable.getSale().getId())
+            .findByIdAndCompanyIdForUpdate(receivable.getSale().getId(), companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException(
@@ -675,6 +737,7 @@ public class SaleService {
     BigDecimal writtenOffAmount = receivable.getOutstandingAmount();
 
     WriteOffModel writeOff = new WriteOffModel();
+    writeOff.setCompanyId(companyId);
     writeOff.setReceivable(receivable);
     writeOff.setAmount(writtenOffAmount);
     writeOff.setWriteOff(true);
@@ -688,10 +751,16 @@ public class SaleService {
     receivable.setUpdatedBy(actorId);
     receivableRepository.save(receivable);
 
-    auditService.record(actorId, AuditAction.RECEIVABLE_WRITTEN_OFF, "RECEIVABLE", receivableId);
-    recalculateSaleStatus(sale, actorId);
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.RECEIVABLE_WRITTEN_OFF,
+        "RECEIVABLE",
+        receivableId);
+    recalculateSaleStatus(companyId, sale, actorId);
 
-    return getReceivableById(receivableId);
+    return getReceivableById(companyId, receivableId);
   }
 
   private void validateReceivableCanAcceptPayment(AccountReceivableModel receivable) {
@@ -707,7 +776,7 @@ public class SaleService {
     }
   }
 
-  private void recalculateSaleStatus(SaleModel sale, UUID actorId) {
+  private void recalculateSaleStatus(UUID companyId, SaleModel sale, UUID actorId) {
     if (sale.getStatus() == SaleStatus.DRAFT
         || sale.getStatus() == SaleStatus.CANCELLED
         || sale.getStatus() == SaleStatus.REFUNDED) {
@@ -715,7 +784,8 @@ public class SaleService {
     }
 
     List<AccountReceivableModel> receivables =
-        receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(sale.getId());
+        receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, sale.getId());
     if (receivables.isEmpty()) {
       return;
     }
@@ -762,10 +832,10 @@ public class SaleService {
     saleRepository.save(sale);
   }
 
-  private CustomerModel findActiveCustomer(UUID customerId) {
+  private CustomerModel findActiveCustomer(UUID companyId, UUID customerId) {
     CustomerModel customer =
         customerRepository
-            .findById(customerId)
+            .findByIdAndCompanyId(customerId, companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Customer not found with ID: " + customerId));
     if (!customer.isActive()) {
@@ -774,7 +844,7 @@ public class SaleService {
     return customer;
   }
 
-  private List<PreparedSaleItem> prepareItems(List<SaleItemRequest> itemRequests) {
+  private List<PreparedSaleItem> prepareItems(UUID companyId, List<SaleItemRequest> itemRequests) {
     if (itemRequests == null || itemRequests.isEmpty()) {
       throw new BusinessRuleException("Sale must contain at least one item.");
     }
@@ -784,7 +854,7 @@ public class SaleService {
     for (SaleItemRequest itemReq : itemRequests) {
       ProductModel product =
           productRepository
-              .findById(itemReq.productId())
+              .findByIdAndCompanyId(itemReq.productId(), companyId)
               .orElseThrow(
                   () ->
                       new ResourceNotFoundException(
@@ -951,22 +1021,29 @@ public class SaleService {
     return amounts;
   }
 
-  private SaleResponse toSaleResponse(SaleModel sale, LocalDate today) {
-    List<SaleItemModel> items = saleItemRepository.findBySaleIdOrderByCreatedAtAsc(sale.getId());
+  private SaleResponse toSaleResponse(UUID companyId, SaleModel sale, LocalDate today) {
+    List<SaleItemModel> items =
+        saleItemRepository.findByCompanyIdAndSaleIdOrderByCreatedAtAsc(companyId, sale.getId());
     List<SaleInstallmentScheduleModel> schedules =
-        scheduleRepository.findBySaleIdOrderByInstallmentNumberAsc(sale.getId());
+        scheduleRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, sale.getId());
     List<AccountReceivableModel> receivables =
-        receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(sale.getId());
+        receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, sale.getId());
 
     Map<UUID, List<PaymentAllocationModel>> allocationsByReceivable =
         receivables.isEmpty()
             ? Map.of()
-            : allocationRepository.findByReceivableSaleIdOrderByCreatedAtDesc(sale.getId()).stream()
+            : allocationRepository
+                .findByCompanyIdAndReceivableSaleIdOrderByCreatedAtDesc(companyId, sale.getId())
+                .stream()
                 .collect(Collectors.groupingBy(a -> a.getReceivable().getId()));
     Map<UUID, WriteOffModel> writeOffByReceivable =
         receivables.isEmpty()
             ? Map.of()
-            : writeOffRepository.findByReceivableSaleId(sale.getId()).stream()
+            : writeOffRepository
+                .findByCompanyIdAndReceivableSaleId(companyId, sale.getId())
+                .stream()
                 .collect(Collectors.toMap(w -> w.getReceivable().getId(), w -> w));
 
     List<AccountReceivableResponse> receivableResponses =

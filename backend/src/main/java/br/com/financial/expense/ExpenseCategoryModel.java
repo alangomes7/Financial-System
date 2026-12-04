@@ -19,6 +19,9 @@ public class ExpenseCategoryModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @Column(nullable = false, length = 120)
   private String name;
 
@@ -48,6 +51,14 @@ public class ExpenseCategoryModel {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
+  public void setCompanyId(UUID companyId) {
+    this.companyId = companyId;
   }
 
   public String getName() {

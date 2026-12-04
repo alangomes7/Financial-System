@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.expense.AccountPayableModel;
 import br.com.financial.expense.AccountPayableRepository;
 import br.com.financial.expense.PayableStatus;
@@ -68,6 +69,7 @@ class PaymentServiceTest {
   private final AuditService auditService = mock(AuditService.class);
 
   private PaymentService paymentService;
+  private final UUID companyId = UUID.randomUUID();
   private final UUID actorId = UUID.randomUUID();
   private final UUID cashAccountId = UUID.randomUUID();
 
@@ -86,11 +88,14 @@ class PaymentServiceTest {
 
     CashAccountModel pixAccount = new CashAccountModel();
     pixAccount.setId(cashAccountId);
+    pixAccount.setCompanyId(companyId);
     pixAccount.setName("Conta PIX Principal");
     pixAccount.setChannelType(CashAccountType.PIX_ACCOUNT);
     pixAccount.setActive(true);
-    when(cashAccountRepository.findById(cashAccountId)).thenReturn(Optional.of(pixAccount));
-    when(cashAccountRepository.findAll()).thenReturn(List.of(pixAccount));
+    when(cashAccountRepository.findByIdAndCompanyId(cashAccountId, companyId))
+        .thenReturn(Optional.of(pixAccount));
+    when(cashAccountRepository.findAllByCompanyIdOrderByNameAsc(companyId))
+        .thenReturn(List.of(pixAccount));
 
     when(paymentRepository.save(any(PaymentModel.class)))
         .thenAnswer(
@@ -121,14 +126,17 @@ class PaymentServiceTest {
     SaleModel sale = pendingSale();
     AccountReceivableModel receivable = openReceivable(sale, new BigDecimal("750.00"));
 
-    when(receivableRepository.findByIdForUpdate(receivable.getId()))
+    when(receivableRepository.findByIdAndCompanyIdForUpdate(receivable.getId(), companyId))
         .thenReturn(Optional.of(receivable));
-    when(saleRepository.findById(sale.getId())).thenReturn(Optional.of(sale));
-    when(receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(sale.getId()))
+    when(saleRepository.findWithCustomerByIdAndCompanyId(sale.getId(), companyId))
+        .thenReturn(Optional.of(sale));
+    when(receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, sale.getId()))
         .thenReturn(List.of(receivable));
 
     PaymentResponse response =
         paymentService.postPayment(
+            companyId,
             new PaymentPostRequest(
                 PaymentDirection.RECEIPT,
                 new BigDecimal("750.00"),
@@ -150,16 +158,23 @@ class PaymentServiceTest {
     assertThat(receivable.getStatus()).isEqualTo(ReceivableStatus.PAID);
     assertThat(sale.getStatus()).isEqualTo(SaleStatus.PAID);
     verify(auditService)
-        .record(eq(actorId), eq(AuditAction.PAYMENT_POSTED), eq("PAYMENT"), eq(response.id()));
+        .record(
+            eq(companyId),
+            eq(actorId),
+            eq(AccountType.COMPANY),
+            eq(AuditAction.PAYMENT_POSTED),
+            eq("PAYMENT"),
+            eq(response.id()));
   }
 
   @Test
   void partialPaymentAndMultiplePartialPaymentsProduceExactRemainingBalance() {
     AccountPayableModel payable = openPayable(new BigDecimal("1000.00"));
-    when(payableRepository.findByIdForUpdate(payable.getId())).thenReturn(Optional.of(payable));
+    when(payableRepository.findByIdAndCompanyIdForUpdate(payable.getId(), companyId))
+        .thenReturn(Optional.of(payable));
 
-    // 1st partial payment: 250.00 -> 750.00 remaining
     paymentService.postPayment(
+        companyId,
         new PaymentPostRequest(
             PaymentDirection.DISBURSEMENT,
             new BigDecimal("250.00"),
@@ -177,8 +192,8 @@ class PaymentServiceTest {
     assertThat(payable.getAllocatedAmount()).isEqualByComparingTo("250.00");
     assertThat(payable.getOutstandingAmount()).isEqualByComparingTo("750.00");
 
-    // 2nd partial payment: 350.50 -> 399.50 remaining
     paymentService.postPayment(
+        companyId,
         new PaymentPostRequest(
             PaymentDirection.DISBURSEMENT,
             new BigDecimal("350.50"),
@@ -196,10 +211,10 @@ class PaymentServiceTest {
     assertThat(payable.getAllocatedAmount()).isEqualByComparingTo("600.50");
     assertThat(payable.getOutstandingAmount()).isEqualByComparingTo("399.50");
 
-    // Attempt overpayment: 399.51 -> rejected
     assertThatThrownBy(
             () ->
                 paymentService.postPayment(
+                    companyId,
                     new PaymentPostRequest(
                         PaymentDirection.DISBURSEMENT,
                         new BigDecimal("399.51"),
@@ -216,8 +231,8 @@ class PaymentServiceTest {
         .isInstanceOf(BusinessRuleException.class)
         .hasMessageContaining("exceeds payable outstanding balance");
 
-    // 3rd final payment: 399.50 -> 0.00 remaining, PAID
     paymentService.postPayment(
+        companyId,
         new PaymentPostRequest(
             PaymentDirection.DISBURSEMENT,
             new BigDecimal("399.50"),
@@ -241,9 +256,10 @@ class PaymentServiceTest {
     AccountPayableModel payable = openPayable(new BigDecimal("400.00"));
     Map<String, PaymentModel> idempotencyStore = new ConcurrentHashMap<>();
 
-    when(payableRepository.findByIdForUpdate(payable.getId())).thenReturn(Optional.of(payable));
-    when(paymentRepository.findByIdempotencyKey(any()))
-        .thenAnswer(inv -> Optional.ofNullable(idempotencyStore.get(inv.getArgument(0))));
+    when(payableRepository.findByIdAndCompanyIdForUpdate(payable.getId(), companyId))
+        .thenReturn(Optional.of(payable));
+    when(paymentRepository.findByCompanyIdAndIdempotencyKey(eq(companyId), any()))
+        .thenAnswer(inv -> Optional.ofNullable(idempotencyStore.get(inv.getArgument(1))));
     when(paymentRepository.save(any(PaymentModel.class)))
         .thenAnswer(
             inv -> {
@@ -269,8 +285,9 @@ class PaymentServiceTest {
             List.of(
                 new PaymentAllocationItemRequest(null, payable.getId(), new BigDecimal("150.00"))));
 
-    PaymentResponse first = paymentService.postPayment(request, null, actorId);
-    PaymentResponse second = paymentService.postPayment(request, "idem-key-xyz", actorId);
+    PaymentResponse first = paymentService.postPayment(companyId, request, null, actorId);
+    PaymentResponse second =
+        paymentService.postPayment(companyId, request, "idem-key-xyz", actorId);
 
     assertThat(second.id()).isEqualTo(first.id());
     assertThat(payable.getAllocatedAmount()).isEqualByComparingTo("150.00");
@@ -289,6 +306,7 @@ class PaymentServiceTest {
 
     PaymentModel original = new PaymentModel();
     original.setId(UUID.randomUUID());
+    original.setCompanyId(companyId);
     original.setDirection(PaymentDirection.RECEIPT);
     original.setAmount(new BigDecimal("500.00"));
     original.setPaymentDate(LocalDate.of(2026, 11, 25));
@@ -299,24 +317,30 @@ class PaymentServiceTest {
 
     PaymentAllocationModel allocation = new PaymentAllocationModel();
     allocation.setId(UUID.randomUUID());
+    allocation.setCompanyId(companyId);
     allocation.setPayment(original);
     allocation.setReceivable(receivable);
     allocation.setAmount(new BigDecimal("500.00"));
 
-    when(paymentRepository.findByIdForUpdate(original.getId())).thenReturn(Optional.of(original));
-    when(paymentRepository.findByReversesPaymentIdAndRefundTrueAndStatus(
-            original.getId(), PaymentStatus.POSTED))
+    when(paymentRepository.findByIdAndCompanyIdForUpdate(original.getId(), companyId))
+        .thenReturn(Optional.of(original));
+    when(paymentRepository.findByCompanyIdAndReversesPaymentIdAndRefundTrueAndStatus(
+            companyId, original.getId(), PaymentStatus.POSTED))
         .thenReturn(List.of());
-    when(allocationRepository.findByPaymentIdOrderByCreatedAtAsc(original.getId()))
+    when(allocationRepository.findByCompanyIdAndPaymentIdOrderByCreatedAtAsc(
+            companyId, original.getId()))
         .thenReturn(List.of(allocation));
-    when(receivableRepository.findByIdForUpdate(receivable.getId()))
+    when(receivableRepository.findByIdAndCompanyIdForUpdate(receivable.getId(), companyId))
         .thenReturn(Optional.of(receivable));
-    when(saleRepository.findById(sale.getId())).thenReturn(Optional.of(sale));
-    when(receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(sale.getId()))
+    when(saleRepository.findWithCustomerByIdAndCompanyId(sale.getId(), companyId))
+        .thenReturn(Optional.of(sale));
+    when(receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, sale.getId()))
         .thenReturn(List.of(receivable));
 
     PaymentResponse compensating =
         paymentService.reversePayment(
+            companyId,
             original.getId(),
             new PaymentReversalRequest(
                 "PIX devolvido por inconsistência", LocalDate.of(2026, 11, 26)),
@@ -338,7 +362,13 @@ class PaymentServiceTest {
     assertThat(sale.getStatus()).isEqualTo(SaleStatus.PENDING);
 
     verify(auditService)
-        .record(eq(actorId), eq(AuditAction.PAYMENT_REVERSED), eq("PAYMENT"), eq(original.getId()));
+        .record(
+            eq(companyId),
+            eq(actorId),
+            eq(AccountType.COMPANY),
+            eq(AuditAction.PAYMENT_REVERSED),
+            eq("PAYMENT"),
+            eq(original.getId()));
   }
 
   @Test
@@ -346,19 +376,14 @@ class PaymentServiceTest {
     AccountPayableModel payable = openPayable(new BigDecimal("500.00"));
     ReentrantLock rowLock = new ReentrantLock();
 
-    // Simulate PostgreSQL SELECT ... FOR UPDATE row-level serialization
-    when(payableRepository.findByIdForUpdate(payable.getId()))
+    when(payableRepository.findByIdAndCompanyIdForUpdate(payable.getId(), companyId))
         .thenAnswer(
             inv -> {
               rowLock.lock();
               return Optional.of(payable);
             });
     when(payableRepository.save(any(AccountPayableModel.class)))
-        .thenAnswer(
-            inv -> {
-              AccountPayableModel saved = inv.getArgument(0);
-              return saved;
-            });
+        .thenAnswer(inv -> inv.getArgument(0));
 
     ExecutorService executor = Executors.newFixedThreadPool(2);
     CountDownLatch startGate = new CountDownLatch(1);
@@ -370,6 +395,7 @@ class PaymentServiceTest {
           try {
             startGate.await();
             paymentService.postPayment(
+                companyId,
                 new PaymentPostRequest(
                     PaymentDirection.DISBURSEMENT,
                     new BigDecimal("500.00"),
@@ -418,11 +444,14 @@ class PaymentServiceTest {
     List<PaymentModel> postedPayments = new ArrayList<>();
     List<PaymentAllocationModel> postedAllocations = new ArrayList<>();
 
-    when(receivableRepository.findByIdForUpdate(receivable.getId()))
+    when(receivableRepository.findByIdAndCompanyIdForUpdate(receivable.getId(), companyId))
         .thenReturn(Optional.of(receivable));
-    when(payableRepository.findByIdForUpdate(payable.getId())).thenReturn(Optional.of(payable));
-    when(saleRepository.findById(sale.getId())).thenReturn(Optional.of(sale));
-    when(receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(sale.getId()))
+    when(payableRepository.findByIdAndCompanyIdForUpdate(payable.getId(), companyId))
+        .thenReturn(Optional.of(payable));
+    when(saleRepository.findWithCustomerByIdAndCompanyId(sale.getId(), companyId))
+        .thenReturn(Optional.of(sale));
+    when(receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, sale.getId()))
         .thenReturn(List.of(receivable));
     when(paymentRepository.save(any(PaymentModel.class)))
         .thenAnswer(
@@ -445,9 +474,9 @@ class PaymentServiceTest {
               return a;
             });
 
-    // Split 100.00 across 3 exact decimal installments: 33.33 + 33.33 + 33.34 = 100.00
     for (String part : List.of("33.33", "33.33", "33.34")) {
       paymentService.postPayment(
+          companyId,
           new PaymentPostRequest(
               PaymentDirection.RECEIPT,
               new BigDecimal(part),
@@ -463,8 +492,8 @@ class PaymentServiceTest {
           actorId);
     }
 
-    // Pay 40.00 disbursement
     paymentService.postPayment(
+        companyId,
         new PaymentPostRequest(
             PaymentDirection.DISBURSEMENT,
             new BigDecimal("40.00"),
@@ -481,13 +510,12 @@ class PaymentServiceTest {
     assertThat(receivable.getStatus()).isEqualTo(ReceivableStatus.PAID);
     assertThat(receivable.getOutstandingAmount()).isEqualByComparingTo("0.00");
 
-    // Verify cash flow summary reconciles with posted transactions
     when(paymentRepository.findAll(
             ArgumentMatchers.<Specification<PaymentModel>>any(), any(Sort.class)))
         .thenReturn(postedPayments);
     CashFlowSummaryResponse cashFlow =
         paymentService.getCashFlowSummary(
-            LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), null, null);
+            companyId, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), null, null);
 
     assertThat(cashFlow.accountingBasis()).isEqualTo("CASH_BASIS");
     assertThat(cashFlow.totalInflows()).isEqualByComparingTo("100.00");
@@ -496,13 +524,13 @@ class PaymentServiceTest {
     assertThat(cashFlow.postedTransactionCount()).isEqualTo(4);
     assertThat(cashFlow.dailyMovements()).hasSize(2);
 
-    // Verify balance reconciliation reports balanced == true
-    when(receivableRepository.findAll()).thenReturn(List.of(receivable));
-    when(payableRepository.findAll()).thenReturn(List.of(payable));
-    when(allocationRepository.findAllByPaymentStatus(PaymentStatus.POSTED))
+    when(receivableRepository.findAllByCompanyId(companyId)).thenReturn(List.of(receivable));
+    when(payableRepository.findAllByCompanyId(companyId)).thenReturn(List.of(payable));
+    when(allocationRepository.findAllByCompanyIdAndPaymentStatus(companyId, PaymentStatus.POSTED))
         .thenReturn(postedAllocations);
 
-    BalanceReconciliationResponse reconciliation = paymentService.reconcileBalances(actorId);
+    BalanceReconciliationResponse reconciliation =
+        paymentService.reconcileBalances(companyId, actorId);
     assertThat(reconciliation.balanced()).isTrue();
     assertThat(reconciliation.discrepancies()).isEmpty();
     assertThat(reconciliation.totalReceivableOutstanding()).isEqualByComparingTo("0.00");
@@ -512,6 +540,7 @@ class PaymentServiceTest {
   private SaleModel pendingSale() {
     SaleModel sale = new SaleModel();
     sale.setId(UUID.randomUUID());
+    sale.setCompanyId(companyId);
     sale.setStatus(SaleStatus.PENDING);
     return sale;
   }
@@ -519,6 +548,7 @@ class PaymentServiceTest {
   private AccountReceivableModel openReceivable(SaleModel sale, BigDecimal amount) {
     AccountReceivableModel r = new AccountReceivableModel();
     r.setId(UUID.randomUUID());
+    r.setCompanyId(companyId);
     r.setSale(sale);
     r.setOriginalAmount(amount);
     r.setAllocatedAmount(new BigDecimal("0.00"));
@@ -531,6 +561,7 @@ class PaymentServiceTest {
   private AccountPayableModel openPayable(BigDecimal amount) {
     AccountPayableModel p = new AccountPayableModel();
     p.setId(UUID.randomUUID());
+    p.setCompanyId(companyId);
     p.setOriginalAmount(amount);
     p.setAllocatedAmount(new BigDecimal("0.00"));
     p.setOutstandingAmount(amount);

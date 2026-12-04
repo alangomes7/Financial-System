@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchBackendHealth, getApiBaseUrl, parseBackendHealth } from "./api";
+import { authorizedFetch, fetchBackendHealth, getApiBaseUrl, parseBackendHealth } from "./api";
+import { AUTH_STORAGE_KEY } from "./auth";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -60,6 +61,73 @@ describe("fetchBackendHealth", () => {
     const fetchFn = vi.fn().mockResolvedValue(new Response("", { status: 500 }));
 
     await expect(fetchBackendHealth(fetchFn, "http://backend/api/v1")).rejects.toThrow("HTTP 500");
+  });
+});
+
+describe("authorizedFetch", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("refreshes the session once on 401 and retries the request", async () => {
+    let stored: Record<string, string> = {
+      [AUTH_STORAGE_KEY]: JSON.stringify({
+        accessToken: "expired-access",
+        refreshToken: "valid-refresh",
+        expiresAt: Date.now() - 1000,
+        account: {
+          id: "acc-1",
+          accountType: "COMPANY",
+          companyId: "comp-1",
+          displayName: "Empresa",
+          email: "empresa@example.com",
+        },
+      }),
+    };
+    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => stored[k] || null,
+      setItem: (k: string, v: string) => {
+        stored[k] = v;
+      },
+      removeItem: (k: string) => {
+        delete stored[k];
+      },
+      clear: () => {
+        stored = {};
+      },
+    });
+
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("", { status: 401 }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          tokenType: "Bearer",
+          accessToken: "fresh-access",
+          expiresIn: 900,
+          refreshToken: "fresh-refresh",
+          account: {
+            id: "acc-1",
+            accountType: "COMPANY",
+            companyId: "comp-1",
+            displayName: "Empresa",
+            email: "empresa@example.com",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ ok: true }, 200));
+
+    const res = await authorizedFetch("http://backend/api/v1/company", {}, fetchFn, "http://backend/api/v1");
+
+    expect(res.status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(fetchFn).toHaveBeenLastCalledWith(
+      "http://backend/api/v1/company",
+      expect.objectContaining({
+        headers: expect.any(Headers),
+      }),
+    );
   });
 });
 

@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.customer.CustomerModel;
 import br.com.financial.customer.CustomerRepository;
 import br.com.financial.product.InventoryMovementModel;
@@ -60,25 +61,25 @@ class SaleServiceTest {
           movementRepository,
           auditService);
 
+  private final UUID companyId = UUID.randomUUID();
   private final UUID actorId = UUID.randomUUID();
 
   @Test
   void createsAndConfirmsSaleCalculatingTotalsInstallmentsAndDeductionsOnBackend() {
     UUID customerId = UUID.randomUUID();
     CustomerModel customer = activeCustomer(customerId);
-    when(customerRepository.findById(customerId)).thenReturn(Optional.of(customer));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.of(customer));
 
     UUID productId = UUID.randomUUID();
     ProductModel product = activeProduct(productId, "10.0000", "50.0000");
-    when(productRepository.findById(productId)).thenReturn(Optional.of(product));
-    when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
+    when(productRepository.findByIdAndCompanyId(productId, companyId))
+        .thenReturn(Optional.of(product));
+    when(productRepository.findByIdAndCompanyIdForUpdate(productId, companyId))
+        .thenReturn(Optional.of(product));
     when(productRepository.save(any(ProductModel.class))).thenAnswer(inv -> inv.getArgument(0));
     when(movementRepository.save(any(InventoryMovementModel.class)))
-        .thenAnswer(
-            inv -> {
-              InventoryMovementModel m = inv.getArgument(0);
-              return m;
-            });
+        .thenAnswer(inv -> inv.getArgument(0));
 
     UUID saleId = UUID.randomUUID();
     when(saleRepository.save(any(SaleModel.class)))
@@ -100,7 +101,8 @@ class SaleServiceTest {
               persistedItems.add(item);
               return item;
             });
-    when(saleItemRepository.findBySaleIdOrderByCreatedAtAsc(saleId)).thenReturn(persistedItems);
+    when(saleItemRepository.findByCompanyIdAndSaleIdOrderByCreatedAtAsc(companyId, saleId))
+        .thenReturn(persistedItems);
 
     List<SaleInstallmentScheduleModel> persistedSchedules = new ArrayList<>();
     when(scheduleRepository.save(any(SaleInstallmentScheduleModel.class)))
@@ -111,7 +113,7 @@ class SaleServiceTest {
               persistedSchedules.add(s);
               return s;
             });
-    when(scheduleRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId))
+    when(scheduleRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId))
         .thenReturn(persistedSchedules);
 
     List<AccountReceivableModel> persistedReceivables = new ArrayList<>();
@@ -123,11 +125,14 @@ class SaleServiceTest {
               persistedReceivables.add(r);
               return r;
             });
-    when(receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId))
+    when(receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, saleId))
         .thenReturn(persistedReceivables);
-    when(allocationRepository.findByReceivableSaleIdOrderByCreatedAtDesc(saleId))
+    when(allocationRepository.findByCompanyIdAndReceivableSaleIdOrderByCreatedAtDesc(
+            companyId, saleId))
         .thenReturn(List.of());
-    when(writeOffRepository.findByReceivableSaleId(saleId)).thenReturn(List.of());
+    when(writeOffRepository.findByCompanyIdAndReceivableSaleId(companyId, saleId))
+        .thenReturn(List.of());
 
     LocalDate saleDate = LocalDate.now();
     SaleRequest request =
@@ -146,10 +151,8 @@ class SaleServiceTest {
             30,
             null);
 
-    SaleResponse response = saleService.createSale(request, actorId);
+    SaleResponse response = saleService.createSale(companyId, request, actorId);
 
-    // 2 * 50.00 = 100.00 gross; item discount 5.00 => 95.00 net items; - 10.00 sale discount +
-    // 15.00 charges = 100.00
     assertThat(response.subtotalAmount()).isEqualTo("100.00");
     assertThat(response.itemDiscountTotal()).isEqualTo("5.00");
     assertThat(response.saleDiscount()).isEqualTo("10.00");
@@ -162,19 +165,24 @@ class SaleServiceTest {
     assertThat(response.receivables().get(2).originalAmount()).isEqualTo("33.34");
     assertThat(product.getQuantityOnHand()).isEqualByComparingTo("8.0000");
 
-    verify(auditService).record(actorId, AuditAction.SALE_CREATED, "SALE", saleId);
-    verify(auditService).record(actorId, AuditAction.SALE_CONFIRMED, "SALE", saleId);
+    verify(auditService)
+        .record(companyId, actorId, AccountType.COMPANY, AuditAction.SALE_CREATED, "SALE", saleId);
+    verify(auditService)
+        .record(
+            companyId, actorId, AccountType.COMPANY, AuditAction.SALE_CONFIRMED, "SALE", saleId);
   }
 
   @Test
   void createsDraftSaleWithoutGeneratingReceivablesOrDeductingStockUntilConfirmed() {
     UUID customerId = UUID.randomUUID();
     CustomerModel customer = activeCustomer(customerId);
-    when(customerRepository.findById(customerId)).thenReturn(Optional.of(customer));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.of(customer));
 
     UUID productId = UUID.randomUUID();
     ProductModel product = activeProduct(productId, "5.0000", "25.0000");
-    when(productRepository.findById(productId)).thenReturn(Optional.of(product));
+    when(productRepository.findByIdAndCompanyId(productId, companyId))
+        .thenReturn(Optional.of(product));
 
     UUID saleId = UUID.randomUUID();
     when(saleRepository.save(any(SaleModel.class)))
@@ -187,9 +195,12 @@ class SaleServiceTest {
     when(saleItemRepository.save(any(SaleItemModel.class))).thenAnswer(inv -> inv.getArgument(0));
     when(scheduleRepository.save(any(SaleInstallmentScheduleModel.class)))
         .thenAnswer(inv -> inv.getArgument(0));
-    when(saleItemRepository.findBySaleIdOrderByCreatedAtAsc(saleId)).thenReturn(List.of());
-    when(scheduleRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId)).thenReturn(List.of());
-    when(receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId))
+    when(saleItemRepository.findByCompanyIdAndSaleIdOrderByCreatedAtAsc(companyId, saleId))
+        .thenReturn(List.of());
+    when(scheduleRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId))
+        .thenReturn(List.of());
+    when(receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, saleId))
         .thenReturn(List.of());
 
     SaleRequest request =
@@ -206,7 +217,7 @@ class SaleServiceTest {
             null,
             null);
 
-    SaleResponse response = saleService.createSale(request, actorId);
+    SaleResponse response = saleService.createSale(companyId, request, actorId);
 
     assertThat(response.status()).isEqualTo(SaleStatus.DRAFT);
     assertThat(response.totalAmount()).isEqualTo("50.00");
@@ -220,7 +231,8 @@ class SaleServiceTest {
     UUID customerId = UUID.randomUUID();
     CustomerModel inactiveCustomer = activeCustomer(customerId);
     inactiveCustomer.setActive(false);
-    when(customerRepository.findById(customerId)).thenReturn(Optional.of(inactiveCustomer));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.of(inactiveCustomer));
 
     SaleRequest request =
         new SaleRequest(
@@ -238,7 +250,7 @@ class SaleServiceTest {
             null,
             null);
 
-    assertThatThrownBy(() -> saleService.createSale(request, actorId))
+    assertThatThrownBy(() -> saleService.createSale(companyId, request, actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessage("Cannot create sale for an inactive customer.");
     verifyNoInteractions(saleRepository, receivableRepository);
@@ -247,11 +259,11 @@ class SaleServiceTest {
   @Test
   void rejectsSaleWhenDiscountExceedsItemOrSaleTotal() {
     UUID customerId = UUID.randomUUID();
-    when(customerRepository.findById(customerId))
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
         .thenReturn(Optional.of(activeCustomer(customerId)));
 
     UUID productId = UUID.randomUUID();
-    when(productRepository.findById(productId))
+    when(productRepository.findByIdAndCompanyId(productId, companyId))
         .thenReturn(Optional.of(activeProduct(productId, "10.0000", "20.0000")));
 
     SaleRequest excessiveSaleDiscount =
@@ -270,7 +282,7 @@ class SaleServiceTest {
             null,
             null);
 
-    assertThatThrownBy(() -> saleService.createSale(excessiveSaleDiscount, actorId))
+    assertThatThrownBy(() -> saleService.createSale(companyId, excessiveSaleDiscount, actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessageContaining("Sale discount cannot exceed net items total");
     verifyNoInteractions(saleRepository, receivableRepository);
@@ -282,6 +294,7 @@ class SaleServiceTest {
     CustomerModel customer = activeCustomer(UUID.randomUUID());
     SaleModel sale = new SaleModel();
     sale.setId(saleId);
+    sale.setCompanyId(companyId);
     sale.setCustomer(customer);
     sale.setSaleDate(LocalDate.now());
     sale.setStatus(SaleStatus.PENDING);
@@ -294,6 +307,7 @@ class SaleServiceTest {
     UUID receivableId = UUID.randomUUID();
     AccountReceivableModel receivable = new AccountReceivableModel();
     receivable.setId(receivableId);
+    receivable.setCompanyId(companyId);
     receivable.setSale(sale);
     receivable.setCustomer(customer);
     receivable.setInstallmentNumber(1);
@@ -306,11 +320,14 @@ class SaleServiceTest {
 
     List<PaymentAllocationModel> allocations = new ArrayList<>();
 
-    when(saleRepository.findByIdForUpdate(saleId)).thenReturn(Optional.of(sale));
+    when(saleRepository.findByIdAndCompanyIdForUpdate(saleId, companyId))
+        .thenReturn(Optional.of(sale));
     when(saleRepository.save(any(SaleModel.class))).thenAnswer(inv -> inv.getArgument(0));
-    when(receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId))
+    when(receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, saleId))
         .thenReturn(List.of(receivable));
-    when(receivableRepository.findByIdForUpdate(receivableId)).thenReturn(Optional.of(receivable));
+    when(receivableRepository.findByIdAndCompanyIdForUpdate(receivableId, companyId))
+        .thenReturn(Optional.of(receivable));
     when(receivableRepository.save(any(AccountReceivableModel.class)))
         .thenAnswer(inv -> inv.getArgument(0));
     when(paymentRepository.save(any(PaymentModel.class)))
@@ -328,14 +345,19 @@ class SaleServiceTest {
               allocations.add(a);
               return a;
             });
-    when(allocationRepository.findByReceivableSaleIdOrderByCreatedAtDesc(saleId))
+    when(allocationRepository.findByCompanyIdAndReceivableSaleIdOrderByCreatedAtDesc(
+            companyId, saleId))
         .thenReturn(allocations);
-    when(writeOffRepository.findByReceivableSaleId(saleId)).thenReturn(List.of());
-    when(saleItemRepository.findBySaleIdOrderByCreatedAtAsc(saleId)).thenReturn(List.of());
-    when(scheduleRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId)).thenReturn(List.of());
+    when(writeOffRepository.findByCompanyIdAndReceivableSaleId(companyId, saleId))
+        .thenReturn(List.of());
+    when(saleItemRepository.findByCompanyIdAndSaleIdOrderByCreatedAtAsc(companyId, saleId))
+        .thenReturn(List.of());
+    when(scheduleRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId))
+        .thenReturn(List.of());
 
     SaleResponse afterFirstPartial =
         saleService.recordSalePayment(
+            companyId,
             saleId,
             new SalePaymentRequest(
                 receivableId,
@@ -352,10 +374,10 @@ class SaleServiceTest {
         .isEqualTo(ReceivableStatus.PARTIALLY_PAID);
     assertThat(afterFirstPartial.receivables().get(0).paymentHistory()).hasSize(1);
 
-    // Reject overpayment beyond remaining 60.00
     assertThatThrownBy(
             () ->
                 saleService.recordSalePayment(
+                    companyId,
                     saleId,
                     new SalePaymentRequest(
                         receivableId,
@@ -369,6 +391,7 @@ class SaleServiceTest {
 
     SaleResponse afterFinalPayment =
         saleService.recordSalePayment(
+            companyId,
             saleId,
             new SalePaymentRequest(
                 receivableId,
@@ -391,6 +414,7 @@ class SaleServiceTest {
     CustomerModel customer = activeCustomer(UUID.randomUUID());
     SaleModel sale = new SaleModel();
     sale.setId(saleId);
+    sale.setCompanyId(companyId);
     sale.setCustomer(customer);
     sale.setSaleDate(LocalDate.now().minusDays(20));
     sale.setStatus(SaleStatus.PENDING);
@@ -403,6 +427,7 @@ class SaleServiceTest {
     UUID receivableId = UUID.randomUUID();
     AccountReceivableModel receivable = new AccountReceivableModel();
     receivable.setId(receivableId);
+    receivable.setCompanyId(companyId);
     receivable.setSale(sale);
     receivable.setCustomer(customer);
     receivable.setInstallmentNumber(1);
@@ -413,55 +438,65 @@ class SaleServiceTest {
     receivable.setDueDate(LocalDate.now().minusDays(5));
     receivable.setStatus(ReceivableStatus.OPEN);
 
-    when(receivableRepository.findWithSaleAndCustomerById(receivableId))
+    when(receivableRepository.findWithSaleAndCustomerByIdAndCompanyId(receivableId, companyId))
         .thenReturn(Optional.of(receivable));
-    when(receivableRepository.findByIdForUpdate(receivableId)).thenReturn(Optional.of(receivable));
-    when(receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId))
+    when(receivableRepository.findByIdAndCompanyIdForUpdate(receivableId, companyId))
+        .thenReturn(Optional.of(receivable));
+    when(receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, saleId))
         .thenReturn(List.of(receivable));
-    when(saleRepository.findByIdForUpdate(saleId)).thenReturn(Optional.of(sale));
-    when(allocationRepository.findByReceivableIdOrderByCreatedAtDesc(receivableId))
+    when(saleRepository.findByIdAndCompanyIdForUpdate(saleId, companyId))
+        .thenReturn(Optional.of(sale));
+    when(allocationRepository.findByCompanyIdAndReceivableIdOrderByCreatedAtDesc(
+            companyId, receivableId))
         .thenReturn(List.of());
-    when(writeOffRepository.findByReceivableId(receivableId)).thenReturn(Optional.empty());
+    when(writeOffRepository.findByCompanyIdAndReceivableId(companyId, receivableId))
+        .thenReturn(Optional.empty());
     when(writeOffRepository.save(any(WriteOffModel.class)))
         .thenAnswer(
             inv -> {
               WriteOffModel w = inv.getArgument(0);
               w.setId(UUID.randomUUID());
-              when(writeOffRepository.findByReceivableId(receivableId)).thenReturn(Optional.of(w));
+              when(writeOffRepository.findByCompanyIdAndReceivableId(companyId, receivableId))
+                  .thenReturn(Optional.of(w));
               return w;
             });
 
-    AccountReceivableResponse overdueView = saleService.getReceivableById(receivableId);
+    AccountReceivableResponse overdueView = saleService.getReceivableById(companyId, receivableId);
     assertThat(overdueView.persistedStatus()).isEqualTo(ReceivableStatus.OPEN);
     assertThat(overdueView.status()).isEqualTo(ReceivableStatus.OVERDUE);
     assertThat(overdueView.overdue()).isTrue();
 
     AccountReceivableResponse writtenOffView =
         saleService.writeOffReceivable(
-            receivableId, new ReasonRequest("Uncollectible balance"), actorId);
+            companyId, receivableId, new ReasonRequest("Uncollectible balance"), actorId);
     assertThat(writtenOffView.status()).isEqualTo(ReceivableStatus.WRITTEN_OFF);
     assertThat(writtenOffView.outstandingAmount()).isEqualTo("0.00");
     assertThat(writtenOffView.writeOff()).isNotNull();
     assertThat(writtenOffView.writeOff().isWriteOff()).isTrue();
     verify(auditService)
         .record(
+            eq(companyId),
             eq(actorId),
+            eq(AccountType.COMPANY),
             eq(AuditAction.RECEIVABLE_WRITTEN_OFF),
             eq("RECEIVABLE"),
             eq(receivableId));
 
-    // Cannot cancel or write off again once WRITTEN_OFF
     assertThatThrownBy(
             () ->
                 saleService.cancelReceivable(
-                    receivableId, new ReasonRequest("Try cancel after write-off"), actorId))
+                    companyId,
+                    receivableId,
+                    new ReasonRequest("Try cancel after write-off"),
+                    actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessageContaining("Invalid receivable state transition");
 
     assertThatThrownBy(
             () ->
                 saleService.writeOffReceivable(
-                    receivableId, new ReasonRequest("Try second write-off"), actorId))
+                    companyId, receivableId, new ReasonRequest("Try second write-off"), actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessageContaining("Invalid receivable state transition");
   }
@@ -469,6 +504,7 @@ class SaleServiceTest {
   private CustomerModel activeCustomer(UUID id) {
     CustomerModel customer = new CustomerModel();
     customer.setId(id);
+    customer.setCompanyId(companyId);
     customer.setColaborador("Cliente Teste");
     customer.setCpf("52998224725");
     customer.setActive(true);
@@ -478,6 +514,7 @@ class SaleServiceTest {
   private ProductModel activeProduct(UUID id, String quantityOnHand, String unitPrice) {
     ProductModel product = new ProductModel();
     product.setId(id);
+    product.setCompanyId(companyId);
     product.setKind(ProductKind.PRODUCT);
     product.setCode("PRD-01");
     product.setDescription("Produto Fisico");

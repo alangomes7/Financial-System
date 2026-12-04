@@ -21,6 +21,9 @@ public class ExpenseAttachmentModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
   @JoinColumn(name = "expense_id", nullable = false)
   private ExpenseModel expense;
@@ -50,6 +53,14 @@ public class ExpenseAttachmentModel {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
+  public void setCompanyId(UUID companyId) {
+    this.companyId = companyId;
   }
 
   public ExpenseModel getExpense() {

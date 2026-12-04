@@ -1,10 +1,13 @@
 package br.com.financial.payment;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,25 +21,30 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/finance/cash-accounts")
+@PreAuthorize("hasRole('COMPANY')")
 public class CashAccountController {
 
   private final PaymentService paymentService;
+  private final PrincipalResolver principalResolver;
 
-  public CashAccountController(PaymentService paymentService) {
+  public CashAccountController(PaymentService paymentService, PrincipalResolver principalResolver) {
     this.paymentService = paymentService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
   public ResponseEntity<List<CashAccountResponse>> getCashAccounts(
-      @RequestParam(required = false) Boolean active) {
-    return ResponseEntity.ok(paymentService.getCashAccounts(active));
+      @RequestParam(required = false) Boolean active, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(paymentService.getCashAccounts(principal.companyId(), active));
   }
 
   @PostMapping
   public ResponseEntity<CashAccountResponse> createCashAccount(
       @Valid @RequestBody CashAccountRequest request, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     CashAccountResponse created =
-        paymentService.createCashAccount(request, UUID.fromString(authentication.getName()));
+        paymentService.createCashAccount(principal.companyId(), request, principal.accountId());
     return ResponseEntity.status(HttpStatus.CREATED).body(created);
   }
 
@@ -45,14 +53,17 @@ public class CashAccountController {
       @PathVariable UUID id,
       @Valid @RequestBody CashAccountRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        paymentService.updateCashAccount(id, request, UUID.fromString(authentication.getName())));
+        paymentService.updateCashAccount(
+            principal.companyId(), id, request, principal.accountId()));
   }
 
   @DeleteMapping("/{id}")
   public ResponseEntity<Void> deactivateCashAccount(
       @PathVariable UUID id, Authentication authentication) {
-    paymentService.deactivateCashAccount(id, UUID.fromString(authentication.getName()));
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    paymentService.deactivateCashAccount(principal.companyId(), id, principal.accountId());
     return ResponseEntity.noContent().build();
   }
 }

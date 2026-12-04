@@ -54,10 +54,13 @@ that cannot be mapped to the required profile fields is retained in
 legacy columns and must be completed through the API.
 Supplier records include optional bank/branch/account and PIX destination
 details plus a preferred payment method and default payment term in days.
-The `companies` table is a singleton settings record in the single-company
-MVP. It stores legal/display names, ISO currency code, IANA timezone, and
-optional contact email, phone, and address. The database enforces at most
-one row; the API creates it on the first administrator `PUT`.
+The `companies` table supports multiple independent tenant organizations.
+It stores legal/display names, ISO currency code, IANA timezone, active
+status (`is_active`, `deactivated_at`), and optional contact email, phone,
+and address. Authentication accounts live in `auth_accounts`
+(`SYSTEM_ADMINISTRATOR` with `company_id IS NULL`, or `COMPANY` with a
+unique `company_id` 1:1 link to `companies`). Legacy `users`, `roles`,
+`user_roles`, and `accounts` tables were retired in Flyway migration `V25`.
 The `audit_events` table stores actor ID (nullable for failed
 authentication attempts), action, resource type/ID, and UTC event
 timestamp. It deliberately excludes request bodies and credential or
@@ -240,10 +243,11 @@ settlement separately from payment and is retained with its audit
 history. Inventory movement rows are the history of quantity changes,
 while the product quantity is the current balance.
 
-Company ownership is shown for the single-company model. Where a direct
-company relationship is omitted from a child entity in the diagram, it
-may be inherited through its parent; do not accept a client-supplied
-company ID as authorization.
+Multi-company ownership (`company_id UUID NOT NULL REFERENCES companies(id)`)
+is enforced on every company-owned operational table and backed by
+composite foreign keys `(company_id, <parent_id>)` (migration `V24`).
+Always derive `companyId` from the verified JWT principal; never accept a
+client-supplied company ID as authorization.
 
 The catalog persists products and services in `products`, distinguished
 by `kind`. Product-only fiscal codes and stock are null for services;
@@ -355,11 +359,11 @@ or tokens.
 
 ## 7. Suggested common columns
 
-For applicable business tables: - `id` (UUID recommended). -
-`company_id` (single-company association, not a tenant-isolation
-feature). - `created_at`. - `created_by`. - `updated_at`. -
-`updated_by`. - `status` where relevant. - `version` for optimistic
-locking where concurrent updates are possible.
+For applicable business tables: - `id` (UUID primary key). -
+`company_id` (required tenant ownership column referencing `companies(id)`).
+- `created_at`. - `created_by` (actor ID referencing `auth_accounts(id)`). -
+`updated_at`. - `updated_by`. - `status` where relevant. - `version` for
+optimistic locking where concurrent updates are possible.
 
 Do not add meaningless columns to every table; define fields according
 to the entity's lifecycle.

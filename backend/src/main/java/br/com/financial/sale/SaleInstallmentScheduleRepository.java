@@ -9,5 +9,6 @@ import org.springframework.stereotype.Repository;
 public interface SaleInstallmentScheduleRepository
     extends JpaRepository<SaleInstallmentScheduleModel, UUID> {
 
-  List<SaleInstallmentScheduleModel> findBySaleIdOrderByInstallmentNumberAsc(UUID saleId);
+  List<SaleInstallmentScheduleModel> findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+      UUID companyId, UUID saleId);
 }

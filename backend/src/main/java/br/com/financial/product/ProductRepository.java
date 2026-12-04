@@ -14,14 +14,22 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ProductRepository extends JpaRepository<ProductModel, UUID> {
 
+  Optional<ProductModel> findByIdAndCompanyId(UUID id, UUID companyId);
+
+  boolean existsByCompanyIdAndCodeIgnoreCase(UUID companyId, String code);
+
+  boolean existsByCompanyIdAndCodeIgnoreCaseAndIdNot(UUID companyId, String code, UUID id);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query("SELECT p FROM ProductModel p WHERE p.id = :id")
-  Optional<ProductModel> findByIdForUpdate(@Param("id") UUID id);
+  @Query("SELECT p FROM ProductModel p WHERE p.id = :id AND p.companyId = :companyId")
+  Optional<ProductModel> findByIdAndCompanyIdForUpdate(
+      @Param("id") UUID id, @Param("companyId") UUID companyId);
 
   @Query(
       """
       SELECT p FROM ProductModel p
-      WHERE (:kind IS NULL OR p.kind = :kind)
+      WHERE p.companyId = :companyId
+        AND (:kind IS NULL OR p.kind = :kind)
         AND (:active IS NULL OR p.active = :active)
         AND (
           :search IS NULL
@@ -30,6 +38,7 @@ public interface ProductRepository extends JpaRepository<ProductModel, UUID> {
         )
       """)
   Page<ProductModel> searchProducts(
+      @Param("companyId") UUID companyId,
       @Param("search") String search,
       @Param("kind") ProductKind kind,
       @Param("active") Boolean active,

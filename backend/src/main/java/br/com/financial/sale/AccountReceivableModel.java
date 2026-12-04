@@ -28,6 +28,9 @@ public class AccountReceivableModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
   @JoinColumn(name = "sale_id", nullable = false)
   private SaleModel sale;
@@ -91,6 +94,14 @@ public class AccountReceivableModel {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
+  public void setCompanyId(UUID companyId) {
+    this.companyId = companyId;
   }
 
   public SaleModel getSale() {

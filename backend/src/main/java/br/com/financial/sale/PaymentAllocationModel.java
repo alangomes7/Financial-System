@@ -22,6 +22,9 @@ public class PaymentAllocationModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
   @JoinColumn(name = "payment_id", nullable = false)
   private PaymentModel payment;
@@ -46,6 +49,14 @@ public class PaymentAllocationModel {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
+  public void setCompanyId(UUID companyId) {
+    this.companyId = companyId;
   }
 
   public PaymentModel getPayment() {

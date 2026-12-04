@@ -2,6 +2,7 @@ package br.com.financial.payment;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.expense.AccountPayableModel;
 import br.com.financial.expense.AccountPayableRepository;
 import br.com.financial.expense.PayableStatus;
@@ -110,19 +111,20 @@ public class PaymentService {
   // ---------------------------------------------------------------------------
 
   @Transactional(readOnly = true)
-  public List<CashAccountResponse> getCashAccounts(Boolean active) {
+  public List<CashAccountResponse> getCashAccounts(UUID companyId, Boolean active) {
     List<CashAccountModel> accounts =
         active == null
-            ? cashAccountRepository.findAllByOrderByNameAsc()
-            : cashAccountRepository.findByActiveOrderByNameAsc(active);
+            ? cashAccountRepository.findAllByCompanyIdOrderByNameAsc(companyId)
+            : cashAccountRepository.findByCompanyIdAndActiveOrderByNameAsc(companyId, active);
     return accounts.stream().map(CashAccountResponse::from).toList();
   }
 
   @Transactional
-  public CashAccountResponse createCashAccount(CashAccountRequest request, UUID actorId) {
+  public CashAccountResponse createCashAccount(
+      UUID companyId, CashAccountRequest request, UUID actorId) {
     String normalizedName = request.name().trim();
     cashAccountRepository
-        .findByNameIgnoreCase(normalizedName)
+        .findByCompanyIdAndNameIgnoreCase(companyId, normalizedName)
         .ifPresent(
             existing -> {
               throw new BusinessRuleException(
@@ -130,6 +132,7 @@ public class PaymentService {
             });
 
     CashAccountModel model = new CashAccountModel();
+    model.setCompanyId(companyId);
     model.setName(normalizedName);
     model.setChannelType(request.channelType());
     model.setBankName(trimToNull(request.bankName()));
@@ -143,20 +146,27 @@ public class PaymentService {
     model.setUpdatedBy(actorId);
 
     CashAccountModel saved = cashAccountRepository.save(model);
-    auditService.record(actorId, AuditAction.CASH_ACCOUNT_CREATED, "CASH_ACCOUNT", saved.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.CASH_ACCOUNT_CREATED,
+        "CASH_ACCOUNT",
+        saved.getId());
     return CashAccountResponse.from(saved);
   }
 
   @Transactional
-  public CashAccountResponse updateCashAccount(UUID id, CashAccountRequest request, UUID actorId) {
+  public CashAccountResponse updateCashAccount(
+      UUID companyId, UUID id, CashAccountRequest request, UUID actorId) {
     CashAccountModel model =
         cashAccountRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Cash account not found: " + id));
 
     String normalizedName = request.name().trim();
     cashAccountRepository
-        .findByNameIgnoreCase(normalizedName)
+        .findByCompanyIdAndNameIgnoreCase(companyId, normalizedName)
         .filter(existing -> !existing.getId().equals(id))
         .ifPresent(
             existing -> {
@@ -176,21 +186,32 @@ public class PaymentService {
     model.setUpdatedBy(actorId);
 
     CashAccountModel saved = cashAccountRepository.save(model);
-    auditService.record(actorId, AuditAction.CASH_ACCOUNT_UPDATED, "CASH_ACCOUNT", saved.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.CASH_ACCOUNT_UPDATED,
+        "CASH_ACCOUNT",
+        saved.getId());
     return CashAccountResponse.from(saved);
   }
 
   @Transactional
-  public void deactivateCashAccount(UUID id, UUID actorId) {
+  public void deactivateCashAccount(UUID companyId, UUID id, UUID actorId) {
     CashAccountModel model =
         cashAccountRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Cash account not found: " + id));
     model.setActive(false);
     model.setUpdatedBy(actorId);
     cashAccountRepository.save(model);
     auditService.record(
-        actorId, AuditAction.CASH_ACCOUNT_DEACTIVATED, "CASH_ACCOUNT", model.getId());
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.CASH_ACCOUNT_DEACTIVATED,
+        "CASH_ACCOUNT",
+        model.getId());
   }
 
   // ---------------------------------------------------------------------------
@@ -199,12 +220,13 @@ public class PaymentService {
 
   @Transactional
   public PaymentResponse postPayment(
-      PaymentPostRequest request, String headerIdempotencyKey, UUID actorId) {
+      UUID companyId, PaymentPostRequest request, String headerIdempotencyKey, UUID actorId) {
     String effectiveKey = resolveIdempotencyKey(headerIdempotencyKey, request.idempotencyKey());
     if (effectiveKey != null) {
-      Optional<PaymentModel> existing = paymentRepository.findByIdempotencyKey(effectiveKey);
+      Optional<PaymentModel> existing =
+          paymentRepository.findByCompanyIdAndIdempotencyKey(companyId, effectiveKey);
       if (existing.isPresent()) {
-        return toPaymentResponse(existing.get());
+        return toPaymentResponse(companyId, existing.get());
       }
     }
 
@@ -213,7 +235,7 @@ public class PaymentService {
       throw new InvalidRequestException("Payment amount must be greater than zero");
     }
 
-    CashAccountModel cashAccount = resolveActiveCashAccount(request.cashAccountId());
+    CashAccountModel cashAccount = resolveActiveCashAccount(companyId, request.cashAccountId());
 
     // Validate allocations structure and exact sum == paymentAmount
     BigDecimal allocationTotal = ZERO;
@@ -256,8 +278,8 @@ public class PaymentService {
               + ")");
     }
 
-    // Create payment record (unique constraint on idempotency_key guards concurrent duplicates)
     PaymentModel payment = new PaymentModel();
+    payment.setCompanyId(companyId);
     payment.setDirection(request.direction());
     payment.setAmount(paymentAmount);
     payment.setPaymentDate(request.paymentDate());
@@ -274,9 +296,10 @@ public class PaymentService {
       savedPayment = paymentRepository.save(payment);
     } catch (DataIntegrityViolationException ex) {
       if (effectiveKey != null) {
-        Optional<PaymentModel> existing = paymentRepository.findByIdempotencyKey(effectiveKey);
+        Optional<PaymentModel> existing =
+            paymentRepository.findByCompanyIdAndIdempotencyKey(companyId, effectiveKey);
         if (existing.isPresent()) {
-          return toPaymentResponse(existing.get());
+          return toPaymentResponse(companyId, existing.get());
         }
       }
       throw ex;
@@ -285,14 +308,13 @@ public class PaymentService {
     List<PaymentAllocationModel> savedAllocations = new ArrayList<>();
     Set<UUID> affectedSaleIds = new HashSet<>();
 
-    // Lock receivables in deterministic UUID order (TreeMap) to prevent deadlocks & overpayments
     for (Map.Entry<UUID, BigDecimal> entry : receivableAllocations.entrySet()) {
       UUID receivableId = entry.getKey();
       BigDecimal allocAmount = entry.getValue();
 
       AccountReceivableModel receivable =
           receivableRepository
-              .findByIdForUpdate(receivableId)
+              .findByIdAndCompanyIdForUpdate(receivableId, companyId)
               .orElseThrow(
                   () ->
                       new ResourceNotFoundException(
@@ -313,6 +335,7 @@ public class PaymentService {
       }
 
       PaymentAllocationModel allocation = new PaymentAllocationModel();
+      allocation.setCompanyId(companyId);
       allocation.setPayment(savedPayment);
       allocation.setReceivable(receivable);
       allocation.setAmount(allocAmount);
@@ -334,14 +357,13 @@ public class PaymentService {
       }
     }
 
-    // Lock payables in deterministic UUID order (TreeMap) to prevent deadlocks & overpayments
     for (Map.Entry<UUID, BigDecimal> entry : payableAllocations.entrySet()) {
       UUID payableId = entry.getKey();
       BigDecimal allocAmount = entry.getValue();
 
       AccountPayableModel payable =
           payableRepository
-              .findByIdForUpdate(payableId)
+              .findByIdAndCompanyIdForUpdate(payableId, companyId)
               .orElseThrow(
                   () -> new ResourceNotFoundException("Account payable not found: " + payableId));
 
@@ -360,6 +382,7 @@ public class PaymentService {
       }
 
       PaymentAllocationModel allocation = new PaymentAllocationModel();
+      allocation.setCompanyId(companyId);
       allocation.setPayment(savedPayment);
       allocation.setPayableId(payable.getId());
       allocation.setAmount(allocAmount);
@@ -376,10 +399,16 @@ public class PaymentService {
     }
 
     for (UUID saleId : affectedSaleIds) {
-      recalculateSaleStatus(saleId, actorId);
+      recalculateSaleStatus(companyId, saleId, actorId);
     }
 
-    auditService.record(actorId, AuditAction.PAYMENT_POSTED, "PAYMENT", savedPayment.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PAYMENT_POSTED,
+        "PAYMENT",
+        savedPayment.getId());
     return toPaymentResponse(savedPayment, savedAllocations, cashAccount);
   }
 
@@ -389,6 +418,7 @@ public class PaymentService {
 
   @Transactional(readOnly = true)
   public Page<PaymentResponse> getPayments(
+      UUID companyId,
       PaymentDirection direction,
       PaymentStatus status,
       PaymentMethod method,
@@ -400,24 +430,25 @@ public class PaymentService {
     Page<PaymentModel> page =
         paymentRepository.findAll(
             paymentSpecification(
-                direction, status, method, cashAccountId, refund, dateFrom, dateTo),
+                companyId, direction, status, method, cashAccountId, refund, dateFrom, dateTo),
             pageable);
-    Map<UUID, String> accountNames = loadCashAccountNames();
+    Map<UUID, String> accountNames = loadCashAccountNames(companyId);
     return page.map(
         payment -> {
           List<PaymentAllocationModel> allocations =
-              allocationRepository.findByPaymentIdOrderByCreatedAtAsc(payment.getId());
+              allocationRepository.findByCompanyIdAndPaymentIdOrderByCreatedAtAsc(
+                  companyId, payment.getId());
           return toPaymentResponse(payment, allocations, accountNames);
         });
   }
 
   @Transactional(readOnly = true)
-  public PaymentResponse getPaymentById(UUID id) {
+  public PaymentResponse getPaymentById(UUID companyId, UUID id) {
     PaymentModel payment =
         paymentRepository
-            .findById(id)
+            .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
-    return toPaymentResponse(payment);
+    return toPaymentResponse(companyId, payment);
   }
 
   // ---------------------------------------------------------------------------
@@ -426,19 +457,23 @@ public class PaymentService {
 
   @Transactional
   public PaymentResponse reversePayment(
-      UUID paymentId, PaymentReversalRequest request, String headerIdempotencyKey, UUID actorId) {
+      UUID companyId,
+      UUID paymentId,
+      PaymentReversalRequest request,
+      String headerIdempotencyKey,
+      UUID actorId) {
     String effectiveKey = trimToNull(headerIdempotencyKey);
     if (effectiveKey != null) {
       Optional<PaymentModel> existingCompensating =
-          paymentRepository.findByIdempotencyKey(effectiveKey);
+          paymentRepository.findByCompanyIdAndIdempotencyKey(companyId, effectiveKey);
       if (existingCompensating.isPresent()) {
-        return toPaymentResponse(existingCompensating.get());
+        return toPaymentResponse(companyId, existingCompensating.get());
       }
     }
 
     PaymentModel original =
         paymentRepository
-            .findByIdForUpdate(paymentId)
+            .findByIdAndCompanyIdForUpdate(paymentId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + paymentId));
 
     if (original.getStatus() == PaymentStatus.REVERSED) {
@@ -449,8 +484,8 @@ public class PaymentService {
     }
 
     List<PaymentModel> existingRefunds =
-        paymentRepository.findByReversesPaymentIdAndRefundTrueAndStatus(
-            original.getId(), PaymentStatus.POSTED);
+        paymentRepository.findByCompanyIdAndReversesPaymentIdAndRefundTrueAndStatus(
+            companyId, original.getId(), PaymentStatus.POSTED);
     if (!existingRefunds.isEmpty()) {
       throw new BusinessRuleException("Cannot reverse a payment that already has posted refunds");
     }
@@ -460,15 +495,14 @@ public class PaymentService {
     LocalDate reversalDate =
         request.reversalDate() != null ? request.reversalDate() : LocalDate.now(clock);
 
-    // Mark original payment as REVERSED (preserving immutability of financial facts)
     original.setStatus(PaymentStatus.REVERSED);
     original.setReversalReason(reason);
     original.setReversedAt(now);
     original.setReversedBy(actorId);
     paymentRepository.save(original);
 
-    // Create linked compensating event
     PaymentModel compensating = new PaymentModel();
+    compensating.setCompanyId(companyId);
     compensating.setDirection(
         original.getDirection() == PaymentDirection.RECEIPT
             ? PaymentDirection.DISBURSEMENT
@@ -486,9 +520,9 @@ public class PaymentService {
     compensating.setCreatedBy(actorId);
     PaymentModel savedCompensating = paymentRepository.save(compensating);
 
-    // Restore balances on all affected obligations in deterministic order
     List<PaymentAllocationModel> allocations =
-        allocationRepository.findByPaymentIdOrderByCreatedAtAsc(original.getId());
+        allocationRepository.findByCompanyIdAndPaymentIdOrderByCreatedAtAsc(
+            companyId, original.getId());
 
     Map<UUID, BigDecimal> receivableRestore = new TreeMap<>();
     Map<UUID, BigDecimal> payableRestore = new TreeMap<>();
@@ -505,7 +539,7 @@ public class PaymentService {
     for (Map.Entry<UUID, BigDecimal> entry : receivableRestore.entrySet()) {
       AccountReceivableModel receivable =
           receivableRepository
-              .findByIdForUpdate(entry.getKey())
+              .findByIdAndCompanyIdForUpdate(entry.getKey(), companyId)
               .orElseThrow(
                   () ->
                       new ResourceNotFoundException(
@@ -532,7 +566,7 @@ public class PaymentService {
     for (Map.Entry<UUID, BigDecimal> entry : payableRestore.entrySet()) {
       AccountPayableModel payable =
           payableRepository
-              .findByIdForUpdate(entry.getKey())
+              .findByIdAndCompanyIdForUpdate(entry.getKey(), companyId)
               .orElseThrow(
                   () ->
                       new ResourceNotFoundException(
@@ -552,27 +586,38 @@ public class PaymentService {
     }
 
     for (UUID saleId : affectedSaleIds) {
-      recalculateSaleStatus(saleId, actorId);
+      recalculateSaleStatus(companyId, saleId, actorId);
     }
 
-    auditService.record(actorId, AuditAction.PAYMENT_REVERSED, "PAYMENT", original.getId());
-    return toPaymentResponse(savedCompensating);
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PAYMENT_REVERSED,
+        "PAYMENT",
+        original.getId());
+    return toPaymentResponse(companyId, savedCompensating);
   }
 
   @Transactional
   public PaymentResponse refundPayment(
-      UUID paymentId, PaymentRefundRequest request, String headerIdempotencyKey, UUID actorId) {
+      UUID companyId,
+      UUID paymentId,
+      PaymentRefundRequest request,
+      String headerIdempotencyKey,
+      UUID actorId) {
     String effectiveKey = trimToNull(headerIdempotencyKey);
     if (effectiveKey != null) {
-      Optional<PaymentModel> existingRefund = paymentRepository.findByIdempotencyKey(effectiveKey);
+      Optional<PaymentModel> existingRefund =
+          paymentRepository.findByCompanyIdAndIdempotencyKey(companyId, effectiveKey);
       if (existingRefund.isPresent()) {
-        return toPaymentResponse(existingRefund.get());
+        return toPaymentResponse(companyId, existingRefund.get());
       }
     }
 
     PaymentModel original =
         paymentRepository
-            .findByIdForUpdate(paymentId)
+            .findByIdAndCompanyIdForUpdate(paymentId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + paymentId));
 
     if (original.getStatus() != PaymentStatus.POSTED) {
@@ -588,8 +633,8 @@ public class PaymentService {
     }
 
     List<PaymentModel> priorRefunds =
-        paymentRepository.findByReversesPaymentIdAndRefundTrueAndStatus(
-            original.getId(), PaymentStatus.POSTED);
+        paymentRepository.findByCompanyIdAndReversesPaymentIdAndRefundTrueAndStatus(
+            companyId, original.getId(), PaymentStatus.POSTED);
     BigDecimal alreadyRefunded =
         priorRefunds.stream().map(PaymentModel::getAmount).reduce(ZERO, (a, b) -> money(a.add(b)));
     BigDecimal remainingRefundable = money(original.getAmount().subtract(alreadyRefunded));
@@ -604,11 +649,13 @@ public class PaymentService {
 
     CashAccountModel cashAccount =
         resolveActiveCashAccount(
+            companyId,
             request.cashAccountId() != null
                 ? request.cashAccountId()
                 : original.getCashAccountId());
 
     PaymentModel refund = new PaymentModel();
+    refund.setCompanyId(companyId);
     refund.setDirection(PaymentDirection.DISBURSEMENT);
     refund.setAmount(refundAmount);
     refund.setPaymentDate(request.paymentDate());
@@ -626,7 +673,13 @@ public class PaymentService {
     refund.setCreatedBy(actorId);
 
     PaymentModel savedRefund = paymentRepository.save(refund);
-    auditService.record(actorId, AuditAction.PAYMENT_REFUNDED, "PAYMENT", savedRefund.getId());
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.PAYMENT_REFUNDED,
+        "PAYMENT",
+        savedRefund.getId());
     return toPaymentResponse(savedRefund, List.of(), cashAccount);
   }
 
@@ -636,14 +689,25 @@ public class PaymentService {
 
   @Transactional(readOnly = true)
   public CashFlowSummaryResponse getCashFlowSummary(
-      LocalDate dateFrom, LocalDate dateTo, UUID cashAccountId, PaymentMethod method) {
+      UUID companyId,
+      LocalDate dateFrom,
+      LocalDate dateTo,
+      UUID cashAccountId,
+      PaymentMethod method) {
     if (dateFrom != null && dateTo != null && dateTo.isBefore(dateFrom)) {
       throw new InvalidRequestException("dateTo must not be before dateFrom");
     }
 
     Specification<PaymentModel> cashFlowSpecification =
         paymentSpecification(
-                null, PaymentStatus.POSTED, method, cashAccountId, null, dateFrom, dateTo)
+                companyId,
+                null,
+                PaymentStatus.POSTED,
+                method,
+                cashAccountId,
+                null,
+                dateFrom,
+                dateTo)
             .and(
                 (root, query, criteriaBuilder) ->
                     criteriaBuilder.or(
@@ -653,7 +717,7 @@ public class PaymentService {
         paymentRepository.findAll(
             cashFlowSpecification,
             Sort.by(Sort.Order.asc("paymentDate"), Sort.Order.asc("createdAt")));
-    Map<UUID, String> accountNames = loadCashAccountNames();
+    Map<UUID, String> accountNames = loadCashAccountNames(companyId);
 
     BigDecimal totalInflows = ZERO;
     BigDecimal totalOutflows = ZERO;
@@ -751,11 +815,11 @@ public class PaymentService {
   // ---------------------------------------------------------------------------
 
   @Transactional
-  public BalanceReconciliationResponse reconcileBalances(UUID actorId) {
-    List<AccountReceivableModel> receivables = receivableRepository.findAll();
-    List<AccountPayableModel> payables = payableRepository.findAll();
+  public BalanceReconciliationResponse reconcileBalances(UUID companyId, UUID actorId) {
+    List<AccountReceivableModel> receivables = receivableRepository.findAllByCompanyId(companyId);
+    List<AccountPayableModel> payables = payableRepository.findAllByCompanyId(companyId);
     List<PaymentAllocationModel> postedAllocations =
-        allocationRepository.findAllByPaymentStatus(PaymentStatus.POSTED);
+        allocationRepository.findAllByCompanyIdAndPaymentStatus(companyId, PaymentStatus.POSTED);
 
     Map<UUID, BigDecimal> receivableAllocatedMap = new HashMap<>();
     Map<UUID, BigDecimal> payableAllocatedMap = new HashMap<>();
@@ -826,7 +890,12 @@ public class PaymentService {
     Instant now = Instant.now(clock);
     if (actorId != null) {
       auditService.record(
-          actorId, AuditAction.BALANCE_RECONCILIATION_EXECUTED, "RECONCILIATION", null);
+          companyId,
+          actorId,
+          AccountType.COMPANY,
+          AuditAction.BALANCE_RECONCILIATION_EXECUTED,
+          "RECONCILIATION",
+          null);
     }
 
     return new BalanceReconciliationResponse(
@@ -844,6 +913,7 @@ public class PaymentService {
   // ---------------------------------------------------------------------------
 
   private Specification<PaymentModel> paymentSpecification(
+      UUID companyId,
       PaymentDirection direction,
       PaymentStatus status,
       PaymentMethod method,
@@ -853,6 +923,7 @@ public class PaymentService {
       LocalDate dateTo) {
     return (root, query, criteriaBuilder) -> {
       List<Predicate> predicates = new ArrayList<>();
+      predicates.add(criteriaBuilder.equal(root.get("companyId"), companyId));
       if (direction != null) {
         predicates.add(criteriaBuilder.equal(root.get("direction"), direction));
       }
@@ -880,8 +951,9 @@ public class PaymentService {
     };
   }
 
-  private void recalculateSaleStatus(UUID saleId, UUID actorId) {
-    Optional<SaleModel> optionalSale = saleRepository.findById(saleId);
+  private void recalculateSaleStatus(UUID companyId, UUID saleId, UUID actorId) {
+    Optional<SaleModel> optionalSale =
+        saleRepository.findWithCustomerByIdAndCompanyId(saleId, companyId);
     if (optionalSale.isEmpty()) {
       return;
     }
@@ -893,7 +965,7 @@ public class PaymentService {
     }
 
     List<AccountReceivableModel> installments =
-        receivableRepository.findBySaleIdOrderByInstallmentNumberAsc(saleId);
+        receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId);
     BigDecimal totalAllocated = ZERO;
     BigDecimal totalOutstanding = ZERO;
     for (AccountReceivableModel inst : installments) {
@@ -917,13 +989,13 @@ public class PaymentService {
     }
   }
 
-  private CashAccountModel resolveActiveCashAccount(UUID cashAccountId) {
+  private CashAccountModel resolveActiveCashAccount(UUID companyId, UUID cashAccountId) {
     if (cashAccountId == null) {
       return null;
     }
     CashAccountModel account =
         cashAccountRepository
-            .findById(cashAccountId)
+            .findByIdAndCompanyId(cashAccountId, companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Cash account not found: " + cashAccountId));
     if (!account.isActive()) {
@@ -932,20 +1004,24 @@ public class PaymentService {
     return account;
   }
 
-  private Map<UUID, String> loadCashAccountNames() {
+  private Map<UUID, String> loadCashAccountNames(UUID companyId) {
     Map<UUID, String> map = new HashMap<>();
-    for (CashAccountModel account : cashAccountRepository.findAll()) {
+    for (CashAccountModel account :
+        cashAccountRepository.findAllByCompanyIdOrderByNameAsc(companyId)) {
       map.put(account.getId(), account.getName());
     }
     return map;
   }
 
-  private PaymentResponse toPaymentResponse(PaymentModel payment) {
+  private PaymentResponse toPaymentResponse(UUID companyId, PaymentModel payment) {
     List<PaymentAllocationModel> allocations =
-        allocationRepository.findByPaymentIdOrderByCreatedAtAsc(payment.getId());
+        allocationRepository.findByCompanyIdAndPaymentIdOrderByCreatedAtAsc(
+            companyId, payment.getId());
     CashAccountModel account =
         payment.getCashAccountId() != null
-            ? cashAccountRepository.findById(payment.getCashAccountId()).orElse(null)
+            ? cashAccountRepository
+                .findByIdAndCompanyId(payment.getCashAccountId(), companyId)
+                .orElse(null)
             : null;
     return toPaymentResponse(payment, allocations, account);
   }

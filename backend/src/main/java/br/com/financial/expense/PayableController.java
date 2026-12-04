@@ -1,5 +1,7 @@
 package br.com.financial.expense;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import br.com.financial.sale.ReasonRequest;
 import br.com.financial.shared.exceptions.InvalidRequestException;
 import br.com.financial.shared.pagination.PageResponse;
@@ -12,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/finance/payables")
+@PreAuthorize("hasRole('COMPANY')")
 public class PayableController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
@@ -35,9 +39,11 @@ public class PayableController {
           "createdAt");
 
   private final ExpenseService expenseService;
+  private final PrincipalResolver principalResolver;
 
-  public PayableController(ExpenseService expenseService) {
+  public PayableController(ExpenseService expenseService, PrincipalResolver principalResolver) {
     this.expenseService = expenseService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
@@ -50,7 +56,9 @@ public class PayableController {
       @RequestParam(required = false) LocalDate dueFrom,
       @RequestParam(required = false) LocalDate dueTo,
       @PageableDefault(size = 20, sort = "dueDate", direction = Sort.Direction.ASC)
-          Pageable pageable) {
+          Pageable pageable,
+      Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     pageable.getSort().stream()
         .map(Sort.Order::getProperty)
         .filter(property -> !SORTABLE_PROPERTIES.contains(property))
@@ -62,13 +70,23 @@ public class PayableController {
 
     Page<AccountPayableResponse> payables =
         expenseService.getPayables(
-            search, supplierId, expenseId, categoryId, status, dueFrom, dueTo, pageable);
+            principal.companyId(),
+            search,
+            supplierId,
+            expenseId,
+            categoryId,
+            status,
+            dueFrom,
+            dueTo,
+            pageable);
     return ResponseEntity.ok(PageResponse.from(payables));
   }
 
   @GetMapping("/{id}")
-  public ResponseEntity<AccountPayableResponse> getPayable(@PathVariable UUID id) {
-    return ResponseEntity.ok(expenseService.getPayableById(id));
+  public ResponseEntity<AccountPayableResponse> getPayable(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(expenseService.getPayableById(principal.companyId(), id));
   }
 
   @PostMapping("/{id}/payments")
@@ -76,9 +94,10 @@ public class PayableController {
       @PathVariable UUID id,
       @Valid @RequestBody PayablePaymentRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
         expenseService.recordPayablePayment(
-            id, request, UUID.fromString(authentication.getName())));
+            principal.companyId(), id, request, principal.accountId()));
   }
 
   @PostMapping("/{id}/cancel")
@@ -86,7 +105,8 @@ public class PayableController {
       @PathVariable UUID id,
       @Valid @RequestBody ReasonRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        expenseService.cancelPayable(id, request, UUID.fromString(authentication.getName())));
+        expenseService.cancelPayable(principal.companyId(), id, request, principal.accountId()));
   }
 }

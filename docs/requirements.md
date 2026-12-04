@@ -35,14 +35,9 @@ Brazilian company. The initial user interface is in Brazilian Portuguese
 
 ## 2. Roles
 
-Initial roles: - **Administrator:** full system configuration and
-access. - **Financial Manager:** finance, payments, reports and
-permitted customer information. - **Sales Manager:** customers,
-products, sales and negotiations. - **Employee:** only the features
-explicitly granted to that user.
+Authenticated account types: - **`SYSTEM_ADMINISTRATOR`:** platform operator account managing company provisioning (`CRUD`, activation/deactivation, and credential resets) under `/api/v1/admin/companies/**`. Explicitly prohibited (`403`) from accessing company operational records. - **`COMPANY`:** single tenant-level login account owning and operating all company business modules (`customers`, `suppliers`, `products`, `sales`, `receivables`, `expenses`, `payables`, `payments`, `negotiations`, `notifications`, `payroll`, `reports`, `fiscal`, and company settings). Customers (`customers`) and negotiation responsible persons (`responsibleName`) are purely business records with no login credentials or roles.
 
-Implement permissions as backend-enforced capabilities. Role names alone
-must not be treated as sufficient authorization for sensitive records.
+Implement authorization as backend-enforced checks deriving `companyId` exclusively from the verified `COMPANY` JWT principal.
 
 ## 3. Functional requirements
 

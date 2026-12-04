@@ -1,5 +1,7 @@
 package br.com.financial.customer;
 
+import br.com.financial.auth.AuthenticatedPrincipal;
+import br.com.financial.auth.PrincipalResolver;
 import br.com.financial.shared.exceptions.InvalidRequestException;
 import br.com.financial.shared.pagination.PageResponse;
 import jakarta.validation.Valid;
@@ -11,6 +13,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,15 +28,18 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @RestController
 @RequestMapping("/api/v1/customers")
+@PreAuthorize("hasRole('COMPANY')")
 public class CustomerController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
       Set.of("colaborador", "cpf", "emailGoogleDrive", "createdAt", "updatedAt");
 
   private final CustomerService customerService;
+  private final PrincipalResolver principalResolver;
 
-  public CustomerController(CustomerService customerService) {
+  public CustomerController(CustomerService customerService, PrincipalResolver principalResolver) {
     this.customerService = customerService;
+    this.principalResolver = principalResolver;
   }
 
   @GetMapping
@@ -41,7 +47,9 @@ public class CustomerController {
       @RequestParam(required = false) String search,
       @RequestParam(required = false) Boolean active,
       @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC)
-          Pageable pageable) {
+          Pageable pageable,
+      Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     pageable.getSort().stream()
         .map(Sort.Order::getProperty)
         .filter(property -> !SORTABLE_PROPERTIES.contains(property))
@@ -51,15 +59,17 @@ public class CustomerController {
               throw new InvalidRequestException("Unsupported sort property: " + property);
             });
 
-    Page<CustomerResponse> customers = customerService.getCustomers(search, active, pageable);
+    Page<CustomerResponse> customers =
+        customerService.getCustomers(principal.companyId(), search, active, pageable);
     return ResponseEntity.ok(PageResponse.from(customers));
   }
 
   @PostMapping
   public ResponseEntity<CustomerResponse> createCustomer(
       @Valid @RequestBody CustomerRequest request, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     CustomerResponse created =
-        customerService.createCustomer(request, UUID.fromString(authentication.getName()));
+        customerService.createCustomer(principal.companyId(), request, principal.accountId());
 
     URI location =
         ServletUriComponentsBuilder.fromCurrentRequest()
@@ -71,8 +81,10 @@ public class CustomerController {
   }
 
   @GetMapping("/{id}")
-  public ResponseEntity<CustomerResponse> getCustomer(@PathVariable UUID id) {
-    return ResponseEntity.ok(customerService.getCustomerById(id));
+  public ResponseEntity<CustomerResponse> getCustomer(
+      @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
+    return ResponseEntity.ok(customerService.getCustomerById(principal.companyId(), id));
   }
 
   @PutMapping("/{id}")
@@ -80,14 +92,16 @@ public class CustomerController {
       @PathVariable UUID id,
       @Valid @RequestBody CustomerRequest request,
       Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        customerService.updateCustomer(id, request, UUID.fromString(authentication.getName())));
+        customerService.updateCustomer(principal.companyId(), id, request, principal.accountId()));
   }
 
   @DeleteMapping("/{id}")
   public ResponseEntity<CustomerResponse> deactivateCustomer(
       @PathVariable UUID id, Authentication authentication) {
+    AuthenticatedPrincipal principal = principalResolver.requireCompany(authentication);
     return ResponseEntity.ok(
-        customerService.deactivateCustomer(id, UUID.fromString(authentication.getName())));
+        customerService.deactivateCustomer(principal.companyId(), id, principal.accountId()));
   }
 }

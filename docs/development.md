@@ -69,6 +69,10 @@ never commit them to source control.
 | `SERVER_PORT` | Backend | HTTP port (default `8080`) |
 | `APP_CORS_ALLOWED_ORIGINS` | Backend | Browser origins allowed to call `/api/**` |
 | `APP_AUTH_JWT_SECRET` | Backend | Required Base64 signing key (at least 32 random bytes) |
+| `APP_BOOTSTRAP_SYSTEM_ADMIN_ENV_ENABLED` | Backend | Set `true` to bootstrap initial `SYSTEM_ADMINISTRATOR` from env when none exists |
+| `APP_BOOTSTRAP_SYSTEM_ADMIN_EMAIL` | Backend | Initial `SYSTEM_ADMINISTRATOR` login email |
+| `APP_BOOTSTRAP_SYSTEM_ADMIN_NAME` | Backend | Initial `SYSTEM_ADMINISTRATOR` display name |
+| `APP_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` | Backend | Initial `SYSTEM_ADMINISTRATOR` password (12–256 chars) |
 | `NEXT_PUBLIC_API_URL` | Frontend (`frontend/.env.local`) | Backend API base URL |
 
 How configuration is loaded:
@@ -147,6 +151,25 @@ npm run dev
 Open http://localhost:3000. The home page shows the backend and database
 status by calling `GET /api/v1/health`.
 
+### Local test logins
+
+Use these accounts only in the local development/test environment:
+
+The Flyway migration `V26__Seed_development_system_admin.sql` creates the
+super-user account when the local database is migrated. The company test
+account must be provisioned from the super-user account after a company is
+created.
+
+| Account | Login email | Password | Frontend route |
+| --- | --- | --- | --- |
+| Super user (`SYSTEM_ADMINISTRATOR`) | `dev@financial.com` | `Admin@123456!` | `/admin/login` |
+| Company test account (`COMPANY`) | `company@financial.com` | `Admin@123456!` | `/login` |
+
+The super user can manage company accounts, while the company test account
+is used for tenant-scoped operational workflows. Never reuse these credentials
+in staging or production, and do not commit replacement credentials to the
+repository.
+
 | Service | URL |
 | --- | --- |
 | Frontend | http://localhost:3000 |
@@ -180,9 +203,10 @@ level set to `INFO`.
   state.
 - Keep tests deterministic and isolated; do not call real external services or
   use production data.
-- Run `.\mvnw.cmd test` for the backend test suite, or
-  `.\mvnw.cmd -Dtest=BackendApplicationTests test` for the application
-  integration tests.
+- Run `.\mvnw.cmd test` for unit tests, or
+  `.\mvnw.cmd test -Dtest=BackendApplicationTests,TenantIsolationIntegrationTest`
+  for the Testcontainers PostgreSQL integration and cross-tenant isolation
+  suites.
 
 Frontend (from `frontend/`):
 
@@ -280,6 +304,10 @@ antivirus/endpoint security is not blocking local Node connections.
   secrets.
 
 ## 12. Production readiness
+
+See [the production operations runbook](./operations-runbook.md) for
+backup scheduling, restore drills, monitoring, deployment/rollback, and
+incident-response procedures.
 
 Before deployment:
 

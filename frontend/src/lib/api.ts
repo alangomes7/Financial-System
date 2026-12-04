@@ -1,3 +1,5 @@
+import { clearSession, loadSession, refreshSessionApi, saveSession, StoredSession } from "./auth";
+
 export type HealthStatus = "UP" | "DOWN";
 
 export interface BackendHealth {
@@ -50,3 +52,65 @@ export async function fetchBackendHealth(
   return parseBackendHealth(await response.json());
 }
 
+let inFlightRefresh: Promise<StoredSession | null> | null = null;
+
+export async function refreshStoredSession(
+  fetchFn: typeof fetch = fetch,
+  baseUrl: string = getApiBaseUrl(),
+): Promise<StoredSession | null> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+
+  const current = loadSession();
+  if (!current?.refreshToken) {
+    return null;
+  }
+
+  inFlightRefresh = (async () => {
+    try {
+      const rotated = await refreshSessionApi(current.refreshToken, fetchFn, baseUrl);
+      return saveSession(rotated);
+    } catch {
+      clearSession();
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
+}
+
+/**
+ * Performs an authenticated fetch request, refreshing the access token once on HTTP 401
+ * via single-flight refresh token rotation.
+ */
+export async function authorizedFetch(
+  url: string,
+  init: RequestInit = {},
+  fetchFn: typeof fetch = fetch,
+  baseUrl: string = getApiBaseUrl(),
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Authorization")) {
+    const current = loadSession();
+    if (current?.accessToken) {
+      headers.set("Authorization", `Bearer ${current.accessToken}`);
+    }
+  }
+
+  const response = await fetchFn(url, { ...init, headers });
+  if (response.status !== 401) {
+    return response;
+  }
+
+  const refreshed = await refreshStoredSession(fetchFn, baseUrl);
+  if (!refreshed?.accessToken) {
+    return response;
+  }
+
+  const retryHeaders = new Headers(init.headers);
+  retryHeaders.set("Authorization", `Bearer ${refreshed.accessToken}`);
+  return fetchFn(url, { ...init, headers: retryHeaders });
+}

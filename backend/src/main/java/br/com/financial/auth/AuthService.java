@@ -2,8 +2,7 @@ package br.com.financial.auth;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
-import br.com.financial.user.UserModel;
-import br.com.financial.user.UserRepository;
+import br.com.financial.company.CompanyRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -13,11 +12,9 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.authentication.DisabledException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -31,19 +28,22 @@ public class AuthService {
 
   private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
-  private final AuthenticationManager authenticationManager;
-  private final UserRepository userRepository;
+  private final AuthAccountRepository authAccountRepository;
+  private final CompanyRepository companyRepository;
   private final RefreshTokenRepository refreshTokenRepository;
+  private final PasswordEncoder passwordEncoder;
   private final AuditService auditService;
   private final JwtEncoder jwtEncoder;
   private final String issuer;
   private final Duration accessTokenTtl;
   private final Duration refreshTokenTtl;
+  private final String dummyPasswordHash;
 
   public AuthService(
-      AuthenticationManager authenticationManager,
-      UserRepository userRepository,
+      AuthAccountRepository authAccountRepository,
+      CompanyRepository companyRepository,
       RefreshTokenRepository refreshTokenRepository,
+      PasswordEncoder passwordEncoder,
       AuditService auditService,
       JwtEncoder jwtEncoder,
       @Value("${app.auth.jwt-issuer}") String issuer,
@@ -55,33 +55,54 @@ public class AuthService {
     if (refreshTokenTtl.isNegative() || refreshTokenTtl.isZero()) {
       throw new IllegalArgumentException("Refresh token TTL must be positive");
     }
-    this.authenticationManager = authenticationManager;
-    this.userRepository = userRepository;
+    this.authAccountRepository = authAccountRepository;
+    this.companyRepository = companyRepository;
     this.refreshTokenRepository = refreshTokenRepository;
+    this.passwordEncoder = passwordEncoder;
     this.auditService = auditService;
     this.jwtEncoder = jwtEncoder;
     this.issuer = issuer;
     this.accessTokenTtl = accessTokenTtl;
     this.refreshTokenTtl = refreshTokenTtl;
+    this.dummyPasswordHash = passwordEncoder.encode("timing-equalization-placeholder-secret");
   }
 
   @Transactional
-  public TokenResponse login(LoginRequest request) {
-    try {
-      authenticationManager.authenticate(
-          UsernamePasswordAuthenticationToken.unauthenticated(
-              request.email().trim(), request.password()));
-    } catch (BadCredentialsException | DisabledException ex) {
+  public TokenResponse loginCompany(LoginRequest request) {
+    return authenticate(request, AccountType.COMPANY);
+  }
+
+  @Transactional
+  public TokenResponse loginSystemAdmin(LoginRequest request) {
+    return authenticate(request, AccountType.SYSTEM_ADMINISTRATOR);
+  }
+
+  private TokenResponse authenticate(LoginRequest request, AccountType expectedType) {
+    Optional<AuthAccountModel> maybeAccount =
+        authAccountRepository.findByEmailIgnoreCase(request.email().trim());
+    String targetHash =
+        maybeAccount.map(AuthAccountModel::getPasswordHash).orElse(dummyPasswordHash);
+    boolean passwordMatches = passwordEncoder.matches(request.password(), targetHash);
+
+    if (maybeAccount.isEmpty() || !passwordMatches) {
       auditService.recordFailedLogin();
       throw new InvalidCredentialsException();
     }
 
-    UserModel user =
-        userRepository
-            .findByEmailIgnoreCase(request.email().trim())
-            .orElseThrow(() -> new IllegalStateException("Authenticated user was not found"));
-    TokenResponse response = issueTokens(user, null);
-    auditService.record(user.getId(), AuditAction.AUTH_LOGIN_SUCCEEDED, "USER", user.getId());
+    AuthAccountModel account = maybeAccount.get();
+    if (account.getAccountType() != expectedType || !isAccountAndCompanyActive(account)) {
+      auditService.recordFailedLogin();
+      throw new InvalidCredentialsException();
+    }
+
+    TokenResponse response = issueTokens(account, null);
+    auditService.record(
+        account.getCompanyId(),
+        account.getId(),
+        account.getAccountType(),
+        AuditAction.AUTH_LOGIN_SUCCEEDED,
+        "AUTH_ACCOUNT",
+        account.getId());
     return response;
   }
 
@@ -96,12 +117,13 @@ public class AuthService {
     if (current.getRevokedAt() != null || !current.getExpiresAt().isAfter(now)) {
       throw new InvalidCredentialsException();
     }
-    if (!current.getUser().isActive()) {
+    AuthAccountModel account = current.getAccount();
+    if (!isAccountAndCompanyActive(account)) {
       current.setRevokedAt(now);
       throw new InvalidCredentialsException();
     }
 
-    return issueTokens(current.getUser(), current);
+    return issueTokens(account, current);
   }
 
   @Transactional
@@ -112,8 +134,11 @@ public class AuthService {
             token -> {
               if (token.getRevokedAt() == null) {
                 token.setRevokedAt(LocalDateTime.now(ZoneOffset.UTC));
+                AuthAccountModel account = token.getAccount();
                 auditService.record(
-                    token.getUser().getId(),
+                    account.getCompanyId(),
+                    account.getId(),
+                    account.getAccountType(),
                     AuditAction.AUTH_LOGOUT_SUCCEEDED,
                     "AUTH_SESSION",
                     token.getId());
@@ -121,7 +146,18 @@ public class AuthService {
             });
   }
 
-  private TokenResponse issueTokens(UserModel user, RefreshToken existingRefreshToken) {
+  private boolean isAccountAndCompanyActive(AuthAccountModel account) {
+    if (!account.isActive()) {
+      return false;
+    }
+    if (account.getAccountType() == AccountType.COMPANY) {
+      return account.getCompanyId() != null
+          && companyRepository.existsByIdAndActiveTrue(account.getCompanyId());
+    }
+    return account.getCompanyId() == null;
+  }
+
+  private TokenResponse issueTokens(AuthAccountModel account, RefreshToken existingRefreshToken) {
     String refreshToken = generateRefreshToken();
     String tokenHash = hashToken(refreshToken);
     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -129,7 +165,7 @@ public class AuthService {
     if (existingRefreshToken == null) {
       refreshSession =
           refreshTokenRepository.saveAndFlush(
-              new RefreshToken(user, tokenHash, now.plus(refreshTokenTtl), now));
+              new RefreshToken(account, tokenHash, now.plus(refreshTokenTtl), now));
     } else {
       existingRefreshToken.setTokenHash(tokenHash);
       existingRefreshToken.setExpiresAt(now.plus(refreshTokenTtl));
@@ -137,21 +173,23 @@ public class AuthService {
     }
 
     Instant issuedAt = Instant.now();
+    JwtClaimsSet.Builder claimsBuilder =
+        JwtClaimsSet.builder()
+            .issuer(issuer)
+            .issuedAt(issuedAt)
+            .expiresAt(issuedAt.plus(accessTokenTtl))
+            .subject(account.getId().toString())
+            .claim("account_type", account.getAccountType().name())
+            .claim("sid", refreshSession.getId().toString());
+    if (account.getAccountType() == AccountType.COMPANY && account.getCompanyId() != null) {
+      claimsBuilder.claim("company_id", account.getCompanyId().toString());
+    }
+
     String accessToken =
         jwtEncoder
             .encode(
                 JwtEncoderParameters.from(
-                    JwsHeader.with(MacAlgorithm.HS256).build(),
-                    JwtClaimsSet.builder()
-                        .issuer(issuer)
-                        .issuedAt(issuedAt)
-                        .expiresAt(issuedAt.plus(accessTokenTtl))
-                        .subject(user.getId().toString())
-                        .claim(
-                            "roles",
-                            user.getRoles().stream().map(role -> role.getName()).sorted().toList())
-                        .claim("sid", refreshSession.getId().toString())
-                        .build()))
+                    JwsHeader.with(MacAlgorithm.HS256).build(), claimsBuilder.build()))
             .getTokenValue();
 
     return new TokenResponse(
@@ -159,11 +197,12 @@ public class AuthService {
         accessToken,
         accessTokenTtl.toSeconds(),
         refreshToken,
-        new AuthenticatedUserResponse(
-            user.getId(),
-            user.getFullName(),
-            user.getEmail(),
-            user.getRoles().stream().map(role -> role.getName()).sorted().toList()));
+        new AuthenticatedAccountResponse(
+            account.getId(),
+            account.getAccountType(),
+            account.getCompanyId(),
+            account.getDisplayName(),
+            account.getEmail()));
   }
 
   private String generateRefreshToken() {

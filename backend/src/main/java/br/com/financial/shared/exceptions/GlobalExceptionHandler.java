@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -19,6 +20,18 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 public class GlobalExceptionHandler {
 
   private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+  @ExceptionHandler(AccessDeniedException.class)
+  public ResponseEntity<ApiErrorResponse> handleAccessDenied(
+      AccessDeniedException ex, HttpServletRequest request) {
+    ApiErrorResponse response =
+        new ApiErrorResponse(
+            HttpStatus.FORBIDDEN.value(),
+            HttpStatus.FORBIDDEN.getReasonPhrase(),
+            "Access denied",
+            request.getRequestURI());
+    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(response);
+  }
 
   @ExceptionHandler(RateLimitExceededException.class)
   public ResponseEntity<ApiErrorResponse> handleRateLimitExceeded(
@@ -60,7 +73,6 @@ public class GlobalExceptionHandler {
     return ResponseEntity.badRequest().body(response);
   }
 
-  // Handles 404 Not Found (e.g., Account ID does not exist)
   @ExceptionHandler(ResourceNotFoundException.class)
   public ResponseEntity<ApiErrorResponse> handleResourceNotFound(
       ResourceNotFoundException ex, HttpServletRequest request) {
@@ -74,7 +86,6 @@ public class GlobalExceptionHandler {
     return ResponseEntity.status(HttpStatus.NOT_FOUND).body(response);
   }
 
-  // Handles 422 Unprocessable Entity (e.g., Transfer amount exceeds balance)
   @ExceptionHandler(BusinessRuleException.class)
   public ResponseEntity<ApiErrorResponse> handleBusinessRule(
       BusinessRuleException ex, HttpServletRequest request) {
@@ -88,7 +99,6 @@ public class GlobalExceptionHandler {
     return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(response);
   }
 
-  // Handles 400 Bad Request for Bean Validation (@Valid failures)
   @ExceptionHandler(MethodArgumentNotValidException.class)
   public ResponseEntity<ApiErrorResponse> handleValidationExceptions(
       MethodArgumentNotValidException ex, HttpServletRequest request) {
@@ -122,7 +132,6 @@ public class GlobalExceptionHandler {
     return ResponseEntity.status(status).body(response);
   }
 
-  // Handles 500 Internal Server Error (Fallback for unhandled exceptions)
   @ExceptionHandler(Exception.class)
   public ResponseEntity<ApiErrorResponse> handleAllUncaughtException(
       Exception ex, HttpServletRequest request) {

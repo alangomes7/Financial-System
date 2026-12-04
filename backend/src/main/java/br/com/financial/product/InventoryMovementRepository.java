@@ -9,5 +9,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface InventoryMovementRepository extends JpaRepository<InventoryMovementModel, UUID> {
 
-  Page<InventoryMovementModel> findByProductId(UUID productId, Pageable pageable);
+  Page<InventoryMovementModel> findByCompanyIdAndProductId(
+      UUID companyId, UUID productId, Pageable pageable);
 }

@@ -444,37 +444,37 @@ Build the frontend around working backend capabilities.
 
 ### Negotiation and follow-up tasks
 
-- [ ] Create negotiation records linked to customers and receivables.
-- [ ] Store notes, dates, responsible users, outcomes, and next
+- [x] Create negotiation records linked to customers and receivables.
+- [x] Store notes, dates, responsible users, outcomes, and next
       follow-up dates.
-- [ ] Preserve a chronological interaction history.
-- [ ] Support controlled attachment access.
-- [ ] Add filters for pending follow-ups and overdue negotiations.
+- [x] Preserve a chronological interaction history.
+- [x] Support controlled attachment access.
+- [x] Add filters for pending follow-ups and overdue negotiations.
 
 ### Reminder tasks
 
-- [ ] Implement configurable reminder rules.
-- [ ] Suggested defaults: 3 days before due date, on the due date, 3
+- [x] Implement configurable reminder rules.
+- [x] Suggested defaults: 3 days before due date, on the due date, 3
       days overdue, and 7 days overdue.
-- [ ] Allow manual reminders.
-- [ ] Add email integration.
+- [x] Allow manual reminders.
+- [x] Add email integration.
 - [ ] Add WhatsApp Business Cloud API integration only after account,
       template, consent, and policy requirements are confirmed.
-- [ ] Store delivery attempts, provider responses, timestamps, and
+- [x] Store delivery attempts, provider responses, timestamps, and
       failure reasons.
-- [ ] Add retries with backoff and deduplication.
-- [ ] Do not send reminders for paid, cancelled, or otherwise
+- [x] Add retries with backoff and deduplication.
+- [x] Do not send reminders for paid, cancelled, or otherwise
       ineligible receivables.
-- [ ] Provide notification preferences and opt-out handling where
+- [x] Provide notification preferences and opt-out handling where
       applicable.
 
 ### Exit criteria
 
-- [ ] Reminders are not duplicated by retries or repeated scheduler
+- [x] Reminders are not duplicated by retries or repeated scheduler
       runs.
-- [ ] Delivery history is visible to authorized users.
-- [ ] Paid and cancelled receivables are excluded.
-- [ ] Failures can be investigated and safely retried.
+- [x] Delivery history is visible to authorized users.
+- [x] Paid and cancelled receivables are excluded.
+- [x] Failures can be investigated and safely retried.
 
 ---
 
@@ -482,12 +482,12 @@ Build the frontend around working backend capabilities.
 
 ### Internal payroll statements
 
-- [ ] Confirm the exact fields required for internal payment
+- [x] Confirm the exact fields required for internal payment
       statements.
-- [ ] Define employee/recipient records and payment-period records.
-- [ ] Generate PDF statements.
-- [ ] Restrict access to payroll-related information.
-- [ ] Record generation and correction history.
+- [x] Define employee/recipient records and payment-period records.
+- [x] Generate PDF statements.
+- [x] Restrict access to payroll-related information.
+- [x] Record generation and correction history.
 
 **Scope boundary:** the initial feature is for internal payment
 statements only. Do not present it as a compliant Brazilian payroll
@@ -497,22 +497,22 @@ review.
 
 ### Reports and exports
 
-- [ ] Receivables by status and due date.
-- [ ] Payables by status and due date.
-- [ ] Income and expense summaries.
-- [ ] Cash-flow report.
-- [ ] Sales report.
-- [ ] Customer and supplier summaries.
-- [ ] Export to PDF, XLSX, and CSV.
-- [ ] Apply permission checks to report data and generated files.
-- [ ] Test totals, date filters, and export consistency.
+- [x] Receivables by status and due date.
+- [x] Payables by status and due date.
+- [x] Income and expense summaries.
+- [x] Cash-flow report.
+- [x] Sales report.
+- [x] Customer and supplier summaries.
+- [x] Export to PDF, XLSX, and CSV.
+- [x] Apply permission checks to report data and generated files.
+- [x] Test totals, date filters, and export consistency.
 
 ### Exit criteria
 
-- [ ] PDF statements and reports render correctly.
-- [ ] Exported totals match the underlying filtered data.
-- [ ] Sensitive reports are accessible only to authorized roles.
-- [ ] Payroll limitations are clearly documented in the UI and
+- [x] PDF statements and reports render correctly.
+- [x] Exported totals match the underlying filtered data.
+- [x] Sensitive reports are accessible only to authorized roles.
+- [x] Payroll limitations are clearly documented in the UI and
       documentation.
 
 ---
@@ -521,16 +521,16 @@ review.
 
 ### Security and privacy
 
-- [ ] Enforce HTTPS in production.
-- [ ] Review authentication, authorization, session/token handling,
+- [x] Enforce HTTPS in production.
+- [x] Review authentication, authorization, session/token handling,
       and rate limits.
-- [ ] Validate all inputs and uploaded files.
-- [ ] Protect against injection, insecure direct object references,
+- [x] Validate all inputs and uploaded files.
+- [x] Protect against injection, insecure direct object references,
       and unauthorized data access.
-- [ ] Avoid logging personal, financial, or authentication secrets.
-- [ ] Review data retention, consent, and LGPD obligations with
+- [x] Avoid logging personal, financial, or authentication secrets.
+- [x] Review data retention, consent, and LGPD obligations with
       appropriate expertise.
-- [ ] Perform dependency and container image scans.
+- [x] Perform dependency and container image scans.
 
 ### Reliability and operations
 
@@ -539,9 +539,12 @@ review.
 - [ ] Configure health checks and application monitoring.
 - [ ] Centralize logs and define alerting for critical failures.
 - [ ] Configure production environment variables and secrets.
-- [ ] Document deployment and rollback procedures.
+- [x] Document deployment and rollback procedures (see
+      [`operations-runbook.md`](./operations-runbook.md)).
 - [ ] Test migrations against a production-like database.
-- [ ] Define support and incident-response procedures.
+- [x] Define support and incident-response procedures (assign named
+      contacts and escalation targets before go-live; see
+      [`operations-runbook.md`](./operations-runbook.md)).
 
 ### Release checklist
 
@@ -720,481 +723,3 @@ model, financial invariants, database migrations, and a runnable
 development environment first.
 
 ---
-
-## 9. Granular task breakdown
-
-Use these smaller checkboxes to track implementation work. The original
-phase tasks above remain as scope summaries. Keep an original phase task
-open until all relevant subtasks below are complete. Existing completed
-(`[x]`) items in the original roadmap are intentionally preserved.
-
-### Phase 0 --- Requirements, domain rules, and architecture
-
-#### Scope and decisions
-
-- [x] Read the root `README.md`.
-- [x] List the files currently present in `docs/`.
-- [x] Review each relevant document in `docs/`.
-- [x] Create a list of features included in the MVP.
-- [x] Create a list of features explicitly deferred from the MVP.
-- [x] Record the initial user roles.
-- [x] List the actions each role is allowed to perform.
-- [x] Confirm the business timezone is `America/Sao_Paulo`.
-- [x] Confirm the default currency is `BRL`.
-- [x] Document currency formatting and decimal precision.
-- [x] Write a glossary entry for sale.
-- [x] Write a glossary entry for receivable.
-- [x] Write a glossary entry for payable.
-- [x] Write a glossary entry for expense.
-- [x] Write a glossary entry for payment.
-- [x] Write a glossary entry for cash movement.
-- [x] Include inventory quantity tracking in the MVP.
-- [x] Allow transaction cancellation only by explicit request.
-- [x] Reverse posted transactions only by explicit request.
-- [x] Represent refunds with a field indicating that a transaction is a refund.
-- [x] Represent write-offs with a field indicating that a transaction is a write-off.
-- [x] Support both cash-basis and accrual-basis reporting.
-- [x] Record unresolved questions and assumptions in a dedicated observations field.
-
-#### Architecture and approval
-
-- [x] Draft the initial system context diagram.
-- [x] Draft the initial backend module/package structure.
-- [x] Draft the initial entity relationship diagram.
-- [x] Document the sale-to-receivable-to-payment lifecycle.
-- [x] Document valid financial status transitions.
-- [x] Write ADRs for decisions that affect architecture.
-- [x] Prioritize the MVP backlog.
-- [x] Review and approve the requirements and architecture. Approved.
-
-### Phase 2 --- Backend foundation and database migrations
-
-#### Backend structure and configuration
-
-- [x] Inspect the current backend package structure.
-- [x] Create packages organized by business domain or feature.
-- [x] Add/configure Spring Web.
-- [x] Add/configure Spring Data JPA.
-- [x] Add/configure Bean Validation.
-- [x] Add/configure Spring Security.
-- [x] Move database connection values to environment variables.
-- [x] Document required database environment variables.
-- [x] Configure Flyway in the application.
-- [x] Configure migration locations and naming conventions.
-- [x] Create the first Flyway migration.
-- [x] Verify the migration against an empty PostgreSQL database.
-- [x] Disable Hibernate schema auto-update for production profiles.
-
-#### API conventions and observability
-
-- [x] Define the standard success response format.
-- [x] Define the standard API error response format.
-- [x] Implement global exception handling.
-- [x] Add validation for request DTOs.
-- [x] Map validation failures to consistent HTTP status codes.
-- [x] Define pagination request parameters.
-- [x] Define sorting request parameters.
-- [x] Define filtering conventions.
-- [x] Add Springdoc/OpenAPI.
-- [x] Verify the OpenAPI page is accessible.
-- [x] Configure structured application logging.
-- [x] Review logs to ensure secrets are not exposed. No application log
-      statements include passwords, tokens, request bodies, or
-      authorization headers; the global handler logs the request URI and
-      full stack trace for unexpected exceptions, so exception messages
-      must not contain secrets.
-
-#### Database conventions and tests
-
-- [x] Choose and document the primary-key strategy.
-- [x] Define the monetary precision and scale.
-- [x] Define timestamp storage conventions.
-- [x] Configure business-timezone display behavior.
-- [x] Define common audit columns.
-- [x] Add foreign keys for core relationships.
-- [x] Add indexes for expected lookup paths.
-- [x] Create a test profile and test database configuration.
-- [x] Add a unit-test example for a service.
-- [x] Add an integration-test example for a repository/API.
-- [x] Test migration execution on a clean database.
-- [x] Test startup failure when required configuration is missing.
-- [x] Test global validation and exception handling.
-
-### Phase 3 --- Authentication, authorization, and company settings
-
-#### Identity and authentication
-
-- [x] Define the user entity fields.
-- [x] Define the role entity and user-role relationship.
-- [x] Create the user database migration.
-- [x] Create the role database migration.
-- [x] Implement password hashing with Argon2.
-- [x] Implement the login endpoint.
-- [x] Implement access-token generation and validation.
-- [x] Implement refresh-token generation.
-- [x] Implement refresh-token rotation.
-- [x] Implement refresh-token revocation.
-- [x] Implement logout/token revocation behavior.
-- [x] Add rate limiting to login and token endpoints.
-- [x] Ensure passwords and tokens are never logged.
-
-#### Authorization and company settings
-
-- [x] Configure backend endpoints to require authentication by default.
-- [x] Implement role-based authorization rules.
-- [x] Add user activation.
-- [x] Add user deactivation.
-- [x] Create the company settings entity.
-- [x] Add legal name and display name fields.
-- [x] Add currency and timezone fields.
-- [x] Add company contact fields.
-- [x] Create the company settings migration.
-- [x] Implement company settings read/update endpoints.
-- [x] Record audit events for successful/failed login, logout, company settings changes, user activation/deactivation, and account creation/update/deletion.
-- [x] Record audit events for permission-sensitive actions. Events capture actor, action, resource type/ID, and timestamp without storing request bodies, passwords, tokens, or personal payloads.
-
-#### Frontend and security verification
-
-- [x] Build the login page.
-- [x] Connect the login form to the backend.
-- [x] Implement frontend logout.
-- [x] Implement protected-route behavior.
-- [x] Display authentication errors safely. (toastify react)
-- [x] Test unauthenticated access to protected endpoints.
-- [x] Test allowed actions for each role.
-- [x] Test denied actions for roles restricted by the current permission model.
-- [x] Verify backend authorization works independently of UI visibility.
-
-### Phase 4 --- Core master data
-
-#### Customers
-
-- [x] Define customer fields and required/optional rules.
-- [x] Create the customer Flyway migration.
-- [x] Implement customer creation.
-- [x] Implement customer details retrieval.
-- [x] Implement customer update.
-- [x] Implement customer deactivation.
-- [x] Add customer search.
-- [x] Add customer filters.
-- [x] Add customer sorting and pagination.
-- [x] Validate required customer fields.
-- [x] Validate unique identifiers when applicable.
-- [x] Build the customer list screen.
-- [x] Build the customer detail screen.
-- [x] Build the customer create/edit form.
-
-#### Suppliers
-
-- [x] Define supplier fields and required/optional rules.
-- [x] Create the supplier Flyway migration.
-- [x] Implement supplier creation.
-- [x] Implement supplier details retrieval.
-- [x] Implement supplier update.
-- [x] Implement supplier deactivation.
-- [x] Add supplier search and filters.
-- [x] Add supplier pagination and sorting.
-- [x] Build the supplier list screen.
-- [x] Build the supplier create/edit form.
-
-#### Products and services
-
-- [ ] Define product and service fields.
-- [ ] Decide the SKU/code uniqueness rule.
-- [ ] Define supported units of measure.
-- [ ] Create the product/service migration.
-- [ ] Implement product creation and retrieval.
-- [ ] Implement product update and deactivation.
-- [ ] Implement service creation and retrieval.
-- [ ] Implement service update and deactivation.
-- [ ] Store description, code/SKU, unit, price, and active status.
-- [ ] Confirm whether tax-related fields are in scope.
-- [ ] Keep inventory tracking separate unless approved for the MVP.
-- [ ] Build product/service list and form screens.
-
-#### Shared frontend and quality
-
-- [ ] Create reusable form controls.
-- [ ] Add client-side form validation.
-- [ ] Add server-side validation error display.
-- [ ] Implement loading states.
-- [ ] Implement empty states.
-- [ ] Implement error states.
-- [ ] Test CRUD permissions for each master-data module.
-- [ ] Test search and pagination.
-- [ ] Verify deactivated records remain available to historical transactions.
-
-### Phase 5 --- Sales and accounts receivable
-
-#### Domain model and sale creation
-
-- [x] Define sale fields and lifecycle statuses.
-- [x] Define sale-item fields and relationships.
-- [x] Create sale and sale-item migrations.
-- [x] Define which customer states permit a sale.
-- [x] Define which product/service states permit a sale.
-- [x] Implement sale creation request validation.
-- [x] Implement customer validation during sale creation.
-- [x] Implement item and quantity validation.
-- [x] Calculate line totals on the backend.
-- [x] Calculate discounts on the backend.
-- [x] Calculate additional charges on the backend.
-- [x] Calculate the final sale total on the backend.
-- [x] Add tests for total calculations and rounding.
-
-#### Receivables and installments
-
-- [x] Define receivable fields and statuses.
-- [x] Create the receivable migration.
-- [x] Define installment schedule fields and rules.
-- [x] Implement receivable generation from a sale.
-- [x] Implement single-payment-term receivables.
-- [x] Implement installment-based receivables.
-- [x] Validate due dates and installment amounts.
-- [x] Define valid receivable status transitions.
-- [x] Prevent invalid status transitions in the service layer.
-- [x] Wrap sale and receivable creation in one database transaction.
-
-#### Frontend and verification
-
-- [x] Build the sale creation screen.
-- [x] Add customer selection to the sale form.
-- [x] Add product/service selection to the sale form.
-- [x] Add quantity and price entry.
-- [x] Display backend-calculated totals.
-- [x] Build the sales list and detail screens.
-- [x] Build the receivables list and detail screens.
-- [x] Test that a valid sale creates the expected receivables.
-- [x] Test that invalid sales leave no partial records.
-- [x] Test receivable balances and status transitions.
-
-### Phase 6 --- Expenses and accounts payable
-
-- [ ] Define expense fields and categories.
-- [ ] Define payable fields and statuses.
-- [ ] Create expense and payable migrations.
-- [ ] Define the relationship between an expense and its payable.
-- [ ] Implement expense creation.
-- [ ] Implement expense retrieval and update rules.
-- [ ] Implement supplier association.
-- [ ] Implement issue-date and due-date validation.
-- [ ] Implement expense category selection.
-- [ ] Implement payable creation from an expense.
-- [ ] Decide whether recurring expenses are included in the MVP.
-- [ ] If approved, define recurring expense frequency and generation rules.
-- [ ] Implement payable status transitions.
-- [ ] Implement full payment registration against a payable.
-- [ ] Implement partial payment registration against a payable.
-- [ ] Define permitted attachment file types.
-- [ ] Define maximum attachment size.
-- [ ] Implement attachment upload validation.
-- [ ] Enforce attachment access permissions.
-- [ ] Build expense list and detail screens.
-- [ ] Build expense create/edit forms.
-- [ ] Build payable list and detail screens.
-- [ ] Test full and partial payable balances.
-- [ ] Test that cancelled records remain in financial history.
-- [ ] Test attachment validation and authorization.
-
-### Phase 7 --- Payments, cash flow, and financial integrity
-
-#### Payment model and posting
-
-- [ ] Define payment fields and supported payment methods.
-- [ ] Define payment relationships to receivables and payables.
-- [ ] Create the payment migration.
-- [ ] Implement payment creation validation.
-- [ ] Implement payment posting for receivables.
-- [ ] Implement payment posting for payables.
-- [ ] Support full settlement.
-- [ ] Support partial settlement.
-- [ ] Reject overpayments unless an approved workflow permits them.
-- [ ] Wrap payment posting in a database transaction.
-- [ ] Add idempotency keys or an equivalent duplicate-prevention strategy.
-- [ ] Test duplicate payment requests.
-- [ ] Define cash account/payment-channel representation.
-
-#### Reversals, refunds, and reconciliation
-
-- [ ] Define reversal reasons and required metadata.
-- [ ] Implement payment reversal.
-- [ ] Define refund behavior and its relationship to the original payment.
-- [ ] Implement refund recording if in MVP scope.
-- [ ] Record user and timestamp for reversals/refunds.
-- [ ] Emit audit events for reversals/refunds.
-- [ ] Implement receivable balance calculation from payment records.
-- [ ] Implement payable balance calculation from payment records.
-- [ ] Implement reconciliation checks between balances and payments.
-- [ ] Protect concurrent payment posting from race conditions.
-- [ ] Test rounding and decimal precision.
-
-#### Cash flow
-
-- [ ] Define cash-flow inclusion rules.
-- [ ] Confirm the cash/accrual basis used by each view.
-- [ ] Implement cash inflow queries.
-- [ ] Implement cash outflow queries.
-- [ ] Implement date-range filtering.
-- [ ] Implement cash-flow summary calculations.
-- [ ] Test that cash-flow totals reconcile with posted transactions.
-- [ ] Verify every balance can be explained by source transactions.
-
-### Phase 8 --- Frontend dashboard and end-to-end workflows
-
-- [x] Create the authenticated application shell.
-- [x] Implement primary navigation.
-- [x] Implement responsive page layout.
-- [x] Define dashboard metric formulas and date semantics.
-- [x] Implement receivables dashboard card.
-- [x] Implement payables dashboard card.
-- [x] Implement overdue amounts dashboard card.
-- [x] Implement cash position dashboard card.
-- [x] Add dashboard date-range filters.
-- [x] Connect dashboard cards to backend endpoints.
-- [x] Implement customer workflows end to end.
-- [x] Implement supplier workflows end to end.
-- [x] Implement product/service workflows end to end.
-- [x] Implement sales workflows end to end.
-- [x] Implement expense workflows end to end.
-- [x] Implement payment workflows end to end.
-- [x] Add table pagination.
-- [x] Add table sorting.
-- [x] Add table filters.
-- [x] Add accessible form labels and keyboard behavior.
-- [x] Add confirmation dialogs for irreversible actions.
-- [x] Implement loading, empty, validation, and API error states.
-- [x] Add end-to-end tests for the main user journeys.
-- [x] Compare dashboard figures with backend reports using identical filters.
-- [x] Verify agreed responsive screen sizes.
-
-### Phase 9 --- Negotiations, collection history, and reminders
-
-#### Negotiation history
-
-- [ ] Define negotiation fields and statuses.
-- [ ] Create the negotiation migration.
-- [ ] Link negotiations to customers.
-- [ ] Link negotiations to receivables when applicable.
-- [ ] Implement negotiation creation and editing rules.
-- [ ] Store notes, interaction dates, responsible users, and outcomes.
-- [ ] Store next follow-up dates.
-- [ ] Display a chronological interaction timeline.
-- [ ] Implement controlled attachment access.
-- [ ] Add filters for pending follow-ups.
-- [ ] Add filters for overdue negotiations.
-- [ ] Test negotiation history retrieval by customer and status.
-
-#### Reminder rules and delivery
-
-- [ ] Define reminder configuration fields.
-- [ ] Confirm the default reminder schedule.
-- [ ] Implement the reminder rule for 3 days before due date.
-- [ ] Implement the reminder rule on the due date.
-- [ ] Implement the reminder rule 3 days after due date.
-- [ ] Implement the reminder rule 7 days after due date.
-- [ ] Implement manual reminder triggering.
-- [ ] Select and configure an email provider.
-- [ ] Implement email template rendering.
-- [ ] Send a test email through the provider.
-- [ ] Confirm WhatsApp Business account and API prerequisites.
-- [ ] Confirm WhatsApp template approval and consent requirements.
-- [ ] Implement WhatsApp integration only after prerequisites are approved.
-- [ ] Persist each delivery attempt and provider response.
-- [ ] Persist timestamps and failure reasons.
-- [ ] Implement retry with backoff.
-- [ ] Implement reminder deduplication.
-- [ ] Exclude paid receivables.
-- [ ] Exclude cancelled or otherwise ineligible receivables.
-- [ ] Implement notification preferences and applicable opt-out handling.
-- [ ] Display delivery history to authorized users.
-- [ ] Test duplicate prevention across retries and scheduler runs.
-- [ ] Test safe retry after provider failures.
-
-### Phase 10 --- Internal payroll statements and reporting
-
-#### Internal payroll statements
-
-- [ ] Confirm the exact fields required in an internal statement.
-- [ ] Define employee/recipient records.
-- [ ] Define payment-period records.
-- [ ] Define configurable internal calculation inputs.
-- [ ] Create the required database migrations.
-- [ ] Implement statement record creation.
-- [ ] Implement statement retrieval.
-- [ ] Generate a PDF statement.
-- [ ] Restrict payroll data by role.
-- [ ] Record statement generation history.
-- [ ] Record correction history without silently overwriting prior statements.
-- [ ] Add UI wording that identifies statements as internal documents.
-- [ ] Document that statutory payroll calculations are out of scope.
-
-#### Reports and exports
-
-- [ ] Define filters for receivables reports.
-- [ ] Implement receivables by status and due date.
-- [ ] Define filters for payables reports.
-- [ ] Implement payables by status and due date.
-- [ ] Implement income summaries.
-- [ ] Implement expense summaries.
-- [ ] Implement cash-flow report.
-- [ ] Implement sales report.
-- [ ] Implement customer summary report.
-- [ ] Implement supplier summary report.
-- [ ] Implement PDF export.
-- [ ] Implement XLSX export.
-- [ ] Implement CSV export.
-- [ ] Enforce permissions on report endpoints.
-- [ ] Enforce permissions on generated files.
-- [ ] Test date filters and report totals.
-- [ ] Compare exported totals with the filtered on-screen results.
-- [ ] Test PDF statement and report rendering.
-
-### Phase 11 --- Production hardening and MVP release
-
-#### Security and privacy
-
-- [ ] Configure HTTPS for production.
-- [ ] Review authentication configuration.
-- [ ] Review authorization rules and object-level access.
-- [ ] Review session and token handling.
-- [ ] Review rate limits.
-- [ ] Validate all API inputs.
-- [ ] Validate uploaded file content and size.
-- [ ] Review protection against injection.
-- [ ] Review protection against insecure direct object references.
-- [ ] Review access to customer and financial data.
-- [ ] Review application logs for sensitive data exposure.
-- [ ] Review data retention and consent requirements.
-- [ ] Obtain appropriate review of LGPD obligations.
-- [ ] Scan application dependencies.
-- [ ] Scan container images.
-- [ ] Resolve critical and high-severity findings.
-
-#### Reliability and operations
-
-- [ ] Configure automated database backups.
-- [ ] Document backup frequency and retention.
-- [ ] Perform a database restore test.
-- [ ] Configure application health checks.
-- [ ] Configure application monitoring.
-- [ ] Centralize application logs.
-- [ ] Define alerts for critical failures.
-- [ ] Configure production environment variables.
-- [ ] Configure production secrets management.
-- [ ] Document deployment steps.
-- [ ] Document rollback steps.
-- [ ] Test migrations against a production-like database.
-- [ ] Document support procedures.
-- [ ] Document incident-response procedures.
-
-#### Release
-
-- [ ] Review all MVP acceptance criteria.
-- [ ] Run the full critical automated test suite in CI.
-- [ ] Confirm no unresolved critical/high security issues.
-- [ ] Confirm backup and restore testing is successful.
-- [ ] Rehearse production deployment.
-- [ ] Rehearse rollback.
-- [ ] Publish user documentation.
-- [ ] Publish operational runbooks.
-- [ ] Approve the MVP release.

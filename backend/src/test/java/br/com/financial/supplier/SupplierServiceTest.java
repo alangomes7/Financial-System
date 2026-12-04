@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.shared.exceptions.BusinessRuleException;
 import br.com.financial.shared.exceptions.ResourceNotFoundException;
 import java.time.LocalDateTime;
@@ -27,12 +28,14 @@ class SupplierServiceTest {
   private final AuditService auditService = mock(AuditService.class);
   private final SupplierService supplierService =
       new SupplierService(supplierRepository, auditService);
+  private final UUID companyId = UUID.randomUUID();
   private final UUID actorId = UUID.randomUUID();
 
   @Test
   void createsSupplierAndNormalizesOptionalAndBrazilianFields() {
     UUID id = UUID.randomUUID();
-    when(supplierRepository.existsByTaxDocument("11222333000181")).thenReturn(false);
+    when(supplierRepository.existsByCompanyIdAndTaxDocument(companyId, "11222333000181"))
+        .thenReturn(false);
     when(supplierRepository.save(any(SupplierModel.class)))
         .thenAnswer(
             invocation -> {
@@ -64,7 +67,7 @@ class SupplierServiceTest {
             30,
             "  Preferred delivery after 9 AM  ");
 
-    SupplierResponse response = supplierService.createSupplier(request, actorId);
+    SupplierResponse response = supplierService.createSupplier(companyId, request, actorId);
 
     assertThat(response.id()).isEqualTo(id);
     assertThat(response.legalName()).isEqualTo("Supplier Ltda.");
@@ -83,7 +86,9 @@ class SupplierServiceTest {
     assertThat(response.defaultPaymentTermDays()).isEqualTo(30);
     assertThat(response.notes()).isEqualTo("Preferred delivery after 9 AM");
     assertThat(response.active()).isTrue();
-    verify(auditService).record(actorId, AuditAction.SUPPLIER_CREATED, "SUPPLIER", id);
+    verify(auditService)
+        .record(
+            companyId, actorId, AccountType.COMPANY, AuditAction.SUPPLIER_CREATED, "SUPPLIER", id);
   }
 
   @Test
@@ -92,7 +97,8 @@ class SupplierServiceTest {
         .thenAnswer(invocation -> invocation.getArgument(0));
 
     SupplierResponse response =
-        supplierService.createSupplier(request("  Supplier Ltda.  ", null, "  "), actorId);
+        supplierService.createSupplier(
+            companyId, request("  Supplier Ltda.  ", null, "  "), actorId);
 
     assertThat(response.legalName()).isEqualTo("Supplier Ltda.");
     assertThat(response.taxDocument()).isNull();
@@ -102,12 +108,13 @@ class SupplierServiceTest {
 
   @Test
   void rejectsDuplicateTaxDocumentOnCreate() {
-    when(supplierRepository.existsByTaxDocument("11222333000181")).thenReturn(true);
+    when(supplierRepository.existsByCompanyIdAndTaxDocument(companyId, "11222333000181"))
+        .thenReturn(true);
 
     assertThatThrownBy(
             () ->
                 supplierService.createSupplier(
-                    request("Supplier Ltda.", null, "11.222.333/0001-81"), actorId))
+                    companyId, request("Supplier Ltda.", null, "11.222.333/0001-81"), actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessage("Supplier tax document already exists.");
     verifyNoInteractions(auditService);
@@ -117,31 +124,40 @@ class SupplierServiceTest {
   void updatesSupplierAndAllowsItsExistingTaxDocument() {
     UUID id = UUID.randomUUID();
     SupplierModel existing = supplier(id, "Old Supplier", "11222333000181", true);
-    when(supplierRepository.findById(id)).thenReturn(Optional.of(existing));
-    when(supplierRepository.existsByTaxDocumentAndIdNot("11222333000181", id)).thenReturn(false);
+    when(supplierRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
+    when(supplierRepository.existsByCompanyIdAndTaxDocumentAndIdNot(
+            companyId, "11222333000181", id))
+        .thenReturn(false);
     when(supplierRepository.save(existing)).thenReturn(existing);
 
     SupplierResponse response =
         supplierService.updateSupplier(
-            id, request("Updated Supplier", "New Trade Name", "11.222.333/0001-81"), actorId);
+            companyId,
+            id,
+            request("Updated Supplier", "New Trade Name", "11.222.333/0001-81"),
+            actorId);
 
     assertThat(response.legalName()).isEqualTo("Updated Supplier");
     assertThat(response.tradeName()).isEqualTo("New Trade Name");
     assertThat(response.taxDocument()).isEqualTo("11222333000181");
-    verify(auditService).record(actorId, AuditAction.SUPPLIER_UPDATED, "SUPPLIER", id);
+    verify(auditService)
+        .record(
+            companyId, actorId, AccountType.COMPANY, AuditAction.SUPPLIER_UPDATED, "SUPPLIER", id);
   }
 
   @Test
   void rejectsTaxDocumentUsedByAnotherSupplierOnUpdate() {
     UUID id = UUID.randomUUID();
     SupplierModel existing = supplier(id, "Old Supplier", null, true);
-    when(supplierRepository.findById(id)).thenReturn(Optional.of(existing));
-    when(supplierRepository.existsByTaxDocumentAndIdNot("11222333000181", id)).thenReturn(true);
+    when(supplierRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
+    when(supplierRepository.existsByCompanyIdAndTaxDocumentAndIdNot(
+            companyId, "11222333000181", id))
+        .thenReturn(true);
 
     assertThatThrownBy(
             () ->
                 supplierService.updateSupplier(
-                    id, request("Updated Supplier", null, "11222333000181"), actorId))
+                    companyId, id, request("Updated Supplier", null, "11222333000181"), actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessage("Supplier tax document already exists.");
     verifyNoInteractions(auditService);
@@ -151,35 +167,42 @@ class SupplierServiceTest {
   void deactivatesSupplierAndRecordsAuditEvent() {
     UUID id = UUID.randomUUID();
     SupplierModel existing = supplier(id, "Supplier", null, true);
-    when(supplierRepository.findById(id)).thenReturn(Optional.of(existing));
+    when(supplierRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
     when(supplierRepository.save(existing)).thenReturn(existing);
 
-    SupplierResponse response = supplierService.deactivateSupplier(id, actorId);
+    SupplierResponse response = supplierService.deactivateSupplier(companyId, id, actorId);
 
     assertThat(response.active()).isFalse();
-    verify(auditService).record(actorId, AuditAction.SUPPLIER_DEACTIVATED, "SUPPLIER", id);
+    verify(auditService)
+        .record(
+            companyId,
+            actorId,
+            AccountType.COMPANY,
+            AuditAction.SUPPLIER_DEACTIVATED,
+            "SUPPLIER",
+            id);
   }
 
   @Test
-  void throwsNotFoundWhenGettingNonExistentSupplier() {
+  void throwsNotFoundWhenGettingNonExistentOrOtherCompanySupplier() {
     UUID id = UUID.randomUUID();
-    when(supplierRepository.findById(id)).thenReturn(Optional.empty());
+    when(supplierRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> supplierService.getSupplierById(id))
+    assertThatThrownBy(() -> supplierService.getSupplierById(companyId, id))
         .isInstanceOf(ResourceNotFoundException.class)
         .hasMessage("Supplier not found with ID: " + id);
   }
 
   @Test
-  void searchesSuppliersWithTrimmedSearchAndActiveFilter() {
+  void searchesSuppliersScopedByCompanyWithTrimmedSearchAndActiveFilter() {
     var pageable = PageRequest.of(0, 20);
-    when(supplierRepository.searchSuppliers(eq("acme"), eq(true), eq(pageable)))
+    when(supplierRepository.searchSuppliers(eq(companyId), eq("acme"), eq(true), eq(pageable)))
         .thenReturn(new PageImpl<>(List.of(), pageable, 0));
 
-    var page = supplierService.getSuppliers("  acme  ", true, pageable);
+    var page = supplierService.getSuppliers(companyId, "  acme  ", true, pageable);
 
     assertThat(page.getTotalElements()).isZero();
-    verify(supplierRepository).searchSuppliers("acme", true, pageable);
+    verify(supplierRepository).searchSuppliers(companyId, "acme", true, pageable);
   }
 
   @Test
@@ -266,6 +289,7 @@ class SupplierServiceTest {
   private SupplierModel supplier(UUID id, String legalName, String taxDocument, boolean active) {
     SupplierModel model = new SupplierModel();
     model.setId(id);
+    model.setCompanyId(companyId);
     model.setLegalName(legalName);
     model.setTaxDocument(taxDocument);
     model.setActive(active);

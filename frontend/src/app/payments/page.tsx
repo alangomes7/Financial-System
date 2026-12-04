@@ -112,10 +112,8 @@ function generateIdempotencyKey(): string {
 }
 
 export default function PaymentsPage() {
-  const { token, user } = useAuth();
-  const canManage = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canManage = account?.accountType === "COMPANY";
 
   const [activeTab, setActiveTab] = useState<"PAYMENTS" | "ACCOUNTS">("PAYMENTS");
 

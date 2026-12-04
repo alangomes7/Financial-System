@@ -15,12 +15,15 @@ import org.springframework.stereotype.Repository;
 public interface PaymentRepository
     extends JpaRepository<PaymentModel, UUID>, JpaSpecificationExecutor<PaymentModel> {
 
-  Optional<PaymentModel> findByIdempotencyKey(String idempotencyKey);
+  Optional<PaymentModel> findByIdAndCompanyId(UUID id, UUID companyId);
+
+  Optional<PaymentModel> findByCompanyIdAndIdempotencyKey(UUID companyId, String idempotencyKey);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query("SELECT p FROM PaymentModel p WHERE p.id = :id")
-  Optional<PaymentModel> findByIdForUpdate(@Param("id") UUID id);
+  @Query("SELECT p FROM PaymentModel p WHERE p.id = :id AND p.companyId = :companyId")
+  Optional<PaymentModel> findByIdAndCompanyIdForUpdate(
+      @Param("id") UUID id, @Param("companyId") UUID companyId);
 
-  List<PaymentModel> findByReversesPaymentIdAndRefundTrueAndStatus(
-      UUID reversesPaymentId, PaymentStatus status);
+  List<PaymentModel> findByCompanyIdAndReversesPaymentIdAndRefundTrueAndStatus(
+      UUID companyId, UUID reversesPaymentId, PaymentStatus status);
 }

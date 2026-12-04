@@ -9,9 +9,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface CashAccountRepository extends JpaRepository<CashAccountModel, UUID> {
 
-  List<CashAccountModel> findAllByOrderByNameAsc();
+  List<CashAccountModel> findAllByCompanyIdOrderByNameAsc(UUID companyId);
 
-  List<CashAccountModel> findByActiveOrderByNameAsc(boolean active);
+  List<CashAccountModel> findByCompanyIdAndActiveOrderByNameAsc(UUID companyId, boolean active);
 
-  Optional<CashAccountModel> findByNameIgnoreCase(String name);
+  Optional<CashAccountModel> findByCompanyIdAndNameIgnoreCase(UUID companyId, String name);
+
+  Optional<CashAccountModel> findByIdAndCompanyId(UUID id, UUID companyId);
 }

@@ -18,9 +18,14 @@ public class AuthController {
     this.authService = authService;
   }
 
-  @PostMapping("/login")
-  public TokenResponse login(@Valid @RequestBody LoginRequest request) {
-    return authService.login(request);
+  @PostMapping("/company/login")
+  public TokenResponse loginCompany(@Valid @RequestBody LoginRequest request) {
+    return authService.loginCompany(request);
+  }
+
+  @PostMapping("/admin/login")
+  public TokenResponse loginSystemAdmin(@Valid @RequestBody LoginRequest request) {
+    return authService.loginSystemAdmin(request);
   }
 
   @PostMapping("/refresh")

@@ -4,8 +4,8 @@
 
 Use a **modular monolith**: one deployable Spring Boot backend
 containing clearly separated business modules, plus a separate Next.js
-frontend. This is simpler to build, deploy and operate than
-microservices for the initial single-company scope.
+frontend. This keeps deployment and transactional boundaries simple while
+enforcing multi-company tenant isolation in every layer.
 
 Modules should communicate through explicit service interfaces and
 domain-level operations. Avoid direct access to another module's
@@ -28,10 +28,8 @@ dependencies.
 
 ```mermaid
 flowchart LR
-    Admin[Administrator]
-    Finance[Financial manager]
-    Sales[Sales manager]
-    Employee[Employee]
+    SysAdmin[System Administrator]
+    Company[Company Account]
     Browser[Web browser]
     System[Financial Management System]
     DB[(PostgreSQL)]
@@ -124,12 +122,13 @@ PostgreSQL database
 Pin compatible dependency versions when initializing the repository; do
 not assume that every library's latest release is mutually compatible.
 
-## 5. Single-company model
+## 5. Two-account & multi-company tenant model
 
-The initial application serves one company. Store company identity and
-configuration in a `company` record, and associate company-owned
-business data with a company identifier where useful for consistency and
-future migration.
+The platform supports exactly two authenticated account types (`auth_accounts`):
+- `SYSTEM_ADMINISTRATOR` (`company_id IS NULL`): platform administration (`/api/v1/admin/companies/**`, `/admin/companies`). Explicitly denied (`403`) from all company operational modules.
+- `COMPANY` (`company_id IS NOT NULL`, 1:1 with `companies`): single operational login per company tenant (`/api/v1/company/**` and all operational modules).
+
+Customers and negotiation responsible persons (`responsible_name`) are business records owned by a `COMPANY`, never authenticated principals. Every operational table, composite foreign key, disk attachment directory (`<root>/<companyId>/`), native SQL report, and reminder job enforces `company_id` isolation derived strictly from the verified JWT. See [ADR 0007](./adr/0007-two-account-model-and-tenant-isolation.md).
 
 Do not implement tenant routing, tenant resolution or cross-tenant
 isolation in the MVP. Do not expose a user-selectable company identifier
@@ -272,14 +271,6 @@ not trust client-provided paths.
 -   Keep secrets out of Git and logs.
 -   Audit sensitive financial and administrative operations.
 
-## 12. Future SaaS expansion
+## 12. Future SaaS billing & optional expansion
 
-Future multi-tenant support is explicitly outside the initial scope.
-Before adding it, define: - Tenant identity and resolution. -
-Tenant-scoped authorization. - Database isolation strategy. -
-Tenant-aware background jobs and file storage. - Tenant-specific backups
-and retention. - Cross-tenant security tests. - Subscription and usage
-enforcement.
-
-Do not prematurely add microservices or subscription infrastructure to
-the single-company MVP.
+Core multi-company tenant isolation, separate `SYSTEM_ADMINISTRATOR` and `COMPANY` accounts, tenant-scoped constraints/indexes, per-company storage partitioning, and cross-tenant integration tests are already built into the platform MVP. Deferred items (plan management, SaaS subscription billing, employee sub-accounts, and microservices decomposition) remain out of MVP scope until business requirements justify them.

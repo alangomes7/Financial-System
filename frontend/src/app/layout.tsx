@@ -4,7 +4,8 @@ import { Providers } from "@/components/providers";
 
 export const metadata: Metadata = {
   title: "Sistema de Gestão Financeira",
-  description: "Gestão financeira para uma empresa: vendas, recebíveis, despesas e fluxo de caixa.",
+  description:
+    "Plataforma multiempresa de gestão financeira: empresas isoladas, vendas, recebíveis, despesas e fluxo de caixa.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -23,6 +23,9 @@ public class WriteOffModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @ManyToOne(fetch = FetchType.LAZY)
   @JoinColumn(name = "receivable_id")
   private AccountReceivableModel receivable;
@@ -55,6 +58,14 @@ public class WriteOffModel {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
+  public void setCompanyId(UUID companyId) {
+    this.companyId = companyId;
   }
 
   public AccountReceivableModel getReceivable() {

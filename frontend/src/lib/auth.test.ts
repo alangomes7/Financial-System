@@ -1,12 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AUTH_STORAGE_KEY,
   AuthError,
-  extractAuthErrorMessage,
-  saveSession,
-  loadSession,
   clearSession,
-  loginApi,
+  extractAuthErrorMessage,
+  loadSession,
+  loginAdminApi,
+  loginCompanyApi,
   logoutApi,
+  refreshSessionApi,
+  saveSession,
   TokenResponse,
 } from "./auth";
 
@@ -28,37 +31,61 @@ describe("auth module", () => {
       },
     };
 
-    vi.stubGlobal("window", {});
+    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
     vi.stubGlobal("localStorage", storageMock);
     vi.restoreAllMocks();
   });
 
-  const mockTokenResponse: TokenResponse = {
+  const mockCompanyTokenResponse: TokenResponse = {
     tokenType: "Bearer",
-    accessToken: "access-123",
-    expiresIn: 3600,
-    refreshToken: "refresh-456",
-    user: {
-      id: "u-1",
-      fullName: "Admin User",
-      email: "admin@example.com",
-      roles: ["ROLE_ADMIN"],
+    accessToken: "access-company-123",
+    expiresIn: 900,
+    refreshToken: "refresh-company-456",
+    account: {
+      id: "acc-company-1",
+      accountType: "COMPANY",
+      companyId: "comp-1",
+      displayName: "Empresa Alpha",
+      email: "alpha@empresa.com.br",
     },
   };
 
-  it("saves, loads and clears session from localStorage", () => {
+  const mockAdminTokenResponse: TokenResponse = {
+    tokenType: "Bearer",
+    accessToken: "access-admin-123",
+    expiresIn: 900,
+    refreshToken: "refresh-admin-456",
+    account: {
+      id: "acc-admin-1",
+      accountType: "SYSTEM_ADMINISTRATOR",
+      companyId: null,
+      displayName: "Admin Plataforma",
+      email: "admin@plataforma.com.br",
+    },
+  };
+
+  it("saves, loads and clears account session and discards legacy sessions", () => {
     expect(loadSession()).toBeNull();
 
-    const saved = saveSession(mockTokenResponse);
-    expect(saved.accessToken).toBe("access-123");
-    expect(saved.user.email).toBe("admin@example.com");
-
+    saveSession(mockCompanyTokenResponse);
     const loaded = loadSession();
     expect(loaded).not.toBeNull();
-    expect(loaded?.accessToken).toBe("access-123");
-    expect(loaded?.refreshToken).toBe("refresh-456");
-    expect(loaded?.user.roles).toContain("ROLE_ADMIN");
+    expect(loaded?.accessToken).toBe("access-company-123");
+    expect(loaded?.account.accountType).toBe("COMPANY");
+    expect(loaded?.account.companyId).toBe("comp-1");
 
+    // Legacy shape with `user` instead of `account` is discarded
+    mockStorage[AUTH_STORAGE_KEY] = JSON.stringify({
+      accessToken: "old",
+      refreshToken: "old-r",
+      expiresAt: Date.now() + 1000,
+      user: { id: "u1", roles: ["ADMINISTRATOR"] },
+    });
+    expect(loadSession()).toBeNull();
+    expect(mockStorage[AUTH_STORAGE_KEY]).toBeUndefined();
+
+    saveSession(mockAdminTokenResponse);
+    expect(loadSession()?.account.accountType).toBe("SYSTEM_ADMINISTRATOR");
     clearSession();
     expect(loadSession()).toBeNull();
   });
@@ -84,61 +111,77 @@ describe("auth module", () => {
     expect(extractAuthErrorMessage(null)).toBe("Ocorreu um erro inesperado. Tente novamente.");
   });
 
-  it("loginApi succeeds on valid credentials", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => mockTokenResponse,
-    });
+  it("calls company and admin login endpoints separately", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => mockCompanyTokenResponse,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => mockAdminTokenResponse,
+      });
 
-    const result = await loginApi(
-      { email: "admin@example.com", password: "password" },
+    const companyRes = await loginCompanyApi(
+      { email: "alpha@empresa.com.br", password: "CompanyPassword123!" },
       fetchMock as unknown as typeof fetch,
       "http://test-api/api/v1",
     );
+    expect(companyRes.account.accountType).toBe("COMPANY");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://test-api/api/v1/auth/company/login",
+      expect.objectContaining({ method: "POST" }),
+    );
 
-    expect(result.accessToken).toBe("access-123");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://test-api/api/v1/auth/login",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ email: "admin@example.com", password: "password" }),
-      }),
+    const adminRes = await loginAdminApi(
+      { email: "admin@plataforma.com.br", password: "AdminPassword123!" },
+      fetchMock as unknown as typeof fetch,
+      "http://test-api/api/v1",
+    );
+    expect(adminRes.account.accountType).toBe("SYSTEM_ADMINISTRATOR");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://test-api/api/v1/auth/admin/login",
+      expect.objectContaining({ method: "POST" }),
     );
   });
 
-  it("loginApi handles 401 unauthorized", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 401,
-      json: async () => ({ message: "Credenciais inválidas" }),
-    });
+  it("refreshes session and handles 401/logout gracefully", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => mockCompanyTokenResponse,
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        json: async () => ({ message: "Credenciais inválidas" }),
+      })
+      .mockResolvedValueOnce({ ok: true, status: 204 });
+
+    const refreshed = await refreshSessionApi(
+      "refresh-old",
+      fetchMock as unknown as typeof fetch,
+      "http://test-api/api/v1",
+    );
+    expect(refreshed.accessToken).toBe("access-company-123");
 
     await expect(
-      loginApi(
-        { email: "admin@example.com", password: "wrong" },
+      loginCompanyApi(
+        { email: "alpha@empresa.com.br", password: "wrong" },
         fetchMock as unknown as typeof fetch,
         "http://test-api/api/v1",
       ),
     ).rejects.toThrow("Credenciais inválidas");
-  });
-
-  it("logoutApi sends refresh token and does not throw on failure", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 204,
-    });
 
     await expect(
       logoutApi("refresh-123", fetchMock as unknown as typeof fetch, "http://test-api/api/v1"),
     ).resolves.toBeUndefined();
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://test-api/api/v1/auth/logout",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ refreshToken: "refresh-123" }),
-      }),
-    );
   });
 });

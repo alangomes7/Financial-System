@@ -19,13 +19,16 @@ public class SupplierModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @Column(name = "legal_name", nullable = false, length = 255)
   private String legalName;
 
   @Column(name = "trade_name", length = 255)
   private String tradeName;
 
-  @Column(name = "tax_document", unique = true, length = 14)
+  @Column(name = "tax_document", length = 14)
   private String taxDocument;
 
   @Column(name = "contact_name", length = 150)
@@ -96,6 +99,14 @@ public class SupplierModel {
 
   public void setId(UUID id) {
     this.id = id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
+  public void setCompanyId(UUID companyId) {
+    this.companyId = companyId;
   }
 
   public String getLegalName() {

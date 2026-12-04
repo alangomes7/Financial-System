@@ -1,5 +1,6 @@
 package br.com.financial.customer;
 
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -11,14 +12,17 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface CustomerRepository extends JpaRepository<CustomerModel, UUID> {
 
-  boolean existsByCpf(String cpf);
+  Optional<CustomerModel> findByIdAndCompanyId(UUID id, UUID companyId);
 
-  boolean existsByCpfAndIdNot(String cpf, UUID id);
+  boolean existsByCompanyIdAndCpf(UUID companyId, String cpf);
+
+  boolean existsByCompanyIdAndCpfAndIdNot(UUID companyId, String cpf, UUID id);
 
   @Query(
       """
       SELECT c FROM CustomerModel c
-      WHERE (:active IS NULL OR c.active = :active)
+      WHERE c.companyId = :companyId
+        AND (:active IS NULL OR c.active = :active)
         AND (
           :search IS NULL
           OR LOWER(c.colaborador) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
@@ -27,5 +31,8 @@ public interface CustomerRepository extends JpaRepository<CustomerModel, UUID> {
         )
       """)
   Page<CustomerModel> searchCustomers(
-      @Param("search") String search, @Param("active") Boolean active, Pageable pageable);
+      @Param("companyId") UUID companyId,
+      @Param("search") String search,
+      @Param("active") Boolean active,
+      Pageable pageable);
 }

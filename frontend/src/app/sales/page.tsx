@@ -97,10 +97,8 @@ function saleStatusBadgeClass(status: SaleStatus): string {
 }
 
 export default function SalesPage() {
-  const { token, user } = useAuth();
-  const canManage = Boolean(
-    user?.roles.some((role) => role === "ADMINISTRATOR" || role === "SUPERUSER"),
-  );
+  const { token, account } = useAuth();
+  const canManage = account?.accountType === "COMPANY";
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [totalElements, setTotalElements] = useState(0);
@@ -591,6 +589,13 @@ export default function SalesPage() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                <Link
+                  href={`/sales/${selectedSale.id}/documento`}
+                  target="_blank"
+                  className="rounded-md border border-zinc-300 px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+                >
+                  Gerar PDF
+                </Link>
                 {selectedSale.status === "DRAFT" && (
                   <button
                     type="button"

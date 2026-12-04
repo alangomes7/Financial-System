@@ -6,7 +6,10 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
 
 @Entity
 @Table(name = "companies")
@@ -15,9 +18,6 @@ public class CompanyModel {
   @Id
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
-
-  @Column(name = "singleton_key", nullable = false, unique = true, updatable = false)
-  private boolean singletonKey = true;
 
   @Column(name = "legal_name", nullable = false, length = 255)
   private String legalName;
@@ -40,10 +40,28 @@ public class CompanyModel {
   @Column(name = "contact_address", length = 500)
   private String contactAddress;
 
-  protected CompanyModel() {}
+  @Column(name = "is_active", nullable = false)
+  private boolean active = true;
+
+  @CreationTimestamp
+  @Column(name = "created_at", nullable = false, updatable = false)
+  private Instant createdAt;
+
+  @UpdateTimestamp
+  @Column(name = "updated_at")
+  private Instant updatedAt;
+
+  @Column(name = "deactivated_at")
+  private Instant deactivatedAt;
+
+  public CompanyModel() {}
 
   public UUID getId() {
     return id;
+  }
+
+  public void setId(UUID id) {
+    this.id = id;
   }
 
   public String getLegalName() {
@@ -100,5 +118,29 @@ public class CompanyModel {
 
   public void setContactAddress(String contactAddress) {
     this.contactAddress = contactAddress;
+  }
+
+  public boolean isActive() {
+    return active;
+  }
+
+  public void setActive(boolean active) {
+    this.active = active;
+  }
+
+  public Instant getCreatedAt() {
+    return createdAt;
+  }
+
+  public Instant getUpdatedAt() {
+    return updatedAt;
+  }
+
+  public Instant getDeactivatedAt() {
+    return deactivatedAt;
+  }
+
+  public void setDeactivatedAt(Instant deactivatedAt) {
+    this.deactivatedAt = deactivatedAt;
   }
 }

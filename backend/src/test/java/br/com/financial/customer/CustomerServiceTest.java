@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import br.com.financial.audit.AuditAction;
 import br.com.financial.audit.AuditService;
+import br.com.financial.auth.AccountType;
 import br.com.financial.shared.exceptions.BusinessRuleException;
 import br.com.financial.shared.exceptions.ResourceNotFoundException;
 import java.time.LocalDateTime;
@@ -27,12 +28,13 @@ class CustomerServiceTest {
   private final AuditService auditService = mock(AuditService.class);
   private final CustomerService customerService =
       new CustomerService(customerRepository, auditService);
+  private final UUID companyId = UUID.randomUUID();
   private final UUID actorId = UUID.randomUUID();
 
   @Test
   void createsCustomerAndNormalizesOptionalAndBrazilianFields() {
     UUID id = UUID.randomUUID();
-    when(customerRepository.existsByCpf("52998224725")).thenReturn(false);
+    when(customerRepository.existsByCompanyIdAndCpf(companyId, "52998224725")).thenReturn(false);
     when(customerRepository.save(any(CustomerModel.class)))
         .thenAnswer(
             invocation -> {
@@ -58,7 +60,7 @@ class CustomerServiceTest {
             " ",
             null);
 
-    CustomerResponse response = customerService.createCustomer(request, actorId);
+    CustomerResponse response = customerService.createCustomer(companyId, request, actorId);
 
     assertThat(response.id()).isEqualTo(id);
     assertThat(response.colaborador()).isEqualTo("Maria Silva");
@@ -76,14 +78,16 @@ class CustomerServiceTest {
     assertThat(response.ctf()).isNull();
     assertThat(response.criatorio()).isNull();
     assertThat(response.active()).isTrue();
-    verify(auditService).record(actorId, AuditAction.CUSTOMER_CREATED, "CUSTOMER", id);
+    verify(auditService)
+        .record(
+            companyId, actorId, AccountType.COMPANY, AuditAction.CUSTOMER_CREATED, "CUSTOMER", id);
   }
 
   @Test
   void rejectsDuplicateCpfOnCreate() {
-    when(customerRepository.existsByCpf("52998224725")).thenReturn(true);
+    when(customerRepository.existsByCompanyIdAndCpf(companyId, "52998224725")).thenReturn(true);
 
-    assertThatThrownBy(() -> customerService.createCustomer(request(), actorId))
+    assertThatThrownBy(() -> customerService.createCustomer(companyId, request(), actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessage("Customer CPF already exists.");
     verifyNoInteractions(auditService);
@@ -93,8 +97,9 @@ class CustomerServiceTest {
   void updatesCustomerAndRecordsAuditEvent() {
     UUID id = UUID.randomUUID();
     CustomerModel existing = customer(id, "Old Name", "11144477735", true);
-    when(customerRepository.findById(id)).thenReturn(Optional.of(existing));
-    when(customerRepository.existsByCpfAndIdNot("52998224725", id)).thenReturn(false);
+    when(customerRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
+    when(customerRepository.existsByCompanyIdAndCpfAndIdNot(companyId, "52998224725", id))
+        .thenReturn(false);
     when(customerRepository.save(existing)).thenReturn(existing);
 
     CustomerRequest request =
@@ -114,7 +119,7 @@ class CustomerServiceTest {
             "CTF-123",
             UUID.fromString("c1c430b5-5257-4e84-a69a-605608a5369f"));
 
-    CustomerResponse response = customerService.updateCustomer(id, request, actorId);
+    CustomerResponse response = customerService.updateCustomer(companyId, id, request, actorId);
 
     assertThat(response.colaborador()).isEqualTo("New Name");
     assertThat(response.cpf()).isEqualTo("52998224725");
@@ -123,18 +128,23 @@ class CustomerServiceTest {
     assertThat(response.complemento()).isEqualTo("Sala 12");
     assertThat(response.ctf()).isEqualTo("CTF-123");
     assertThat(response.criatorio()).isEqualTo(request.criatorio());
-    verify(auditService).record(actorId, AuditAction.CUSTOMER_UPDATED, "CUSTOMER", id);
+    verify(auditService)
+        .record(
+            companyId, actorId, AccountType.COMPANY, AuditAction.CUSTOMER_UPDATED, "CUSTOMER", id);
   }
 
   @Test
   void rejectsDuplicateCpfOnUpdate() {
     UUID id = UUID.randomUUID();
     CustomerModel existing = customer(id, "Old Name", "11144477735", true);
-    when(customerRepository.findById(id)).thenReturn(Optional.of(existing));
-    when(customerRepository.existsByCpfAndIdNot("52998224725", id)).thenReturn(true);
+    when(customerRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
+    when(customerRepository.existsByCompanyIdAndCpfAndIdNot(companyId, "52998224725", id))
+        .thenReturn(true);
 
     assertThatThrownBy(
-            () -> customerService.updateCustomer(id, request("New Name", "52998224725"), actorId))
+            () ->
+                customerService.updateCustomer(
+                    companyId, id, request("New Name", "52998224725"), actorId))
         .isInstanceOf(BusinessRuleException.class)
         .hasMessage("Customer CPF already exists.");
     verifyNoInteractions(auditService);
@@ -144,36 +154,43 @@ class CustomerServiceTest {
   void deactivatesCustomerAndRecordsAuditEvent() {
     UUID id = UUID.randomUUID();
     CustomerModel existing = customer(id, "Customer", "52998224725", true);
-    when(customerRepository.findById(id)).thenReturn(Optional.of(existing));
+    when(customerRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
     when(customerRepository.save(existing)).thenReturn(existing);
 
-    CustomerResponse response = customerService.deactivateCustomer(id, actorId);
+    CustomerResponse response = customerService.deactivateCustomer(companyId, id, actorId);
 
     assertThat(response.active()).isFalse();
     verify(customerRepository).save(existing);
-    verify(auditService).record(actorId, AuditAction.CUSTOMER_DEACTIVATED, "CUSTOMER", id);
+    verify(auditService)
+        .record(
+            companyId,
+            actorId,
+            AccountType.COMPANY,
+            AuditAction.CUSTOMER_DEACTIVATED,
+            "CUSTOMER",
+            id);
   }
 
   @Test
-  void throwsNotFoundWhenGettingNonExistentCustomer() {
+  void throwsNotFoundWhenGettingNonExistentOrOtherCompanyCustomer() {
     UUID id = UUID.randomUUID();
-    when(customerRepository.findById(id)).thenReturn(Optional.empty());
+    when(customerRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> customerService.getCustomerById(id))
+    assertThatThrownBy(() -> customerService.getCustomerById(companyId, id))
         .isInstanceOf(ResourceNotFoundException.class)
         .hasMessage("Customer not found with ID: " + id);
   }
 
   @Test
-  void searchesCustomersWithTrimmedSearchAndActiveFilter() {
+  void searchesCustomersScopedByCompanyWithTrimmedSearchAndActiveFilter() {
     var pageable = PageRequest.of(0, 20);
-    when(customerRepository.searchCustomers(eq("maria"), eq(true), eq(pageable)))
+    when(customerRepository.searchCustomers(eq(companyId), eq("maria"), eq(true), eq(pageable)))
         .thenReturn(new PageImpl<>(List.of(), pageable, 0));
 
-    var page = customerService.getCustomers("  maria  ", true, pageable);
+    var page = customerService.getCustomers(companyId, "  maria  ", true, pageable);
 
     assertThat(page.getTotalElements()).isZero();
-    verify(customerRepository).searchCustomers("maria", true, pageable);
+    verify(customerRepository).searchCustomers(companyId, "maria", true, pageable);
   }
 
   @Test
@@ -242,6 +259,7 @@ class CustomerServiceTest {
   private CustomerModel customer(UUID id, String colaborador, String cpf, boolean active) {
     CustomerModel model = new CustomerModel();
     model.setId(id);
+    model.setCompanyId(companyId);
     model.setColaborador(colaborador);
     model.setNumeroContato("11999998888");
     model.setCpf(cpf);

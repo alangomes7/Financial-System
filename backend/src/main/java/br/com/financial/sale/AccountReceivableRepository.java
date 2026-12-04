@@ -17,22 +17,27 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface AccountReceivableRepository extends JpaRepository<AccountReceivableModel, UUID> {
 
-  @EntityGraph(attributePaths = {"sale", "customer"})
-  List<AccountReceivableModel> findBySaleIdOrderByInstallmentNumberAsc(UUID saleId);
+  List<AccountReceivableModel> findAllByCompanyId(UUID companyId);
 
   @EntityGraph(attributePaths = {"sale", "customer"})
-  Optional<AccountReceivableModel> findWithSaleAndCustomerById(UUID id);
+  List<AccountReceivableModel> findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+      UUID companyId, UUID saleId);
+
+  @EntityGraph(attributePaths = {"sale", "customer"})
+  Optional<AccountReceivableModel> findWithSaleAndCustomerByIdAndCompanyId(UUID id, UUID companyId);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @EntityGraph(attributePaths = {"sale", "customer"})
-  @Query("SELECT r FROM AccountReceivableModel r WHERE r.id = :id")
-  Optional<AccountReceivableModel> findByIdForUpdate(@Param("id") UUID id);
+  @Query("SELECT r FROM AccountReceivableModel r WHERE r.id = :id AND r.companyId = :companyId")
+  Optional<AccountReceivableModel> findByIdAndCompanyIdForUpdate(
+      @Param("id") UUID id, @Param("companyId") UUID companyId);
 
   @EntityGraph(attributePaths = {"sale", "customer"})
   @Query(
       """
       SELECT r FROM AccountReceivableModel r
-      WHERE (:customerId IS NULL OR r.customer.id = :customerId)
+      WHERE r.companyId = :companyId
+        AND (:customerId IS NULL OR r.customer.id = :customerId)
         AND (:saleId IS NULL OR r.sale.id = :saleId)
         AND (:status IS NULL OR r.status = :status)
         AND (:dueFrom IS NULL OR r.dueDate >= :dueFrom)
@@ -60,6 +65,7 @@ public interface AccountReceivableRepository extends JpaRepository<AccountReceiv
         )
       """)
   Page<AccountReceivableModel> searchReceivables(
+      @Param("companyId") UUID companyId,
       @Param("search") String search,
       @Param("customerId") UUID customerId,
       @Param("saleId") UUID saleId,

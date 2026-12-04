@@ -21,6 +21,9 @@ public class InventoryMovementModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id", nullable = false, updatable = false)
+  private UUID companyId;
+
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
   @JoinColumn(name = "product_id", nullable = false)
   private ProductModel product;
@@ -41,6 +44,7 @@ public class InventoryMovementModel {
 
   public InventoryMovementModel(
       ProductModel product, BigDecimal quantityDelta, String reason, UUID actorId) {
+    this.companyId = product.getCompanyId();
     this.product = product;
     this.quantityDelta = quantityDelta;
     this.reason = reason;
@@ -50,6 +54,10 @@ public class InventoryMovementModel {
 
   public UUID getId() {
     return id;
+  }
+
+  public UUID getCompanyId() {
+    return companyId;
   }
 
   public ProductModel getProduct() {

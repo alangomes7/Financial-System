@@ -1,5 +1,6 @@
 package br.com.financial.audit;
 
+import br.com.financial.auth.AccountType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -19,8 +20,15 @@ public class AuditEventModel {
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
 
+  @Column(name = "company_id")
+  private UUID companyId;
+
   @Column(name = "actor_id")
   private UUID actorId;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "actor_type", length = 32)
+  private AccountType actorType;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "action", nullable = false, length = 64)
@@ -38,8 +46,16 @@ public class AuditEventModel {
   protected AuditEventModel() {}
 
   public AuditEventModel(
-      UUID actorId, AuditAction action, String resourceType, UUID resourceId, Instant occurredAt) {
+      UUID companyId,
+      UUID actorId,
+      AccountType actorType,
+      AuditAction action,
+      String resourceType,
+      UUID resourceId,
+      Instant occurredAt) {
+    this.companyId = companyId;
     this.actorId = actorId;
+    this.actorType = actorType;
     this.action = action;
     this.resourceType = resourceType;
     this.resourceId = resourceId;
@@ -50,8 +66,16 @@ public class AuditEventModel {
     return id;
   }
 
+  public UUID getCompanyId() {
+    return companyId;
+  }
+
   public UUID getActorId() {
     return actorId;
+  }
+
+  public AccountType getActorType() {
+    return actorType;
   }
 
   public AuditAction getAction() {
