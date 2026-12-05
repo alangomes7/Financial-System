@@ -5,7 +5,8 @@ import Link from "next/link";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ProtectedRoute } from "@/components/protected-route";
-import { UserNav } from "@/components/user-nav";
+import { WhatsAppIcon } from "@/components/whatsapp-icon";
+import { WhatsAppReminderModal } from "@/components/whatsapp-reminder-modal";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
 import { getBusinessToday } from "@/lib/dashboard";
@@ -101,6 +102,7 @@ export default function ReceivablesPage() {
   const [actionReason, setActionReason] = useState("");
   const [isActionLoading, setIsActionLoading] = useState(false);
   const [pendingAction, setPendingAction] = useState<"WRITE_OFF" | "CANCEL" | null>(null);
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
 
   const triggerReload = useCallback(() => {
     setIsLoading(true);
@@ -232,7 +234,6 @@ export default function ReceivablesPage() {
             >
               Ir para vendas
             </Link>
-            <UserNav />
           </div>
         </header>
 
@@ -617,13 +618,21 @@ export default function ReceivablesPage() {
                           placeholder="NSU / ID transação"
                         />
                       </label>
-                      <div className="flex items-end">
+                      <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-5">
                         <button
                           type="submit"
                           disabled={isPaying}
-                          className="w-full rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
                         >
                           {isPaying ? "Salvando..." : "Confirmar recebimento"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReminderModalOpen(true)}
+                          className="inline-flex items-center gap-2 rounded-md border border-emerald-600 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <WhatsAppIcon className="h-4 w-4 text-emerald-700" />
+                          Enviar lembrete
                         </button>
                       </div>
                     </form>
@@ -685,6 +694,14 @@ export default function ReceivablesPage() {
           isLoading={isActionLoading}
           onConfirm={handleConfirmAction}
           onCancel={() => setPendingAction(null)}
+        />
+
+        <WhatsAppReminderModal
+          open={reminderModalOpen}
+          token={token}
+          saleId={selectedReceivable?.saleId ?? null}
+          initialReceivableId={selectedReceivable?.id ?? null}
+          onClose={() => setReminderModalOpen(false)}
         />
       </main>
     </ProtectedRoute>

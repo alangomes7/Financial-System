@@ -47,7 +47,7 @@ describe("expenses API client", () => {
     expect(String(url)).toContain("search=aluguel");
     expect(String(url)).toContain("status=POSTED");
     expect(String(url)).toContain("recurring=true");
-    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer tok-123");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer tok-123");
   });
 
   it("posts expense creation and payable payment payloads", async () => {
@@ -60,7 +60,7 @@ describe("expenses API client", () => {
 
     await createExpense("tok-123", {
       categoryId: "cat-1",
-      supplierId: "sup-1",
+      supplierName: "Energisa",
       description: "Energia elétrica",
       amount: "450.00",
       issueDate: "2026-11-20",

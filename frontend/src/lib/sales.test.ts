@@ -22,6 +22,7 @@ const sampleReceivable: AccountReceivable = {
   customerId: "cust-1",
   customerName: "Cliente Exemplo",
   customerCpf: "52998224725",
+  customerPhone: null,
   installmentNumber: 1,
   installmentCount: 2,
   originalAmount: "500.00",
@@ -57,6 +58,7 @@ const sampleSale: Sale = {
   customerId: "cust-1",
   customerName: "Cliente Exemplo",
   customerCpf: "52998224725",
+  customerPhone: null,
   saleDate: "2026-11-26",
   persistedStatus: "PARTIALLY_PAID",
   status: "PARTIALLY_PAID",
@@ -126,8 +128,11 @@ describe("sales and receivables api client", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://test-api/api/v1/sales?search=Cliente&status=PARTIALLY_PAID&page=0&size=10",
       expect.objectContaining({
-        headers: { Authorization: "Bearer token", Accept: "application/json" },
+        cache: "no-store",
       }),
+    );
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe(
+      "Bearer token",
     );
   });
 

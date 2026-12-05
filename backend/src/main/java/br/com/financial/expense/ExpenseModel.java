@@ -34,9 +34,12 @@ public class ExpenseModel {
   @JoinColumn(name = "category_id", nullable = false)
   private ExpenseCategoryModel category;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "supplier_id", nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY, optional = true)
+  @JoinColumn(name = "supplier_id", nullable = true)
   private SupplierModel supplier;
+
+  @Column(name = "supplier_name", length = 200)
+  private String supplierName;
 
   @Column(nullable = false, length = 500)
   private String description;
@@ -123,6 +126,14 @@ public class ExpenseModel {
 
   public void setSupplier(SupplierModel supplier) {
     this.supplier = supplier;
+  }
+
+  public String getSupplierName() {
+    return supplierName;
+  }
+
+  public void setSupplierName(String supplierName) {
+    this.supplierName = supplierName;
   }
 
   public String getDescription() {

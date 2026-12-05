@@ -1,5 +1,6 @@
 package br.com.financial.payment;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -10,16 +11,16 @@ public record BalanceReconciliationResponse(
     int receivablesChecked,
     int payablesChecked,
     boolean balanced,
-    BigDecimal totalReceivableOutstanding,
-    BigDecimal totalPayableOutstanding,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal totalReceivableOutstanding,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal totalPayableOutstanding,
     List<BalanceDiscrepancy> discrepancies) {
 
   public record BalanceDiscrepancy(
       String obligationType,
       UUID obligationId,
-      BigDecimal originalAmount,
-      BigDecimal storedAllocatedAmount,
-      BigDecimal computedAllocatedAmount,
-      BigDecimal storedOutstandingAmount,
-      BigDecimal computedOutstandingAmount) {}
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal originalAmount,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal storedAllocatedAmount,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal computedAllocatedAmount,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal storedOutstandingAmount,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal computedOutstandingAmount) {}
 }

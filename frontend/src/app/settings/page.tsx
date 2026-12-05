@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { toast } from "react-toastify";
 import { ProtectedRoute } from "@/components/protected-route";
 import { extractAuthErrorMessage } from "@/lib/auth";
@@ -202,6 +203,23 @@ export default function CompanySettingsPage() {
               </div>
             </form>
           )}
+        </section>
+
+        <section className="mt-6 rounded-lg border border-zinc-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-zinc-900">Integrações</h2>
+              <p className="mt-1 text-sm text-zinc-600">
+                Conecte o WhatsApp Business oficial da sua empresa via Meta Cloud API.
+              </p>
+            </div>
+            <Link
+              href="/dashboard/settings/integrations/whatsapp"
+              className="rounded-md border border-emerald-600 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100"
+            >
+              Configurar WhatsApp
+            </Link>
+          </div>
         </section>
       </main>
     </ProtectedRoute>

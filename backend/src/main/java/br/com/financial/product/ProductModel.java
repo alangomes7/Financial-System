@@ -2,8 +2,6 @@ package br.com.financial.product;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -17,7 +15,6 @@ import org.hibernate.annotations.UpdateTimestamp;
 @Entity
 @Table(name = "products")
 public class ProductModel {
-
   @Id
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
@@ -25,54 +22,14 @@ public class ProductModel {
   @Column(name = "company_id", nullable = false, updatable = false)
   private UUID companyId;
 
-  @Enumerated(EnumType.STRING)
-  @Column(nullable = false, length = 20)
-  private ProductKind kind;
+  @Column(nullable = false, length = 200)
+  private String name;
 
-  @Column(length = 100)
-  private String code;
+  @Column(nullable = false, precision = 19, scale = 4)
+  private BigDecimal quantity = BigDecimal.ZERO;
 
-  @Column(nullable = false, length = 2000)
-  private String description;
-
-  @Column(length = 20)
-  private String ncm;
-
-  @Column(name = "cst_csosn", length = 10)
-  private String cstCsosn;
-
-  @Column(length = 10)
-  private String cfop;
-
-  @Column(length = 20)
-  private String unit;
-
-  @Column(name = "quantity_on_hand", precision = 19, scale = 4)
-  private BigDecimal quantityOnHand;
-
-  @Column(name = "unit_price", precision = 19, scale = 4)
-  private BigDecimal unitPrice;
-
-  @Column(name = "total_price", precision = 19, scale = 4)
-  private BigDecimal totalPrice;
-
-  @Column(precision = 19, scale = 4)
-  private BigDecimal discount;
-
-  @Column(name = "icms_base", precision = 19, scale = 4)
-  private BigDecimal icmsBase;
-
-  @Column(name = "icms_value", precision = 19, scale = 4)
-  private BigDecimal icmsValue;
-
-  @Column(name = "ipi_value", precision = 19, scale = 4)
-  private BigDecimal ipiValue;
-
-  @Column(name = "issqn_base", precision = 19, scale = 4)
-  private BigDecimal issqnBase;
-
-  @Column(name = "issqn_value", precision = 19, scale = 4)
-  private BigDecimal issqnValue;
+  @Column(nullable = false, precision = 19, scale = 4)
+  private BigDecimal price;
 
   @Column(name = "is_active", nullable = false)
   private boolean active = true;
@@ -101,132 +58,28 @@ public class ProductModel {
     this.companyId = companyId;
   }
 
-  public ProductKind getKind() {
-    return kind;
+  public String getName() {
+    return name;
   }
 
-  public void setKind(ProductKind kind) {
-    this.kind = kind;
-  }
-
-  public String getCode() {
-    return code;
-  }
-
-  public void setCode(String code) {
-    this.code = code;
-  }
-
-  public String getDescription() {
-    return description;
-  }
-
-  public void setDescription(String description) {
-    this.description = description;
-  }
-
-  public String getNcm() {
-    return ncm;
-  }
-
-  public void setNcm(String ncm) {
-    this.ncm = ncm;
-  }
-
-  public String getCstCsosn() {
-    return cstCsosn;
-  }
-
-  public void setCstCsosn(String cstCsosn) {
-    this.cstCsosn = cstCsosn;
-  }
-
-  public String getCfop() {
-    return cfop;
-  }
-
-  public void setCfop(String cfop) {
-    this.cfop = cfop;
-  }
-
-  public String getUnit() {
-    return unit;
-  }
-
-  public void setUnit(String unit) {
-    this.unit = unit;
+  public void setName(String name) {
+    this.name = name;
   }
 
   public BigDecimal getQuantityOnHand() {
-    return quantityOnHand;
+    return quantity;
   }
 
-  public void setQuantityOnHand(BigDecimal quantityOnHand) {
-    this.quantityOnHand = quantityOnHand;
+  public void setQuantityOnHand(BigDecimal quantity) {
+    this.quantity = quantity;
   }
 
-  public BigDecimal getUnitPrice() {
-    return unitPrice;
+  public BigDecimal getPrice() {
+    return price;
   }
 
-  public void setUnitPrice(BigDecimal unitPrice) {
-    this.unitPrice = unitPrice;
-  }
-
-  public BigDecimal getTotalPrice() {
-    return totalPrice;
-  }
-
-  public void setTotalPrice(BigDecimal totalPrice) {
-    this.totalPrice = totalPrice;
-  }
-
-  public BigDecimal getDiscount() {
-    return discount;
-  }
-
-  public void setDiscount(BigDecimal discount) {
-    this.discount = discount;
-  }
-
-  public BigDecimal getIcmsBase() {
-    return icmsBase;
-  }
-
-  public void setIcmsBase(BigDecimal icmsBase) {
-    this.icmsBase = icmsBase;
-  }
-
-  public BigDecimal getIcmsValue() {
-    return icmsValue;
-  }
-
-  public void setIcmsValue(BigDecimal icmsValue) {
-    this.icmsValue = icmsValue;
-  }
-
-  public BigDecimal getIpiValue() {
-    return ipiValue;
-  }
-
-  public void setIpiValue(BigDecimal ipiValue) {
-    this.ipiValue = ipiValue;
-  }
-
-  public BigDecimal getIssqnBase() {
-    return issqnBase;
-  }
-
-  public void setIssqnBase(BigDecimal issqnBase) {
-    this.issqnBase = issqnBase;
-  }
-
-  public BigDecimal getIssqnValue() {
-    return issqnValue;
-  }
-
-  public void setIssqnValue(BigDecimal issqnValue) {
-    this.issqnValue = issqnValue;
+  public void setPrice(BigDecimal price) {
+    this.price = price;
   }
 
   public boolean isActive() {

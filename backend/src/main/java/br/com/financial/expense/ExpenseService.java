@@ -227,13 +227,21 @@ public class ExpenseService {
       throw new BusinessRuleException("Cannot create an expense with an inactive category");
     }
 
-    SupplierModel supplier =
-        supplierRepository
-            .findByIdAndCompanyId(request.supplierId(), companyId)
-            .orElseThrow(
-                () -> new ResourceNotFoundException("Supplier not found: " + request.supplierId()));
-    if (!supplier.isActive()) {
-      throw new BusinessRuleException("Cannot create an expense for an inactive supplier");
+    SupplierModel supplier = null;
+    if (request.supplierId() != null) {
+      supplier =
+          supplierRepository
+              .findByIdAndCompanyId(request.supplierId(), companyId)
+              .orElseThrow(
+                  () ->
+                      new ResourceNotFoundException("Supplier not found: " + request.supplierId()));
+      if (!supplier.isActive()) {
+        throw new BusinessRuleException("Cannot create an expense for an inactive supplier");
+      }
+    }
+    String resolvedSupplierName = trimToNull(request.supplierName());
+    if (resolvedSupplierName == null && supplier != null) {
+      resolvedSupplierName = supplierDisplayName(supplier);
     }
 
     BigDecimal amount = money(request.amount());
@@ -265,6 +273,7 @@ public class ExpenseService {
     expense.setCompanyId(companyId);
     expense.setCategory(category);
     expense.setSupplier(supplier);
+    expense.setSupplierName(resolvedSupplierName);
     expense.setDescription(request.description().trim());
     expense.setAmount(amount);
     expense.setTotalAmount(totalAmount);
@@ -296,6 +305,7 @@ public class ExpenseService {
       payable.setCompanyId(companyId);
       payable.setExpense(savedExpense);
       payable.setSupplier(supplier);
+      payable.setSupplierName(resolvedSupplierName);
       payable.setInstallmentNumber(i);
       payable.setInstallmentCount(installmentCount);
       payable.setOriginalAmount(amount);
@@ -765,12 +775,18 @@ public class ExpenseService {
     List<ExpenseAttachmentResponse> attachmentResponses =
         attachments.stream().map(ExpenseAttachmentResponse::from).toList();
 
+    UUID supplierId = expense.getSupplier() != null ? expense.getSupplier().getId() : null;
+    String supplierName =
+        expense.getSupplierName() != null
+            ? expense.getSupplierName()
+            : supplierDisplayName(expense.getSupplier());
+
     return new ExpenseResponse(
         expense.getId(),
         expense.getCategory().getId(),
         expense.getCategory().getName(),
-        expense.getSupplier().getId(),
-        supplierDisplayName(expense.getSupplier()),
+        supplierId,
+        supplierName,
         expense.getDescription(),
         expense.getAmount(),
         expense.getTotalAmount(),
@@ -799,14 +815,20 @@ public class ExpenseService {
     boolean overdue = isOverdue(payable, today);
     PayableStatus effectiveStatus = overdue ? PayableStatus.OVERDUE : payable.getStatus();
 
+    UUID supplierId = payable.getSupplier() != null ? payable.getSupplier().getId() : null;
+    String supplierName =
+        payable.getSupplierName() != null
+            ? payable.getSupplierName()
+            : supplierDisplayName(payable.getSupplier());
+
     return new AccountPayableResponse(
         payable.getId(),
         payable.getExpense().getId(),
         payable.getExpense().getDescription(),
         payable.getExpense().getCategory().getId(),
         payable.getExpense().getCategory().getName(),
-        payable.getSupplier().getId(),
-        supplierDisplayName(payable.getSupplier()),
+        supplierId,
+        supplierName,
         payable.getInstallmentNumber(),
         payable.getInstallmentCount(),
         payable.getOriginalAmount(),
@@ -832,6 +854,9 @@ public class ExpenseService {
   }
 
   private String supplierDisplayName(SupplierModel supplier) {
+    if (supplier == null) {
+      return null;
+    }
     if (supplier.getTradeName() != null && !supplier.getTradeName().isBlank()) {
       return supplier.getTradeName();
     }

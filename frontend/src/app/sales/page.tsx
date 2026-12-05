@@ -5,14 +5,24 @@ import Link from "next/link";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ProtectedRoute } from "@/components/protected-route";
-import { UserNav } from "@/components/user-nav";
+import { WhatsAppIcon } from "@/components/whatsapp-icon";
+import { WhatsAppMessageDialog } from "@/components/whatsapp/WhatsAppMessageDialog";
+import { WhatsAppMessageHistory } from "@/components/whatsapp/WhatsAppMessageHistory";
+import { WhatsAppReminderModal } from "@/components/whatsapp-reminder-modal";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
 import { getBusinessToday } from "@/lib/dashboard";
 import { Customer, fetchCustomers } from "@/lib/customers";
 import { fetchProducts, Product } from "@/lib/products";
 import {
+  fetchReminders,
+  Reminder,
+  reminderStatusBadgeClass,
+  reminderStatusLabel,
+} from "@/lib/reminders";
+import {
   cancelSale,
+  adjustSaleInstallments,
   confirmSale,
   createSale,
   fetchSaleById,
@@ -55,6 +65,19 @@ function formatDate(dateStr: string | null | undefined): string {
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
   return dateStr;
+}
+
+function formatDateTime(isoStr: string | null | undefined): string {
+  if (!isoStr) return "—";
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return isoStr;
+  return dt.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function saleStatusLabel(status: SaleStatus): string {
@@ -135,12 +158,48 @@ export default function SalesPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("PIX");
   const [paymentReference, setPaymentReference] = useState("");
   const [isPaying, setIsPaying] = useState(false);
+  const [isEditingInstallments, setIsEditingInstallments] = useState(false);
+  const [installmentBalances, setInstallmentBalances] = useState<Record<number, string>>({});
+  const [isSavingInstallments, setIsSavingInstallments] = useState(false);
 
   const [cancelReason, setCancelReason] = useState("");
   const [isCancelling, setIsCancelling] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [confirmDraftOpen, setConfirmDraftOpen] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
+
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [reminderReceivableId, setReminderReceivableId] = useState<string | null>(null);
+  const [saleReminders, setSaleReminders] = useState<Reminder[]>([]);
+  const [isLoadingSaleReminders, setIsLoadingSaleReminders] = useState(false);
+  const [saleRemindersTick, setSaleRemindersTick] = useState(0);
+  const [whatsAppDialogOpen, setWhatsAppDialogOpen] = useState(false);
+  const [whatsAppHistoryTick, setWhatsAppHistoryTick] = useState(0);
+
+  useEffect(() => {
+    if (!token || !canManage || !selectedSale?.id) {
+      return;
+    }
+    let cancelled = false;
+    fetchReminders(token, { saleId: selectedSale.id, size: 10, sort: "createdAt,desc" })
+      .then((res) => {
+        if (cancelled) return;
+        setSaleReminders(res.content);
+        setIsLoadingSaleReminders(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setIsLoadingSaleReminders(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, canManage, selectedSale?.id, saleRemindersTick]);
+
+  const openReminderModal = (receivableId?: string | null) => {
+    setReminderReceivableId(receivableId || null);
+    setReminderModalOpen(true);
+  };
 
   const triggerReload = useCallback(() => {
     setIsLoading(true);
@@ -215,7 +274,7 @@ export default function SalesPage() {
       {
         productId: firstProduct?.id ?? "",
         quantity: "1.0000",
-        unitPrice: firstProduct?.unitPrice ?? "",
+        unitPrice: firstProduct?.price ?? "",
         discount: "0.00",
       },
     ]);
@@ -232,7 +291,7 @@ export default function SalesPage() {
     const prod = products.find((p) => p.id === productIdValue);
     updateLine(index, {
       productId: productIdValue,
-      unitPrice: prod?.unitPrice ?? "",
+      unitPrice: prod?.price ?? "",
     });
   };
 
@@ -355,6 +414,59 @@ export default function SalesPage() {
     }
   };
 
+  const beginInstallmentEdit = () => {
+    if (!selectedSale) return;
+    const values: Record<number, string> = {};
+    if (selectedSale.receivables.length > 0) {
+      selectedSale.receivables
+        .filter((r) => r.status === "OPEN" || r.status === "PARTIALLY_PAID" || r.status === "OVERDUE")
+        .forEach((r) => { values[r.installmentNumber] = r.outstandingAmount; });
+    } else {
+      selectedSale.installmentSchedule.forEach((r) => { values[r.installmentNumber] = r.amount; });
+    }
+    setInstallmentBalances(values);
+    setIsEditingInstallments(true);
+  };
+
+  const changeInstallmentBalance = (installmentNumber: number, amount: string) => {
+    if (!selectedSale) return;
+    setInstallmentBalances((current) => {
+      const next = { ...current, [installmentNumber]: amount };
+      const installmentNumbers = Object.keys(next).map(Number).sort((a, b) => a - b);
+      const finalInstallment = installmentNumbers[installmentNumbers.length - 1];
+      if (finalInstallment !== undefined && finalInstallment !== installmentNumber) {
+        const totalOutstanding = selectedSale.receivables.length > 0
+          ? Number(selectedSale.outstandingAmount)
+          : Number(selectedSale.totalAmount);
+        const assignedBeforeFinal = installmentNumbers
+          .filter((number) => number !== finalInstallment)
+          .reduce((sum, number) => sum + (Number(next[number]) || 0), 0);
+        next[finalInstallment] = Math.max(0, totalOutstanding - assignedBeforeFinal).toFixed(2);
+      }
+      return next;
+    });
+  };
+
+  const handleSaveInstallments = async () => {
+    if (!token || !selectedSale) return;
+    const installments = Object.entries(installmentBalances).map(([number, amount]) => ({
+      installmentNumber: Number(number),
+      outstandingAmount: amount,
+    }));
+    setIsSavingInstallments(true);
+    try {
+      const updated = await adjustSaleInstallments(token, selectedSale.id, installments);
+      setSelectedSale(updated);
+      setIsEditingInstallments(false);
+      triggerReload();
+      toast.success("Parcelas atualizadas. Os pagamentos registrados foram preservados.");
+    } catch (error: unknown) {
+      toast.error(extractAuthErrorMessage(error));
+    } finally {
+      setIsSavingInstallments(false);
+    }
+  };
+
   if (!canManage) {
     return (
       <ProtectedRoute>
@@ -386,7 +498,6 @@ export default function SalesPage() {
             >
               Ver contas a receber
             </Link>
-            <UserNav />
           </div>
         </header>
 
@@ -498,6 +609,8 @@ export default function SalesPage() {
                           onClick={async () => {
                             if (!token) return;
                             try {
+                              setIsEditingInstallments(false);
+                              setIsLoadingSaleReminders(true);
                               setSelectedSale(await fetchSaleById(token, sale.id));
                               setPaymentDate(getBusinessToday());
                             } catch (err) {
@@ -531,6 +644,8 @@ export default function SalesPage() {
                         <button
                           type="button"
                           onClick={() => {
+                            setIsEditingInstallments(false);
+                            setIsLoadingSaleReminders(true);
                             setSelectedSale(sale);
                             setPaymentDate(getBusinessToday());
                           }}
@@ -588,7 +703,7 @@ export default function SalesPage() {
                   <span className="font-medium">{saleStatusLabel(selectedSale.status)}</span>
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Link
                   href={`/sales/${selectedSale.id}/documento`}
                   target="_blank"
@@ -596,6 +711,14 @@ export default function SalesPage() {
                 >
                   Gerar PDF
                 </Link>
+                <button
+                  type="button"
+                  onClick={() => setWhatsAppDialogOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100"
+                >
+                  <WhatsAppIcon className="h-4 w-4 text-emerald-700" />
+                  Enviar via WhatsApp
+                </button>
                 {selectedSale.status === "DRAFT" && (
                   <button
                     type="button"
@@ -608,7 +731,11 @@ export default function SalesPage() {
                 )}
                 <button
                   type="button"
-                  onClick={() => setSelectedSale(null)}
+                  onClick={() => {
+                    setIsEditingInstallments(false);
+                    setSaleReminders([]);
+                    setSelectedSale(null);
+                  }}
                   className="rounded border border-zinc-300 px-3 py-1.5 text-sm text-zinc-700"
                 >
                   Fechar
@@ -696,9 +823,16 @@ export default function SalesPage() {
             </div>
 
             <div className="mt-6 border-t border-zinc-200 pt-5">
-              <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-500">
-                Parcelas e Contas a Receber
-              </h3>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
+                  Parcelas e Contas a Receber
+                </h3>
+                {!isEditingInstallments && selectedSale.status !== "PAID" && selectedSale.status !== "CANCELLED" && selectedSale.status !== "REFUNDED" && (
+                  <button type="button" onClick={beginInstallmentEdit} className="rounded border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
+                    Ajustar parcelas
+                  </button>
+                )}
+              </div>
               {selectedSale.receivables.length === 0 ? (
                 <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm text-zinc-600">
                   <p className="font-medium text-zinc-800">
@@ -714,7 +848,11 @@ export default function SalesPage() {
                           Parcela {sched.installmentNumber}/{sched.installmentCount} · Vencimento:{" "}
                           {formatDate(sched.dueDate)}
                         </span>
-                        <span className="font-medium">{formatMoney(sched.amount)}</span>
+                        {isEditingInstallments ? (
+                          <label className="text-xs text-zinc-500">Valor restante (R$){sched.installmentNumber === Math.max(...Object.keys(installmentBalances).map(Number)) ? " · ajuste final automático" : ""}
+                            <input className={`${INPUT_CLASS} w-36`} type="number" min="0.01" step="0.01" value={installmentBalances[sched.installmentNumber] ?? sched.amount} readOnly={sched.installmentNumber === Math.max(...Object.keys(installmentBalances).map(Number))} onChange={(event) => changeInstallmentBalance(sched.installmentNumber, event.target.value)} />
+                          </label>
+                        ) : <span className="font-medium">{formatMoney(sched.amount)}</span>}
                       </li>
                     ))}
                   </ul>
@@ -734,14 +872,28 @@ export default function SalesPage() {
                           · Vencimento: {formatDate(rec.dueDate)}
                         </div>
                         <div className="flex items-center gap-3">
-                          <span>Original: {formatMoney(rec.originalAmount)}</span>
+                          <span>Total da parcela: {formatMoney(rec.originalAmount)}</span>
                           <span>Pago: {formatMoney(rec.allocatedAmount)}</span>
-                          <span className="font-semibold text-zinc-900">
-                            Aberto: {formatMoney(rec.outstandingAmount)}
-                          </span>
+                          {isEditingInstallments && (rec.status === "OPEN" || rec.status === "PARTIALLY_PAID" || rec.status === "OVERDUE") ? (
+                            <label className="text-xs text-zinc-500">Saldo novo (R$){rec.installmentNumber === Math.max(...Object.keys(installmentBalances).map(Number)) ? " · ajuste final automático" : ""}
+                              <input className={`${INPUT_CLASS} w-36`} type="number" min="0.01" step="0.01" value={installmentBalances[rec.installmentNumber] ?? rec.outstandingAmount} readOnly={rec.installmentNumber === Math.max(...Object.keys(installmentBalances).map(Number))} onChange={(event) => changeInstallmentBalance(rec.installmentNumber, event.target.value)} />
+                            </label>
+                          ) : <span className="font-semibold text-zinc-900">Restante: {formatMoney(rec.outstandingAmount)}</span>}
                           <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-800">
                             {rec.status}
                           </span>
+                          {Number(rec.outstandingAmount) > 0 &&
+                            rec.status !== "CANCELLED" &&
+                            rec.status !== "WRITTEN_OFF" && (
+                              <button
+                                type="button"
+                                onClick={() => openReminderModal(rec.id)}
+                                className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <WhatsAppIcon className="h-3.5 w-3.5" />
+                                Enviar lembrete
+                              </button>
+                            )}
                         </div>
                       </div>
                       {rec.paymentHistory.length > 0 && (
@@ -763,6 +915,10 @@ export default function SalesPage() {
                   ))}
                 </div>
               )}
+              {isEditingInstallments && <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" disabled={isSavingInstallments} onClick={() => setIsEditingInstallments(false)} className="rounded border border-zinc-300 px-3 py-2 text-sm text-zinc-700">Cancelar</button>
+                <button type="button" disabled={isSavingInstallments} onClick={handleSaveInstallments} className="rounded bg-zinc-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{isSavingInstallments ? "Salvando..." : "Salvar parcelas"}</button>
+              </div>}
             </div>
 
             {(selectedSale.status === "PENDING" ||
@@ -843,7 +999,7 @@ export default function SalesPage() {
                       placeholder="Comprovante / NSU"
                     />
                   </label>
-                  <div className="sm:col-span-2 lg:col-span-6">
+                  <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-6">
                     <button
                       type="submit"
                       disabled={isPaying}
@@ -851,10 +1007,108 @@ export default function SalesPage() {
                     >
                       {isPaying ? "Registrando..." : "Registrar recebimento"}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openReminderModal(paymentReceivableId || null)}
+                      className="inline-flex items-center gap-2 rounded-md border border-emerald-600 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100"
+                    >
+                      <WhatsAppIcon className="h-4 w-4 text-emerald-700" />
+                      Enviar lembrete
+                    </button>
                   </div>
                 </form>
               </div>
             )}
+
+            <div className="mt-6 border-t border-zinc-200 pt-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
+                  Histórico de lembretes
+                </h3>
+                <div className="flex items-center gap-2">
+                  {selectedSale.status !== "CANCELLED" && selectedSale.status !== "REFUNDED" && (
+                    <button
+                      type="button"
+                      onClick={() => openReminderModal(null)}
+                      className="inline-flex items-center gap-1.5 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                    >
+                      <WhatsAppIcon className="h-3.5 w-3.5" />
+                      Enviar lembrete
+                    </button>
+                  )}
+                  <Link
+                    href="/reminders"
+                    className="text-xs font-medium text-zinc-600 underline hover:text-zinc-900"
+                  >
+                    Ver todos
+                  </Link>
+                </div>
+              </div>
+              {isLoadingSaleReminders ? (
+                <p className="text-xs text-zinc-500">Carregando lembretes...</p>
+              ) : saleReminders.length === 0 ? (
+                <p className="text-xs text-zinc-500">
+                  Nenhum lembrete registrado para esta venda até o momento.
+                </p>
+              ) : (
+                <ul className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
+                  {saleReminders.map((rem) => (
+                    <li
+                      key={rem.id}
+                      className="flex flex-wrap items-start justify-between gap-3 px-3 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-medium ${reminderStatusBadgeClass(
+                              rem.status,
+                            )}`}
+                          >
+                            {reminderStatusLabel(rem.status)}
+                          </span>
+                          <span className="font-medium text-zinc-900">
+                            {rem.channel} · {rem.recipientPhone ? `+${rem.recipientPhone}` : "—"}
+                          </span>
+                          {rem.installmentNumber != null && (
+                            <span className="text-zinc-500">
+                              Parcela {rem.installmentNumber}/{rem.installmentCount}
+                            </span>
+                          )}
+                          <span className="text-zinc-500">
+                            {formatDateTime(rem.sentAt ?? rem.createdAt)}
+                          </span>
+                        </div>
+                        {rem.messageContent && (
+                          <p className="mt-1 line-clamp-2 whitespace-pre-line text-zinc-600">
+                            {rem.messageContent}
+                          </p>
+                        )}
+                        {rem.lastError && (
+                          <p className="mt-1 text-red-700">Erro: {rem.lastError}</p>
+                        )}
+                      </div>
+                      <div className="shrink-0 text-right text-zinc-500">
+                        {rem.attachments.length > 0 && (
+                          <p>{rem.attachments.length} anexo(s)</p>
+                        )}
+                        {rem.providerMessageId && (
+                          <p className="font-mono text-[11px]">ID: {rem.providerMessageId}</p>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="mt-6 border-t border-zinc-200 pt-5">
+              <WhatsAppMessageHistory
+                token={token}
+                saleId={selectedSale.id}
+                refreshKey={whatsAppHistoryTick}
+                pageSize={5}
+              />
+            </div>
 
             {(selectedSale.status === "DRAFT" ||
               ((selectedSale.status === "PENDING" || selectedSale.status === "OVERDUE") &&
@@ -963,8 +1217,7 @@ export default function SalesPage() {
                             <option value="">Selecione...</option>
                             {products.map((p) => (
                               <option key={p.id} value={p.id}>
-                                [{p.kind === "PRODUCT" ? "PROD" : "SERV"}] {p.description}{" "}
-                                {p.kind === "PRODUCT" ? `(Estoque: ${p.quantity ?? "0"})` : ""}
+                                {p.name} (Estoque: {p.quantity})
                               </option>
                             ))}
                           </select>
@@ -1140,6 +1393,26 @@ export default function SalesPage() {
           isLoading={isCancelling}
           onConfirm={handleCancelSale}
           onCancel={() => setConfirmCancelOpen(false)}
+        />
+
+        <WhatsAppReminderModal
+          open={reminderModalOpen}
+          token={token}
+          saleId={selectedSale?.id ?? null}
+          initialReceivableId={reminderReceivableId}
+          onClose={() => setReminderModalOpen(false)}
+          onReminderCreated={() => setSaleRemindersTick((t) => t + 1)}
+        />
+
+        <WhatsAppMessageDialog
+          open={whatsAppDialogOpen}
+          token={token}
+          customers={customers}
+          sale={selectedSale}
+          initialMode="DOCUMENT"
+          initialUseLatestSalePdf
+          onClose={() => setWhatsAppDialogOpen(false)}
+          onSent={() => setWhatsAppHistoryTick((t) => t + 1)}
         />
       </main>
     </ProtectedRoute>

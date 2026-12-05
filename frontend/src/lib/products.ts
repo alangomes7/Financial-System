@@ -1,32 +1,25 @@
-import { getApiBaseUrl } from "./api";
+import { authorizedFetch, getApiBaseUrl } from "./api";
 import { ApiErrorPayload, AuthError } from "./auth";
 
 export type ProductKind = "PRODUCT" | "SERVICE";
 
 export interface Product {
   id: string;
-  kind: ProductKind;
-  code: string | null;
-  description: string;
-  ncm: string | null;
-  cstCsosn: string | null;
-  cfop: string | null;
-  unit: string | null;
-  quantity: string | null;
-  unitPrice: string | null;
-  totalPrice: string | null;
-  discount: string | null;
-  icmsBase: string | null;
-  icmsValue: string | null;
-  ipiValue: string | null;
-  issqnBase: string | null;
-  issqnValue: string | null;
+  name: string;
+  quantity: string;
+  price: string;
   active: boolean;
   createdAt: string;
   updatedAt: string | null;
 }
 
 export interface ProductRequest {
+  name: string;
+  quantity: string;
+  price: string;
+}
+
+export interface InvoiceLineImportItemRequest {
   kind: ProductKind;
   code?: string | null;
   description: string;
@@ -87,7 +80,6 @@ export interface PageResponse<T> {
 
 export interface FetchProductsParams {
   search?: string;
-  kind?: ProductKind;
   active?: boolean;
   page?: number;
   size?: number;
@@ -120,7 +112,6 @@ export async function fetchProducts(
 ): Promise<PageResponse<Product>> {
   const query = new URLSearchParams();
   if (params.search?.trim()) query.set("search", params.search.trim());
-  if (params.kind) query.set("kind", params.kind);
   if (params.active !== undefined) query.set("active", String(params.active));
   if (params.page !== undefined) query.set("page", String(params.page));
   if (params.size !== undefined) query.set("size", String(params.size));
@@ -128,10 +119,15 @@ export async function fetchProducts(
 
   const queryString = query.toString();
   const url = `${baseUrl}/products${queryString ? `?${queryString}` : ""}`;
-  const response = await fetchFn(url, {
-    headers: authHeaders(token),
-    cache: "no-store",
-  });
+  const response = await authorizedFetch(
+    url,
+    {
+      headers: authHeaders(token),
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<PageResponse<Product>>(response, "Falha ao listar produtos e serviços");
 }
 
@@ -141,10 +137,15 @@ export async function fetchProductById(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Product> {
-  const response = await fetchFn(`${baseUrl}/products/${id}`, {
-    headers: authHeaders(token),
-    cache: "no-store",
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/products/${id}`,
+    {
+      headers: authHeaders(token),
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Product>(response, "Falha ao carregar item");
 }
 
@@ -154,11 +155,16 @@ export async function createProduct(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Product> {
-  const response = await fetchFn(`${baseUrl}/products`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/products`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Product>(response, "Falha ao cadastrar item");
 }
 
@@ -169,11 +175,16 @@ export async function updateProduct(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Product> {
-  const response = await fetchFn(`${baseUrl}/products/${id}`, {
-    method: "PUT",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/products/${id}`,
+    {
+      method: "PUT",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Product>(response, "Falha ao atualizar item");
 }
 
@@ -183,10 +194,15 @@ export async function deactivateProduct(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Product> {
-  const response = await fetchFn(`${baseUrl}/products/${id}`, {
-    method: "DELETE",
-    headers: authHeaders(token),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/products/${id}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(token),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Product>(response, "Falha ao desativar item");
 }
 
@@ -199,9 +215,11 @@ export async function fetchInventoryMovements(
   baseUrl: string = getApiBaseUrl(),
 ): Promise<PageResponse<InventoryMovement>> {
   const query = new URLSearchParams({ page: String(page), size: String(size) });
-  const response = await fetchFn(
+  const response = await authorizedFetch(
     `${baseUrl}/products/${productId}/movements?${query.toString()}`,
     { headers: authHeaders(token), cache: "no-store" },
+    fetchFn,
+    baseUrl,
   );
   return handleResponse<PageResponse<InventoryMovement>>(
     response,
@@ -217,25 +235,35 @@ export async function createInventoryMovement(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<InventoryMovement> {
-  const response = await fetchFn(`${baseUrl}/products/${productId}/movements`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ quantityDelta, reason }),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/products/${productId}/movements`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ quantityDelta, reason }),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<InventoryMovement>(response, "Falha ao registrar movimentação");
 }
 
 export async function importInvoiceLines(
   token: string,
-  items: ProductRequest[],
+  items: InvoiceLineImportItemRequest[],
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<InvoiceLineItem[]> {
-  const response = await fetchFn(`${baseUrl}/products/invoice-lines`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ items }),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/products/invoice-lines`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<InvoiceLineItem[]>(response, "Falha ao importar itens da nota fiscal");
 }
 
@@ -248,9 +276,11 @@ export async function fetchInvoiceLines(
   baseUrl: string = getApiBaseUrl(),
 ): Promise<PageResponse<InvoiceLineItem>> {
   const query = new URLSearchParams({ page: String(page), size: String(size) });
-  const response = await fetchFn(
+  const response = await authorizedFetch(
     `${baseUrl}/products/${productId}/invoice-lines?${query.toString()}`,
     { headers: authHeaders(token), cache: "no-store" },
+    fetchFn,
+    baseUrl,
   );
   return handleResponse<PageResponse<InvoiceLineItem>>(
     response,

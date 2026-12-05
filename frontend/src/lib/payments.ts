@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "./api";
+import { authorizedFetch, getApiBaseUrl } from "./api";
 import { ApiErrorPayload, AuthError } from "./auth";
 import { PageResponse } from "./products";
 import { PaymentMethod, PaymentStatus } from "./sales";
@@ -180,7 +180,7 @@ export async function fetchCashAccounts(
   active?: boolean,
 ): Promise<CashAccount[]> {
   const suffix = active !== undefined ? `?active=${String(active)}` : "";
-  const response = await fetch(`${getApiBaseUrl()}/finance/cash-accounts${suffix}`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/cash-accounts${suffix}`, {
     method: "GET",
     headers: authHeaders(token, false),
     cache: "no-store",
@@ -193,7 +193,7 @@ export async function createCashAccount(
   token: string,
   payload: CashAccountPayload,
 ): Promise<CashAccount> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/cash-accounts`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/cash-accounts`, {
     method: "POST",
     headers: authHeaders(token, true),
     body: JSON.stringify(payload),
@@ -207,7 +207,7 @@ export async function updateCashAccount(
   id: string,
   payload: CashAccountPayload,
 ): Promise<CashAccount> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/cash-accounts/${id}`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/cash-accounts/${id}`, {
     method: "PUT",
     headers: authHeaders(token, true),
     body: JSON.stringify(payload),
@@ -220,7 +220,7 @@ export async function deactivateCashAccount(
   token: string,
   id: string,
 ): Promise<void> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/cash-accounts/${id}`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/cash-accounts/${id}`, {
     method: "DELETE",
     headers: authHeaders(token, false),
   });
@@ -252,7 +252,7 @@ export async function fetchPayments(
   query.set("size", String(params.size ?? 20));
   if (params.sort) query.set("sort", params.sort);
 
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/payments?${query.toString()}`,
     {
       method: "GET",
@@ -269,7 +269,7 @@ export async function postPayment(
   payload: PaymentPostPayload,
   idempotencyKey?: string,
 ): Promise<PaymentRecord> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/payments`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/payments`, {
     method: "POST",
     headers: authHeaders(token, true, idempotencyKey),
     body: JSON.stringify(payload),
@@ -285,7 +285,7 @@ export async function reversePayment(
   reversalDate?: string,
   idempotencyKey?: string,
 ): Promise<PaymentRecord> {
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/payments/${paymentId}/reverse`,
     {
       method: "POST",
@@ -303,7 +303,7 @@ export async function refundPayment(
   payload: PaymentRefundPayload,
   idempotencyKey?: string,
 ): Promise<PaymentRecord> {
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/payments/${paymentId}/refund`,
     {
       method: "POST",
@@ -331,7 +331,7 @@ export async function fetchCashFlowSummary(
   if (params.method) query.set("method", params.method);
   const suffix = query.toString() ? `?${query.toString()}` : "";
 
-  const response = await fetch(`${getApiBaseUrl()}/finance/cash-flow${suffix}`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/cash-flow${suffix}`, {
     method: "GET",
     headers: authHeaders(token, false),
     cache: "no-store",
@@ -343,7 +343,7 @@ export async function fetchCashFlowSummary(
 export async function fetchBalanceReconciliation(
   token: string,
 ): Promise<BalanceReconciliation> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/reconciliation`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/reconciliation`, {
     method: "GET",
     headers: authHeaders(token, false),
     cache: "no-store",

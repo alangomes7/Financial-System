@@ -1,11 +1,14 @@
 # Financial Management System --- Project Construction Roadmap
 
-> **Purpose:** provide an incremental, testable construction plan for
-> the financial management system.\
+> **Historical Blueprint Note:** This document served as the original phased construction guide (Phases 0–11) for building the platform. For the **current implemented scope and post-MVP priorities**, see [`docs/ROADMAP.md`](ROADMAP.md), [`docs/PRODUCT_OVERVIEW.md`](PRODUCT_OVERVIEW.md), and [`docs/architecture.md`](architecture.md).  
+> Key divergences from the original blueprint below:
+> - **Suppliers UI/API, Negotiations (Phase 8/9), and Internal Payroll / Folha (Phase 10)** were later **removed** from active application code.
+> - **Products (Phase 4)** were simplified in Flyway `V27` to `name`, `quantity`, and `price` (with backend movement/invoice-line endpoints retained).
+> - **WhatsApp Cloud API (Phase 9)** is **implemented** as a full multi-tenant module (`br.com.financial.whatsapp`, Flyway `V29`–`V30`); see [`docs/whatsapp-integration.md`](whatsapp-integration.md).
+>
 > **Account model:** two account types only — `SYSTEM_ADMINISTRATOR` and `COMPANY`.\
 > **Tenant model:** multiple company accounts are supported; each company has isolated business data.\
-> **Primary stack:** Next.js + TypeScript, Java + Spring Boot,
-> PostgreSQL, Flyway, Docker Compose.
+> **Primary stack:** Next.js + TypeScript, Java + Spring Boot, PostgreSQL, Flyway, Docker Compose.
 
 ---
 
@@ -317,13 +320,17 @@ consistent records.
 - [x] Validate required fields and unique identifiers where
       applicable.
 
-### Suppliers
+### Suppliers *(Removed from UI/REST API)*
+
+> **Status update:** Standalone `SupplierController`, `SupplierService`, and `/suppliers` UI were later removed; only internal `SupplierModel`/`SupplierRepository` persistence remains for legacy expense and report compatibility.
 
 - [x] Create, view, update, and deactivate supplier business records within the authenticated company's tenant.
 - [x] Store contact and payment details.
 - [x] Support search and filtering.
 
-### Products and services
+### Products and services *(Simplified in Flyway `V27`)*
+
+> **Status update:** `V27__Simplify_products.sql` simplified the `products` table and `/products` UI to `name`, `quantity`, and `price`, dropping fiscal/tax columns (`ncm`, `cst_csosn`, `cfop`, `icms_*`, `ipi_value`, `issqn_*`, `code`, `unit`). Backend `/api/v1/products/{id}/movements` and `/api/v1/products/invoice-lines` endpoints remain available.
 
 - [x] Create products and services within the authenticated company's tenant.
 - [x] Store the fields applicable to each catalog item type: - Product: `code`, `description`, `ncm`, `cst_csosn`, `cfop`,
@@ -479,7 +486,9 @@ Build the frontend around working backend capabilities.
 
 ## Phase 9 --- Negotiations, collection history, and reminders
 
-### Negotiation and follow-up tasks
+### Negotiation and follow-up tasks *(Removed from active application)*
+
+> **Status update:** The `negotiation` backend package and `/negotiations` frontend page were removed; tables remain in PostgreSQL only as historical migration artifacts.
 
 - [x] Create negotiation records linked to the company's customers and receivables.
 - [x] Store notes, dates, responsible-person labels (ordinary business data, not user accounts), outcomes, and next follow-up dates.
@@ -487,15 +496,14 @@ Build the frontend around working backend capabilities.
 - [x] Support controlled attachment access.
 - [x] Add filters for pending follow-ups and overdue negotiations.
 
-### Reminder tasks
+### Reminder tasks & WhatsApp Cloud API *(Implemented in `V28`–`V30`)*
 
 - [x] Implement configurable reminder rules.
 - [x] Suggested defaults: 3 days before due date, on the due date, 3
       days overdue, and 7 days overdue.
 - [x] Allow manual reminders.
 - [x] Add email integration.
-- [ ] Add WhatsApp Business Cloud API integration only after account,
-      template, consent, and policy requirements are confirmed.
+- [x] Add WhatsApp Business Cloud API integration (implemented as tenant-scoped `br.com.financial.whatsapp` with Embedded Signup, AES-256-GCM tokens, 24h window & opt-in policy, templates, outbox retries, and HMAC webhooks; see [`docs/whatsapp-integration.md`](whatsapp-integration.md)).
 - [x] Store delivery attempts, provider responses, timestamps, and
       failure reasons.
 - [x] Add retries with backoff and deduplication.
@@ -516,7 +524,9 @@ Build the frontend around working backend capabilities.
 
 ## Phase 10 --- Internal payroll statements and reporting
 
-### Internal payroll statements
+### Internal payroll statements *(Removed / Out of Scope)*
+
+> **Status update:** The `payroll` (`folha`) module was removed from backend Java code and frontend UI (`ROADMAP.md` / `PRODUCT_OVERVIEW.md`). Historical `payroll_*` tables remain in PostgreSQL only as migration artifacts.
 
 - [x] Confirm the exact fields required for internal payment
       statements.
@@ -739,14 +749,14 @@ status in your issue tracker.
 - [x] Phase 1 --- Repository and local environment
 - [x] Phase 2 --- Backend foundation and migrations
 - [x] Phase 3 --- Two-account authentication, company administration, and tenant isolation
-- [x] Phase 4 --- Core master data
-- [x] Phase 5 --- Sales and receivables
+- [x] Phase 4 --- Core master data *(Customers & simplified `V27` Products active; Suppliers UI/API later removed)*
+- [x] Phase 5 --- Sales and receivables *(includes installment balance adjustments & non-fiscal sale PDF)*
 - [x] Phase 6 --- Expenses and payables
 - [x] Phase 7 --- Payments and cash flow
 - [x] Phase 8 --- Frontend end-to-end workflows
-- [ ] Phase 9 --- Negotiations and reminders
-- [ ] Phase 10 --- Payroll statements and reports
-- [ ] Phase 11 --- Production hardening and MVP release
+- [x] Phase 9 --- Reminders & WhatsApp Cloud API *(Reminders & `br.com.financial.whatsapp` implemented; Negotiations later removed)*
+- [x] Phase 10 --- Reporting & exports *(PDF/XLSX/CSV reports implemented; Payroll/Folha later removed)*
+- [ ] Phase 11 --- Production hardening and MVP release *(app-level hardening, CI scans, backup/restore scripts & runbooks complete; production hosting/containers/IaC remain deployment work)*
 
 **Recommended starting point:** review and implement the revised Phase 3 account/tenant model before extending business modules. The historical checklist above may reflect the previous single-company/customer-user model; do not assume those completed checkboxes prove that the new account model or tenant isolation is implemented. Audit the current code and database, then update task status based on verified implementation and tests.
 

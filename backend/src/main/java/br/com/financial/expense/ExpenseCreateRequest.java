@@ -13,7 +13,8 @@ import java.util.UUID;
 
 public record ExpenseCreateRequest(
     @NotNull(message = "Expense category is required") UUID categoryId,
-    @NotNull(message = "Supplier is required") UUID supplierId,
+    UUID supplierId,
+    @Size(max = 200, message = "Supplier name must not exceed 200 characters") String supplierName,
     @NotBlank(message = "Description is required")
         @Size(max = 500, message = "Description must not exceed 500 characters")
         String description,

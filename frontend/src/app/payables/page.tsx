@@ -5,7 +5,6 @@ import Link from "next/link";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ProtectedRoute } from "@/components/protected-route";
-import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
 import { getBusinessToday } from "@/lib/dashboard";
@@ -164,7 +163,7 @@ export default function PayablesPage() {
     try {
       const detail = await fetchPayableById(token, id);
       setSelectedPayable(detail);
-      setPaymentAmount(detail.outstandingAmount);
+      setPaymentAmount(String(detail.outstandingAmount ?? ""));
       setPaymentDate(getBusinessToday());
       setPaymentReference("");
       setCancelReason("");
@@ -185,7 +184,7 @@ export default function PayablesPage() {
         reference: paymentReference.trim() || null,
       });
       setSelectedPayable(updated);
-      setPaymentAmount(updated.outstandingAmount);
+      setPaymentAmount(String(updated.outstandingAmount ?? ""));
       setPaymentReference("");
       toast.success("Pagamento registrado com sucesso.");
       triggerReload();
@@ -253,7 +252,6 @@ export default function PayablesPage() {
             >
               Ir para Despesas
             </Link>
-            <UserNav />
           </div>
         </header>
 
@@ -362,7 +360,7 @@ export default function PayablesPage() {
                             </div>
                             <div className="text-xs text-zinc-500">{payable.categoryName}</div>
                           </td>
-                          <td className="py-3 pr-3 text-zinc-700">{payable.supplierName}</td>
+                          <td className="py-3 pr-3 text-zinc-700">{payable.supplierName || "—"}</td>
                           <td className="py-3 pr-3 text-zinc-600">
                             {payable.installmentNumber}/{payable.installmentCount}
                           </td>
@@ -432,7 +430,7 @@ export default function PayablesPage() {
                       {selectedPayable.installmentNumber}/{selectedPayable.installmentCount})
                     </h2>
                     <p className="text-sm text-zinc-600">
-                      {selectedPayable.categoryName} · {selectedPayable.supplierName} · Vencimento:{" "}
+                      {selectedPayable.categoryName} · {selectedPayable.supplierName || "—"} · Vencimento:{" "}
                       {formatDate(selectedPayable.dueDate)}
                     </p>
                   </div>

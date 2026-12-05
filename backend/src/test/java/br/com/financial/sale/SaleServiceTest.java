@@ -17,7 +17,6 @@ import br.com.financial.customer.CustomerModel;
 import br.com.financial.customer.CustomerRepository;
 import br.com.financial.product.InventoryMovementModel;
 import br.com.financial.product.InventoryMovementRepository;
-import br.com.financial.product.ProductKind;
 import br.com.financial.product.ProductModel;
 import br.com.financial.product.ProductRepository;
 import br.com.financial.shared.exceptions.BusinessRuleException;
@@ -511,16 +510,13 @@ class SaleServiceTest {
     return customer;
   }
 
-  private ProductModel activeProduct(UUID id, String quantityOnHand, String unitPrice) {
+  private ProductModel activeProduct(UUID id, String quantityOnHand, String price) {
     ProductModel product = new ProductModel();
     product.setId(id);
     product.setCompanyId(companyId);
-    product.setKind(ProductKind.PRODUCT);
-    product.setCode("PRD-01");
-    product.setDescription("Produto Fisico");
-    product.setUnit("UN");
+    product.setName("Produto Fisico");
     product.setQuantityOnHand(new BigDecimal(quantityOnHand));
-    product.setUnitPrice(new BigDecimal(unitPrice));
+    product.setPrice(new BigDecimal(price));
     product.setActive(true);
     return product;
   }

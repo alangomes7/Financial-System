@@ -1,5 +1,6 @@
 package br.com.financial.payment;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -12,7 +13,7 @@ public record CashAccountResponse(
     String branchNumber,
     String accountNumber,
     String pixKey,
-    BigDecimal openingBalance,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal openingBalance,
     boolean active,
     Instant createdAt,
     Instant updatedAt) {

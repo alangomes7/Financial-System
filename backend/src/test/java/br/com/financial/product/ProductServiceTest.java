@@ -15,9 +15,12 @@ import br.com.financial.audit.AuditService;
 import br.com.financial.auth.AccountType;
 import br.com.financial.shared.exceptions.BusinessRuleException;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
 class ProductServiceTest {
 
@@ -34,7 +37,7 @@ class ProductServiceTest {
   private final UUID actorId = UUID.randomUUID();
 
   @Test
-  void createsProductPreservingDescriptionAndRecordingInitialStock() {
+  void createsProductAndRecordsInitialStockMovement() {
     UUID id = UUID.randomUUID();
     when(productRepository.save(any(ProductModel.class)))
         .thenAnswer(
@@ -49,31 +52,15 @@ class ProductServiceTest {
     ProductResponse response =
         productService.createProduct(
             companyId,
-            request(
-                ProductKind.PRODUCT,
-                " 001 ",
-                "  Original invoice description  ",
-                "00012345",
-                "010",
-                "5102",
-                "UN",
-                "2.5000",
-                "15.2500",
-                null,
-                null,
-                "10.0000",
-                null,
-                null,
-                null,
-                null),
+            new ProductRequest(
+                "  Notebook Corporativo  ", new BigDecimal("2.5000"), new BigDecimal("15.2500")),
             actorId);
 
     assertThat(response.id()).isEqualTo(id);
-    assertThat(response.code()).isEqualTo("001");
-    assertThat(response.description()).isEqualTo("  Original invoice description  ");
-    assertThat(response.ncm()).isEqualTo("00012345");
+    assertThat(response.name()).isEqualTo("Notebook Corporativo");
     assertThat(response.quantity()).isEqualTo("2.5000");
-    assertThat(response.unitPrice()).isEqualTo("15.2500");
+    assertThat(response.price()).isEqualTo("15.2500");
+    assertThat(response.active()).isTrue();
     verify(movementRepository).save(any(InventoryMovementModel.class));
     verify(auditService)
         .record(
@@ -89,7 +76,7 @@ class ProductServiceTest {
   }
 
   @Test
-  void createsServiceWithoutInventoryOrProductTaxFields() {
+  void createsZeroQuantityProductWithoutInitialMovement() {
     when(productRepository.save(any(ProductModel.class)))
         .thenAnswer(
             invocation -> {
@@ -101,91 +88,46 @@ class ProductServiceTest {
     ProductResponse response =
         productService.createProduct(
             companyId,
-            request(
-                ProductKind.SERVICE,
-                "SRV-01",
-                "Consulting",
-                null,
-                null,
-                null,
-                "HOUR",
-                null,
-                "100.00",
-                null,
-                null,
-                null,
-                null,
-                null,
-                "100.00",
-                "5.00"),
+            new ProductRequest("Consultoria", BigDecimal.ZERO, new BigDecimal("100.00")),
             actorId);
 
-    assertThat(response.quantity()).isNull();
-    assertThat(response.ncm()).isNull();
-    assertThat(response.issqnBase()).isEqualTo("100.00");
+    assertThat(response.quantity()).isEqualTo("0");
+    assertThat(response.price()).isEqualTo("100.00");
     verifyNoInteractions(movementRepository);
   }
 
   @Test
-  void rejectsDuplicateCodeIgnoringCase() {
-    when(productRepository.existsByCompanyIdAndCodeIgnoreCase(companyId, "sku-1")).thenReturn(true);
+  void updatesProductAndRecordsStockDeltaMovementWhenQuantityChanges() {
+    UUID id = UUID.randomUUID();
+    ProductModel existing = product(id, "1.0000");
+    when(productRepository.findByIdAndCompanyIdForUpdate(id, companyId))
+        .thenReturn(Optional.of(existing));
+    when(productRepository.save(existing)).thenReturn(existing);
+    when(movementRepository.save(any(InventoryMovementModel.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0));
 
-    assertThatThrownBy(
-            () ->
-                productService.createProduct(
-                    companyId,
-                    request(
-                        ProductKind.PRODUCT,
-                        " sku-1 ",
-                        "Duplicate",
-                        null,
-                        null,
-                        null,
-                        "UN",
-                        "1.0000",
-                        "10.00",
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null),
-                    actorId))
-        .isInstanceOf(BusinessRuleException.class)
-        .hasMessage("Product or service code already exists.");
+    ProductResponse response =
+        productService.updateProduct(
+            companyId,
+            id,
+            new ProductRequest(
+                "Produto Atualizado", new BigDecimal("3.5000"), new BigDecimal("20.00")),
+            actorId);
 
-    verifyNoInteractions(movementRepository, invoiceLineItemRepository);
-  }
-
-  @Test
-  void rejectsUnsupportedUnit() {
-    assertThatThrownBy(
-            () ->
-                productService.createProduct(
-                    companyId,
-                    request(
-                        ProductKind.SERVICE,
-                        "SRV-UNIT",
-                        "Consulting",
-                        null,
-                        null,
-                        null,
-                        "INVALID",
-                        null,
-                        "100.00",
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null),
-                    actorId))
-        .isInstanceOf(BusinessRuleException.class)
-        .hasMessageContaining("Unsupported unit");
-
-    verifyNoInteractions(productRepository, movementRepository, invoiceLineItemRepository);
+    assertThat(response.name()).isEqualTo("Produto Atualizado");
+    assertThat(response.quantity()).isEqualTo("3.5000");
+    verify(movementRepository).save(any(InventoryMovementModel.class));
+    verify(auditService)
+        .record(
+            eq(companyId),
+            eq(actorId),
+            eq(AccountType.COMPANY),
+            eq(AuditAction.INVENTORY_MOVEMENT_CREATED),
+            eq("INVENTORY_MOVEMENT"),
+            nullable(UUID.class));
+    verify(auditService)
+        .record(
+            companyId, actorId, AccountType.COMPANY, AuditAction.PRODUCT_UPDATED, "PRODUCT", id);
   }
 
   @Test
@@ -240,7 +182,7 @@ class ProductServiceTest {
   }
 
   @Test
-  void importsInvoiceLineBatchWithProductAndServiceQuantitiesPreservingVerbatimDescriptions() {
+  void importsInvoiceLineBatchWithProductAndServiceQuantitiesAndCapsProductNameLength() {
     when(productRepository.save(any(ProductModel.class)))
         .thenAnswer(
             invocation -> {
@@ -258,15 +200,16 @@ class ProductServiceTest {
               return lineItem;
             });
 
+    String longDescription = "X".repeat(250);
     var imported =
         productService.importInvoiceLines(
             companyId,
             new InvoiceLineBatchImportRequest(
-                java.util.List.of(
-                    request(
+                List.of(
+                    invoiceItem(
                         ProductKind.PRODUCT,
                         " 00042 ",
-                        "  NF-e Item 01: Cabo HDMI 2.1  ",
+                        "  " + longDescription + "  ",
                         "08544429",
                         "000",
                         "5102",
@@ -280,7 +223,7 @@ class ProductServiceTest {
                         "6.8250",
                         null,
                         null),
-                    request(
+                    invoiceItem(
                         ProductKind.SERVICE,
                         " SRV-009 ",
                         "  NFS-e Item 02: Instalação técnica especializada  ",
@@ -303,7 +246,7 @@ class ProductServiceTest {
     InvoiceLineItemResponse productLine = imported.get(0);
     assertThat(productLine.kind()).isEqualTo(ProductKind.PRODUCT);
     assertThat(productLine.code()).isEqualTo("00042");
-    assertThat(productLine.description()).isEqualTo("  NF-e Item 01: Cabo HDMI 2.1  ");
+    assertThat(productLine.description()).isEqualTo("  " + longDescription + "  ");
     assertThat(productLine.ncm()).isEqualTo("08544429");
     assertThat(productLine.quantity()).isEqualTo("3.0000");
     assertThat(productLine.totalPrice()).isEqualTo("136.5000");
@@ -347,8 +290,8 @@ class ProductServiceTest {
                 productService.importInvoiceLines(
                     companyId,
                     new InvoiceLineBatchImportRequest(
-                        java.util.List.of(
-                            request(
+                        List.of(
+                            invoiceItem(
                                 ProductKind.SERVICE,
                                 "SRV-ERR",
                                 "Invalid service line",
@@ -378,13 +321,11 @@ class ProductServiceTest {
     ProductModel existing = product(id, "4.0000");
     when(productRepository.findByIdAndCompanyId(id, companyId)).thenReturn(Optional.of(existing));
     when(productRepository.save(existing)).thenReturn(existing);
-    var pageable = org.springframework.data.domain.PageRequest.of(0, 10);
+    var pageable = PageRequest.of(0, 10);
     InventoryMovementModel movement =
         new InventoryMovementModel(existing, new BigDecimal("4.0000"), "Initial stock", actorId);
     when(movementRepository.findByCompanyIdAndProductId(companyId, id, pageable))
-        .thenReturn(
-            new org.springframework.data.domain.PageImpl<>(
-                java.util.List.of(movement), pageable, 1));
+        .thenReturn(new PageImpl<>(List.of(movement), pageable, 1));
 
     ProductResponse deactivated = productService.deactivateProduct(companyId, id, actorId);
     var movements = productService.getMovements(companyId, id, pageable);
@@ -407,13 +348,14 @@ class ProductServiceTest {
     ProductModel product = new ProductModel();
     product.setId(id);
     product.setCompanyId(companyId);
-    product.setKind(ProductKind.PRODUCT);
-    product.setDescription("Physical product");
+    product.setName("Physical product");
     product.setQuantityOnHand(new BigDecimal(quantity));
+    product.setPrice(new BigDecimal("10.00"));
+    product.setActive(true);
     return product;
   }
 
-  private ProductRequest request(
+  private InvoiceLineImportItemRequest invoiceItem(
       ProductKind kind,
       String code,
       String description,
@@ -430,7 +372,7 @@ class ProductServiceTest {
       String ipiValue,
       String issqnBase,
       String issqnValue) {
-    return new ProductRequest(
+    return new InvoiceLineImportItemRequest(
         kind,
         code,
         description,

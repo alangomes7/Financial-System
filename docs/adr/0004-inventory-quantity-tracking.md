@@ -1,6 +1,6 @@
 # ADR 0004: Track inventory quantities in the MVP
 
-- Status: Accepted
+- Status: Accepted (Amended by `V27__Simplify_products.sql`: `products` was simplified to `name`, `quantity`, `price`, `active`; `quantity` tracking and backend `inventory_movements` endpoints remain, while the `/products` UI exposes the simplified 3-field CRUD only)
 - Date: 2026-11-09
 
 ## Context

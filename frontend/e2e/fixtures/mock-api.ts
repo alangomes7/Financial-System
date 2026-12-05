@@ -25,41 +25,11 @@ export interface MockApiState {
     createdAt: string;
     updatedAt: string | null;
   }>;
-  suppliers: Array<{
-    id: string;
-    legalName: string;
-    tradeName: string | null;
-    document: string | null;
-    email: string | null;
-    phone: string | null;
-    paymentMethod: string | null;
-    bankName: string | null;
-    branchNumber: string | null;
-    accountNumber: string | null;
-    pixKey: string | null;
-    notes: string | null;
-    active: boolean;
-    createdAt: string;
-    updatedAt: string | null;
-  }>;
   products: Array<{
     id: string;
-    kind: "PRODUCT" | "SERVICE";
-    code: string | null;
-    description: string;
-    unit: string | null;
-    quantity: string | null;
-    unitPrice: string | null;
-    totalPrice: string | null;
-    discount: string | null;
-    ncm: string | null;
-    cstCsosn: string | null;
-    cfop: string | null;
-    icmsBase: string | null;
-    icmsValue: string | null;
-    ipiValue: string | null;
-    issqnBase: string | null;
-    issqnValue: string | null;
+    name: string;
+    quantity: string;
+    price: string;
     active: boolean;
     createdAt: string;
     updatedAt: string | null;
@@ -109,6 +79,7 @@ export interface MockApiState {
     customerId: string;
     customerName: string;
     customerCpf: string;
+    customerPhone: string | null;
     installmentNumber: number;
     installmentCount: number;
     originalAmount: string;
@@ -132,8 +103,8 @@ export interface MockApiState {
     expenseDescription: string;
     categoryId: string;
     categoryName: string;
-    supplierId: string;
-    supplierName: string;
+    supplierId: string | null;
+    supplierName: string | null;
     installmentNumber: number;
     installmentCount: number;
     originalAmount: string;
@@ -205,44 +176,12 @@ export function createInitialMockState(): MockApiState {
         updatedAt: null,
       },
     ],
-    suppliers: [
-      {
-        id: "sup-1",
-        legalName: "Fornecedor Alpha Ltda",
-        tradeName: "Alpha",
-        document: "11222333000181",
-        email: "financeiro@alpha.com.br",
-        phone: "1133334444",
-        paymentMethod: "PIX",
-        bankName: "Banco do Brasil",
-        branchNumber: "0001",
-        accountNumber: "12345-6",
-        pixKey: "financeiro@alpha.com.br",
-        notes: null,
-        active: true,
-        createdAt: "2026-11-01T10:00:00Z",
-        updatedAt: null,
-      },
-    ],
     products: [
       {
         id: "prod-1",
-        kind: "PRODUCT",
-        code: "SKU-001",
-        description: "Ração Premium 20kg",
-        unit: "UN",
+        name: "Ração Premium 20kg",
         quantity: "50.0000",
-        unitPrice: "120.00",
-        totalPrice: "6000.00",
-        discount: "0.00",
-        ncm: "23099010",
-        cstCsosn: "102",
-        cfop: "5102",
-        icmsBase: null,
-        icmsValue: null,
-        ipiValue: null,
-        issqnBase: null,
-        issqnValue: null,
+        price: "120.00",
         active: true,
         createdAt: "2026-11-01T10:00:00Z",
         updatedAt: null,
@@ -292,6 +231,7 @@ export function createInitialMockState(): MockApiState {
         customerId: "cust-1",
         customerName: "Maria Silva",
         customerCpf: "12345678901",
+        customerPhone: "11999990001",
         installmentNumber: 1,
         installmentCount: 1,
         originalAmount: "500.00",
@@ -697,66 +637,21 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
       return json({ message: "Cliente não encontrado." }, 404);
     }
 
-    // Suppliers
-    if (path === "/api/v1/suppliers" && method === "GET") {
-      return json(pageOf(state.suppliers));
-    }
-    if (path === "/api/v1/suppliers" && method === "POST") {
-      const payload = request.postDataJSON() as Record<string, string | null>;
-      const created = {
-        id: `sup-${state.suppliers.length + 1}`,
-        legalName: String(payload.legalName ?? ""),
-        tradeName: payload.tradeName ?? null,
-        document: payload.document ?? null,
-        email: payload.email ?? null,
-        phone: payload.phone ?? null,
-        paymentMethod: payload.paymentMethod ?? null,
-        bankName: payload.bankName ?? null,
-        branchNumber: payload.branchNumber ?? null,
-        accountNumber: payload.accountNumber ?? null,
-        pixKey: payload.pixKey ?? null,
-        notes: payload.notes ?? null,
-        active: true,
-        createdAt: "2026-11-27T12:00:00Z",
-        updatedAt: null,
-      };
-      state.suppliers.unshift(created);
-      return json(created, 201);
-    }
-    if (path.startsWith("/api/v1/suppliers/") && method === "DELETE") {
-      const id = path.split("/").pop();
-      const target = state.suppliers.find((s) => s.id === id);
-      if (target) {
-        target.active = false;
-        return json(target);
-      }
-      return json({ message: "Fornecedor não encontrado." }, 404);
-    }
-
     // Products
     if (path === "/api/v1/products" && method === "GET") {
-      return json(pageOf(state.products));
+      const activeParam = url.searchParams.get("active");
+      const filtered = state.products.filter(
+        (p) => activeParam === null || String(p.active) === activeParam,
+      );
+      return json(pageOf(filtered));
     }
     if (path === "/api/v1/products" && method === "POST") {
       const payload = request.postDataJSON() as Record<string, string | null>;
       const created = {
         id: `prod-${state.products.length + 1}`,
-        kind: (payload.kind as "PRODUCT" | "SERVICE") ?? "PRODUCT",
-        code: payload.code ?? null,
-        description: String(payload.description ?? ""),
-        unit: payload.unit ?? "UN",
-        quantity: payload.quantity ?? "1.0000",
-        unitPrice: payload.unitPrice ?? "10.00",
-        totalPrice: payload.totalPrice ?? "10.00",
-        discount: payload.discount ?? "0.00",
-        ncm: null,
-        cstCsosn: null,
-        cfop: null,
-        icmsBase: null,
-        icmsValue: null,
-        ipiValue: null,
-        issqnBase: null,
-        issqnValue: null,
+        name: String(payload.name ?? ""),
+        quantity: String(payload.quantity ?? "0"),
+        price: String(payload.price ?? "0.00"),
         active: true,
         createdAt: "2026-11-27T12:00:00Z",
         updatedAt: null,
@@ -796,16 +691,16 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
       const items = payload.items.map((item, index) => {
         const product = state.products.find((candidate) => candidate.id === item.productId);
         const quantity = Number(item.quantity);
-        const unitPrice = Number(item.unitPrice ?? product?.unitPrice ?? 0);
+        const unitPrice = Number(item.unitPrice ?? product?.price ?? 0);
         const discount = Number(item.discount ?? 0);
         const grossAmount = quantity * unitPrice;
         return {
           id: `${saleId}-item-${index + 1}`,
           productId: item.productId,
-          kind: product?.kind ?? "PRODUCT",
-          code: product?.code ?? null,
-          description: product?.description ?? "Produto",
-          unit: product?.unit ?? "UN",
+          kind: "PRODUCT",
+          code: null,
+          description: product?.name ?? "Produto",
+          unit: "UN",
           quantity: item.quantity,
           unitPrice: unitPrice.toFixed(2),
           grossAmount: grossAmount.toFixed(2),
@@ -837,6 +732,7 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
               customerId: customer.id,
               customerName: customer.colaborador,
               customerCpf: customer.cpf ?? "",
+              customerPhone: customer.numeroContato,
               installmentNumber: installment.installmentNumber,
               installmentCount,
               originalAmount: installment.amount,
@@ -859,6 +755,7 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
         customerId: customer.id,
         customerName: customer.colaborador,
         customerCpf: customer.cpf ?? "",
+        customerPhone: customer.numeroContato,
         saleDate,
         persistedStatus: payload.confirmImmediately === false ? "DRAFT" : "PENDING",
         status: payload.confirmImmediately === false ? "DRAFT" : "PENDING",
@@ -884,6 +781,20 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
       return json(sale, 201);
     }
 
+    if (path.endsWith("/installments") && path.startsWith("/api/v1/sales/") && method === "PUT") {
+      const id = path.split("/")[4];
+      const sale = state.sales.find((s) => s.id === id);
+      if (!sale) return json({ message: "Venda não encontrada." }, 404);
+      return json(sale);
+    }
+    if (path.endsWith("/pdf") && path.startsWith("/api/v1/sales/") && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/pdf",
+        body: "%PDF-1.4\n",
+      });
+    }
+
     // Receivables & Payables & Expenses
     if (path === "/api/v1/finance/receivables" && method === "GET") {
       const status = url.searchParams.get("status");
@@ -902,15 +813,14 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
           !search ||
           expense.description.toLowerCase().includes(search) ||
           expense.categoryName.toLowerCase().includes(search) ||
-          expense.supplierName.toLowerCase().includes(search),
+          (expense.supplierName ?? "").toLowerCase().includes(search),
       );
       return json(pageOf(filtered));
     }
     if (path === "/api/v1/finance/expenses" && method === "POST") {
       const payload = request.postDataJSON() as ExpenseCreatePayload;
       const category = { id: payload.categoryId, name: "Utilidades" };
-      const supplier = state.suppliers.find((item) => item.id === payload.supplierId);
-      if (!supplier) return json({ message: "Fornecedor não encontrado." }, 404);
+      const supplierName = payload.supplierName?.trim() || null;
       const expenseId = `exp-${state.expenses.length + 1}`;
       const payable = {
         id: `pay-${state.payables.length + 1}`,
@@ -918,8 +828,8 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
         expenseDescription: payload.description,
         categoryId: category.id,
         categoryName: category.name,
-        supplierId: supplier.id,
-        supplierName: supplier.legalName,
+        supplierId: payload.supplierId ?? null,
+        supplierName,
         installmentNumber: 1,
         installmentCount: 1,
         originalAmount: payload.amount,
@@ -941,8 +851,8 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
         id: expenseId,
         categoryId: category.id,
         categoryName: category.name,
-        supplierId: supplier.id,
-        supplierName: supplier.legalName,
+        supplierId: payload.supplierId ?? null,
+        supplierName,
         description: payload.description,
         amount: payload.amount,
         totalAmount: payload.amount,
@@ -968,6 +878,98 @@ export async function installMockApi(page: Page, state: MockApiState = createIni
     }
     if (path === "/api/v1/finance/expense-categories" && method === "GET") {
       return json([{ id: "cat-1", name: "Utilidades", description: null, active: true, createdAt: "2026-11-01T10:00:00Z", updatedAt: null }]);
+    }
+
+    // Reminders & WhatsApp & Reports
+    if (path === "/api/v1/reminders/config" && method === "GET") {
+      return json({ whatsappConfigured: false, appBaseUrl: "http://localhost:3000" });
+    }
+    if (path === "/api/v1/reminders" && method === "GET") {
+      return json(pageOf([]));
+    }
+    if (path === "/api/v1/whatsapp/setup/status" && method === "GET") {
+      return json({
+        platformConfigured: false,
+        embeddedSignupEnabled: false,
+        companyConnected: false,
+        connectionStatus: "NOT_CONNECTED",
+        embeddedSignupAppId: null,
+        embeddedSignupConfigId: null,
+        graphApiVersion: "v24.0",
+        displayPhoneNumber: null,
+        verifiedName: null,
+        businessAccountId: null,
+        businessAccountName: null,
+        businessAccountStatus: null,
+        webhookSubscribed: false,
+        connectedAt: null,
+        lastVerifiedAt: null,
+        capabilities: {
+          textMessages: false,
+          pdfDocuments: false,
+          images: false,
+          approvedTemplates: false,
+          approvedTemplateCount: 0,
+        },
+      });
+    }
+    if (path === "/api/v1/whatsapp/integration" && method === "GET") {
+      return json({
+        status: "DISCONNECTED",
+        connected: false,
+        businessAccountId: null,
+        businessAccountName: null,
+        businessAccountStatus: null,
+        phoneNumberId: null,
+        displayPhoneNumber: null,
+        verifiedName: null,
+        webhookSubscribed: false,
+        connectedAt: null,
+        lastVerifiedAt: null,
+        updatedAt: null,
+        disconnectedAt: null,
+        lastError: null,
+        serverConfigured: false,
+        platformConfigured: false,
+        embeddedSignupEnabled: false,
+        embeddedSignupAppId: null,
+        embeddedSignupConfigId: null,
+        graphApiVersion: "v24.0",
+      });
+    }
+    if (path === "/api/v1/whatsapp/integration/verify" && method === "POST") {
+      return json({ message: "Conecte um número do WhatsApp Business antes de enviar mensagens." }, 422);
+    }
+    if (path === "/api/v1/admin/platform/whatsapp/status" && method === "GET") {
+      return json({
+        platformReady: false,
+        platformConfigured: false,
+        metaAppIdConfigured: false,
+        metaAppSecretConfigured: false,
+        embeddedSignupEnabled: false,
+        embeddedSignupConfigIdConfigured: false,
+        webhookConfigured: false,
+        webhookVerifyTokenConfigured: false,
+        tokenEncryptionConfigured: false,
+        tokenEncryptionStatus: "MISSING",
+        graphApiVersion: "v24.0",
+        webhookCallbackPath: "/api/v1/whatsapp/webhook",
+        connectedCompaniesCount: 0,
+        requirements: [],
+      });
+    }
+    if (path === "/api/v1/whatsapp/messages" && method === "GET") {
+      return json(pageOf([]));
+    }
+    if (path === "/api/v1/whatsapp/templates" && method === "GET") {
+      return json([]);
+    }
+    if (path === "/api/v1/reports/export" && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/csv",
+        body: "record_count\n0\n",
+      });
     }
 
     // Company self-service settings
@@ -1082,9 +1084,10 @@ export async function loginAsSystemAdmin(page: Page) {
 }
 
 export async function navigateViaMenu(page: Page, linkName: string) {
-  await page.getByRole("button", { name: "Abrir menu de navegação" }).click();
-  const drawer = page.getByRole("dialog", { name: "Navegação" });
-  await expect(drawer).toBeVisible();
-  await drawer.getByRole("link", { name: linkName, exact: true }).click();
-  await expect(drawer).toBeHidden();
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  await expect(nav).toBeVisible();
+  const link = nav.getByRole("link", { name: linkName, exact: true });
+  await link.click();
+  await expect(page.getByTestId("app-sidebar")).toBeVisible();
+  await expect(link).toHaveAttribute("aria-current", "page");
 }

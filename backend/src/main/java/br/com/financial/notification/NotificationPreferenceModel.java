@@ -34,6 +34,12 @@ public class NotificationPreferenceModel {
   @Column(name = "whatsapp_consent_at")
   private Instant whatsappConsentAt;
 
+  @Column(name = "last_inbound_whatsapp_at")
+  private Instant lastInboundWhatsappAt;
+
+  @Column(name = "whatsapp_opt_out_at")
+  private Instant whatsappOptOutAt;
+
   @Column(name = "updated_by")
   private UUID updatedBy;
 
@@ -98,6 +104,22 @@ public class NotificationPreferenceModel {
 
   public void setWhatsappConsentAt(Instant v) {
     whatsappConsentAt = v;
+  }
+
+  public Instant getLastInboundWhatsappAt() {
+    return lastInboundWhatsappAt;
+  }
+
+  public void setLastInboundWhatsappAt(Instant v) {
+    lastInboundWhatsappAt = v;
+  }
+
+  public Instant getWhatsappOptOutAt() {
+    return whatsappOptOutAt;
+  }
+
+  public void setWhatsappOptOutAt(Instant v) {
+    whatsappOptOutAt = v;
   }
 
   public UUID getUpdatedBy() {

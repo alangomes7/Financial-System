@@ -25,9 +25,10 @@ public interface ExpenseRepository extends JpaRepository<ExpenseModel, UUID> {
   @Query(
       """
       SELECT e FROM ExpenseModel e
+      LEFT JOIN e.supplier s
       WHERE e.companyId = :companyId
         AND (:categoryId IS NULL OR e.category.id = :categoryId)
-        AND (:supplierId IS NULL OR e.supplier.id = :supplierId)
+        AND (:supplierId IS NULL OR s.id = :supplierId)
         AND (:status IS NULL OR e.status = :status)
         AND (:recurring IS NULL OR e.recurring = :recurring)
         AND (:issueFrom IS NULL OR e.issueDate >= :issueFrom)
@@ -36,8 +37,9 @@ public interface ExpenseRepository extends JpaRepository<ExpenseModel, UUID> {
           :search IS NULL
           OR LOWER(e.description) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
           OR LOWER(e.category.name) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
-          OR LOWER(e.supplier.legalName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
-          OR (e.supplier.tradeName IS NOT NULL AND LOWER(e.supplier.tradeName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
+          OR (e.supplierName IS NOT NULL AND LOWER(e.supplierName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
+          OR (s IS NOT NULL AND LOWER(s.legalName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
+          OR (s IS NOT NULL AND s.tradeName IS NOT NULL AND LOWER(s.tradeName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
         )
       """)
   Page<ExpenseModel> searchExpenses(

@@ -1,6 +1,7 @@
 package br.com.financial.payment;
 
 import br.com.financial.sale.PaymentMethod;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -12,10 +13,10 @@ public record CashFlowSummaryResponse(
     String formulaDescription,
     LocalDate dateFrom,
     LocalDate dateTo,
-    BigDecimal totalInflows,
-    BigDecimal totalOutflows,
-    BigDecimal totalRefunds,
-    BigDecimal netCashMovement,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal totalInflows,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal totalOutflows,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal totalRefunds,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal netCashMovement,
     int postedTransactionCount,
     List<MethodCashFlowBreakdown> byMethod,
     List<CashAccountCashFlowBreakdown> byCashAccount,
@@ -23,19 +24,22 @@ public record CashFlowSummaryResponse(
 
   public record MethodCashFlowBreakdown(
       PaymentMethod method,
-      BigDecimal inflows,
-      BigDecimal outflows,
-      BigDecimal netCashMovement,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal inflows,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal outflows,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal netCashMovement,
       int transactionCount) {}
 
   public record CashAccountCashFlowBreakdown(
       UUID cashAccountId,
       String cashAccountName,
-      BigDecimal inflows,
-      BigDecimal outflows,
-      BigDecimal netCashMovement,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal inflows,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal outflows,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal netCashMovement,
       int transactionCount) {}
 
   public record DailyCashFlowPoint(
-      LocalDate date, BigDecimal inflows, BigDecimal outflows, BigDecimal netCashMovement) {}
+      LocalDate date,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal inflows,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal outflows,
+      @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal netCashMovement) {}
 }

@@ -16,14 +16,21 @@ test.describe("Dual Workspace & Tenant Role Isolation", () => {
     await expect(page.getByRole("heading", { name: "Empresas" })).toBeVisible();
     await expect(page.getByText("Empresa Exemplo", { exact: true })).toBeVisible();
 
-    // Open navigation drawer and verify only admin routes are shown
-    await page.getByRole("button", { name: "Abrir menu de navegação" }).click();
-    const drawer = page.getByRole("dialog", { name: "Navegação" });
-    await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole("link", { name: "Empresas", exact: true })).toBeVisible();
-    await expect(drawer.getByRole("link", { name: "Clientes" })).toBeHidden();
-    await page.keyboard.press("Escape");
-    await expect(drawer).toBeHidden();
+    // Verify persistent sidebar shows admin account once, logout once, and only admin routes
+    const sidebar = page.getByTestId("app-sidebar");
+    await expect(sidebar).toBeVisible();
+    const userAccount = page.getByTestId("sidebar-user-account");
+    await expect(userAccount).toHaveCount(1);
+    await expect(userAccount).toContainText("Admin Plataforma");
+    await expect(userAccount).toContainText("sysadmin@plataforma.com.br");
+    await expect(page.getByRole("button", { name: "Sair" })).toHaveCount(1);
+
+    const nav = sidebar.getByRole("navigation", { name: "Navegação principal" });
+    await expect(nav.getByRole("link", { name: "Empresas", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(nav.getByRole("link", { name: "Clientes" })).toBeHidden();
 
     // Create a new company
     await page.getByRole("button", { name: "Nova empresa" }).click();

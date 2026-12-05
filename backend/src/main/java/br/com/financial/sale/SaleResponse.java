@@ -10,6 +10,7 @@ public record SaleResponse(
     UUID customerId,
     String customerName,
     String customerCpf,
+    String customerPhone,
     LocalDate saleDate,
     SaleStatus persistedStatus,
     SaleStatus status,

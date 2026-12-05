@@ -1,5 +1,6 @@
 package br.com.financial.expense;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -16,9 +17,9 @@ public record AccountPayableResponse(
     String supplierName,
     int installmentNumber,
     int installmentCount,
-    BigDecimal originalAmount,
-    BigDecimal allocatedAmount,
-    BigDecimal outstandingAmount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal originalAmount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal allocatedAmount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal outstandingAmount,
     LocalDate dueDate,
     PayableStatus persistedStatus,
     PayableStatus status,

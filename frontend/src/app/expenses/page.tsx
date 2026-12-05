@@ -5,11 +5,9 @@ import Link from "next/link";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ProtectedRoute } from "@/components/protected-route";
-import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
 import { getBusinessToday } from "@/lib/dashboard";
-import { fetchSuppliers, Supplier } from "@/lib/suppliers";
 import {
   cancelExpense,
   createExpense,
@@ -115,7 +113,6 @@ export default function ExpensesPage() {
 
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [totalElements, setTotalElements] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [page, setPage] = useState(0);
@@ -131,7 +128,7 @@ export default function ExpensesPage() {
   // Create form state
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [categoryId, setCategoryId] = useState("");
-  const [supplierId, setSupplierId] = useState("");
+  const [supplierName, setSupplierName] = useState("");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [issueDate, setIssueDate] = useState("");
@@ -166,23 +163,18 @@ export default function ExpensesPage() {
     if (!token || !canManage) return;
     let cancelled = false;
 
-    Promise.all([
-      fetchExpenseCategories(token, true),
-      fetchSuppliers(token, { active: true, size: 100, sort: "legalName,asc" }),
-    ])
-      .then(([catList, supPage]) => {
+    fetchExpenseCategories(token, true)
+      .then((catList) => {
         if (cancelled) return;
         setCategories(catList);
-        setSuppliers(supPage.content);
         if (catList.length > 0) {
           setCategoryId((prev) => prev || catList[0].id);
         }
-        if (supPage.content.length > 0) {
-          setSupplierId((prev) => prev || supPage.content[0].id);
-        }
       })
-      .catch(() => {
-        // Handled by main load / form validation
+      .catch((error) => {
+        if (!cancelled) {
+          toast.error(extractAuthErrorMessage(error));
+        }
       });
 
     return () => {
@@ -247,8 +239,8 @@ export default function ExpensesPage() {
   const handleCreateExpense = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!token) return;
-    if (!categoryId || !supplierId) {
-      toast.error("Selecione a categoria e o fornecedor.");
+    if (!categoryId) {
+      toast.error("Selecione a categoria.");
       return;
     }
 
@@ -256,7 +248,7 @@ export default function ExpensesPage() {
     try {
       const created = await createExpense(token, {
         categoryId,
-        supplierId,
+        supplierName: supplierName.trim() || null,
         description: description.trim(),
         amount,
         issueDate,
@@ -267,6 +259,7 @@ export default function ExpensesPage() {
         notes: notes.trim() || null,
       });
       toast.success("Despesa registrada e conta(s) a pagar gerada(s).");
+      setSupplierName("");
       setDescription("");
       setAmount("");
       setNotes("");
@@ -416,7 +409,6 @@ export default function ExpensesPage() {
                 {showCreateForm ? "Fechar formulário" : "Nova despesa"}
               </button>
             )}
-            <UserNav />
           </div>
         </header>
 
@@ -471,22 +463,17 @@ export default function ExpensesPage() {
                       htmlFor="expense-supplier"
                       className="text-sm font-medium text-zinc-700"
                     >
-                      Fornecedor *
+                      Fornecedor / Favorecido (opcional)
                     </label>
-                    <select
+                    <input
                       id="expense-supplier"
-                      required
-                      value={supplierId}
-                      onChange={(e) => setSupplierId(e.target.value)}
+                      type="text"
+                      maxLength={200}
+                      value={supplierName}
+                      onChange={(e) => setSupplierName(e.target.value)}
+                      placeholder="Ex.: Energisa, Imobiliária Central (opcional)"
                       className={INPUT_CLASS}
-                    >
-                      <option value="">Selecione...</option>
-                      {suppliers.map((sup) => (
-                        <option key={sup.id} value={sup.id}>
-                          {sup.tradeName || sup.legalName}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
 
                   {showNewCategory && (
@@ -790,7 +777,7 @@ export default function ExpensesPage() {
                             )}
                           </td>
                           <td className="py-3 pr-3 text-zinc-700">{expense.categoryName}</td>
-                          <td className="py-3 pr-3 text-zinc-700">{expense.supplierName}</td>
+                          <td className="py-3 pr-3 text-zinc-700">{expense.supplierName || "—"}</td>
                           <td className="py-3 pr-3 text-zinc-600">{formatDate(expense.issueDate)}</td>
                           <td className="py-3 pr-3 text-zinc-600">{formatDate(expense.dueDate)}</td>
                           <td className="py-3 pr-3 text-right font-medium text-zinc-900">
@@ -859,7 +846,7 @@ export default function ExpensesPage() {
                       {selectedExpense.description}
                     </h2>
                     <p className="text-sm text-zinc-600">
-                      {selectedExpense.categoryName} · {selectedExpense.supplierName}
+                      {selectedExpense.categoryName} · {selectedExpense.supplierName || "—"}
                     </p>
                   </div>
                   <button

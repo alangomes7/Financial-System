@@ -1,5 +1,6 @@
 package br.com.financial.expense;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -13,10 +14,10 @@ public record ExpenseResponse(
     UUID supplierId,
     String supplierName,
     String description,
-    BigDecimal amount,
-    BigDecimal totalAmount,
-    BigDecimal allocatedAmount,
-    BigDecimal outstandingAmount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal amount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal totalAmount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal allocatedAmount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal outstandingAmount,
     LocalDate issueDate,
     LocalDate dueDate,
     boolean recurring,

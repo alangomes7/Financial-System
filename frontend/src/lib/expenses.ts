@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "./api";
+import { authorizedFetch, getApiBaseUrl } from "./api";
 import { ApiErrorPayload, AuthError } from "./auth";
 import { PageResponse } from "./products";
 import { PaymentMethod, PaymentStatus } from "./sales";
@@ -62,8 +62,8 @@ export interface AccountPayable {
   expenseDescription: string;
   categoryId: string;
   categoryName: string;
-  supplierId: string;
-  supplierName: string;
+  supplierId: string | null;
+  supplierName: string | null;
   installmentNumber: number;
   installmentCount: number;
   originalAmount: string;
@@ -85,8 +85,8 @@ export interface Expense {
   id: string;
   categoryId: string;
   categoryName: string;
-  supplierId: string;
-  supplierName: string;
+  supplierId: string | null;
+  supplierName: string | null;
   description: string;
   amount: string;
   totalAmount: string;
@@ -110,7 +110,8 @@ export interface Expense {
 
 export interface ExpenseCreatePayload {
   categoryId: string;
-  supplierId: string;
+  supplierId?: string | null;
+  supplierName?: string | null;
   description: string;
   amount: string;
   issueDate: string;
@@ -194,7 +195,7 @@ export async function fetchExpenseCategories(
     query.set("active", String(active));
   }
   const suffix = query.toString() ? `?${query.toString()}` : "";
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/expense-categories${suffix}`,
     {
       method: "GET",
@@ -212,7 +213,7 @@ export async function createExpenseCategory(
   token: string,
   payload: ExpenseCategoryPayload,
 ): Promise<ExpenseCategory> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/expense-categories`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/expense-categories`, {
     method: "POST",
     headers: authHeaders(token),
     body: JSON.stringify(payload),
@@ -257,7 +258,7 @@ export async function fetchExpenses(
   query.set("size", String(params.size ?? 20));
   query.set("sort", params.sort ?? "issueDate,desc");
 
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/expenses?${query.toString()}`,
     {
       method: "GET",
@@ -272,7 +273,7 @@ export async function fetchExpenses(
 }
 
 export async function fetchExpenseById(token: string, id: string): Promise<Expense> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/expenses/${id}`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/expenses/${id}`, {
     method: "GET",
     headers: authHeaders(token, false),
     cache: "no-store",
@@ -287,7 +288,7 @@ export async function createExpense(
   token: string,
   payload: ExpenseCreatePayload,
 ): Promise<Expense> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/expenses`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/expenses`, {
     method: "POST",
     headers: authHeaders(token),
     body: JSON.stringify(payload),
@@ -303,7 +304,7 @@ export async function cancelExpense(
   id: string,
   reason: string,
 ): Promise<Expense> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/expenses/${id}/cancel`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/expenses/${id}/cancel`, {
     method: "POST",
     headers: authHeaders(token),
     body: JSON.stringify({ reason }),
@@ -326,7 +327,7 @@ export async function uploadExpenseAttachment(
   const formData = new FormData();
   formData.append("file", file);
 
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/expenses/${expenseId}/attachments`,
     {
       method: "POST",
@@ -345,7 +346,7 @@ export async function downloadExpenseAttachment(
   expenseId: string,
   attachmentId: string,
 ): Promise<Blob> {
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/expenses/${expenseId}/attachments/${attachmentId}/download`,
     {
       method: "GET",
@@ -364,7 +365,7 @@ export async function deleteExpenseAttachment(
   expenseId: string,
   attachmentId: string,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/expenses/${expenseId}/attachments/${attachmentId}`,
     {
       method: "DELETE",
@@ -410,7 +411,7 @@ export async function fetchPayables(
   query.set("size", String(params.size ?? 20));
   query.set("sort", params.sort ?? "dueDate,asc");
 
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/payables?${query.toString()}`,
     {
       method: "GET",
@@ -428,7 +429,7 @@ export async function fetchPayableById(
   token: string,
   id: string,
 ): Promise<AccountPayable> {
-  const response = await fetch(`${getApiBaseUrl()}/finance/payables/${id}`, {
+  const response = await authorizedFetch(`${getApiBaseUrl()}/finance/payables/${id}`, {
     method: "GET",
     headers: authHeaders(token, false),
     cache: "no-store",
@@ -444,7 +445,7 @@ export async function recordPayablePayment(
   payableId: string,
   payload: PayablePaymentPayload,
 ): Promise<AccountPayable> {
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/payables/${payableId}/payments`,
     {
       method: "POST",
@@ -463,7 +464,7 @@ export async function cancelPayable(
   payableId: string,
   reason: string,
 ): Promise<AccountPayable> {
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${getApiBaseUrl()}/finance/payables/${payableId}/cancel`,
     {
       method: "POST",

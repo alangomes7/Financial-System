@@ -3,6 +3,7 @@ package br.com.financial.notification;
 import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.CreationTimestamp;
 
 @Entity
 @Table(name = "reminder_rules")
@@ -31,7 +32,8 @@ public class ReminderRuleModel {
   @Column(nullable = false)
   private boolean enabled = true;
 
-  @Column(name = "created_at", nullable = false)
+  @CreationTimestamp
+  @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 
   public UUID getId() {

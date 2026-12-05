@@ -234,10 +234,10 @@ public class SaleService {
       item.setCompanyId(companyId);
       item.setSale(savedSale);
       item.setProduct(prepared.product());
-      item.setKind(prepared.product().getKind());
-      item.setCode(prepared.product().getCode());
-      item.setDescription(prepared.product().getDescription());
-      item.setUnit(prepared.product().getUnit());
+      item.setKind(ProductKind.PRODUCT);
+      item.setCode(null);
+      item.setDescription(prepared.product().getName());
+      item.setUnit(null);
       item.setQuantity(prepared.quantity());
       item.setUnitPrice(prepared.unitPrice());
       item.setGrossAmount(prepared.grossAmount());
@@ -303,6 +303,117 @@ public class SaleService {
     return toSaleResponse(companyId, sale, businessToday());
   }
 
+  @Transactional
+  public SaleResponse adjustInstallments(
+      UUID companyId, UUID saleId, InstallmentAdjustmentRequest request, UUID actorId) {
+    SaleModel sale =
+        saleRepository
+            .findByIdAndCompanyIdForUpdate(saleId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Sale not found with ID: " + saleId));
+    if (sale.getStatus() == SaleStatus.CANCELLED
+        || sale.getStatus() == SaleStatus.REFUNDED
+        || sale.getStatus() == SaleStatus.PAID) {
+      throw new BusinessRuleException("Installments cannot be changed for this sale status.");
+    }
+
+    Map<Integer, BigDecimal> requestedBalances = new HashMap<>();
+    for (InstallmentBalanceAdjustment installment : request.installments()) {
+      if (requestedBalances.put(
+              installment.installmentNumber(), scaleMoney(installment.outstandingAmount()))
+          != null) {
+        throw new BusinessRuleException("An installment number may only be provided once.");
+      }
+    }
+
+    List<SaleInstallmentScheduleModel> schedules =
+        scheduleRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(companyId, saleId);
+    if (sale.getStatus() == SaleStatus.DRAFT) {
+      if (requestedBalances.size() != schedules.size()) {
+        throw new BusinessRuleException("Provide an amount for every planned installment.");
+      }
+      BigDecimal requestedTotal = ZERO_MONEY;
+      for (SaleInstallmentScheduleModel schedule : schedules) {
+        BigDecimal amount = requestedBalances.get(schedule.getInstallmentNumber());
+        if (amount == null || amount.compareTo(ZERO_MONEY) <= 0) {
+          throw new BusinessRuleException("Every planned installment must have a positive amount.");
+        }
+        schedule.setAmount(amount);
+        requestedTotal = requestedTotal.add(amount);
+      }
+      if (requestedTotal.compareTo(sale.getTotalAmount()) != 0) {
+        throw new BusinessRuleException("Installment amounts must equal the original sale total.");
+      }
+      scheduleRepository.saveAll(schedules);
+    } else {
+      List<AccountReceivableModel> receivables =
+          receivableRepository.findByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+              companyId, saleId);
+      List<AccountReceivableModel> adjustable =
+          receivables.stream()
+              .filter(
+                  r ->
+                      r.getStatus() == ReceivableStatus.OPEN
+                          || r.getStatus() == ReceivableStatus.PARTIALLY_PAID)
+              .toList();
+      if (adjustable.isEmpty() || requestedBalances.size() != adjustable.size()) {
+        throw new BusinessRuleException(
+            "Provide new outstanding amounts for every unpaid installment.");
+      }
+      BigDecimal requestedTotal = ZERO_MONEY;
+      BigDecimal currentOutstanding = ZERO_MONEY;
+      for (AccountReceivableModel receivable : adjustable) {
+        BigDecimal amount = requestedBalances.get(receivable.getInstallmentNumber());
+        if (amount == null || amount.compareTo(ZERO_MONEY) <= 0) {
+          throw new BusinessRuleException(
+              "Each unpaid installment must retain a positive balance.");
+        }
+        requestedTotal = requestedTotal.add(amount);
+        currentOutstanding = currentOutstanding.add(receivable.getOutstandingAmount());
+      }
+      if (requestedTotal.compareTo(currentOutstanding) != 0) {
+        throw new BusinessRuleException(
+            "Adjusted installments must equal the current sale balance of "
+                + currentOutstanding
+                + ".");
+      }
+
+      Map<Integer, SaleInstallmentScheduleModel> schedulesByNumber =
+          schedules.stream()
+              .collect(
+                  Collectors.toMap(
+                      SaleInstallmentScheduleModel::getInstallmentNumber, schedule -> schedule));
+      for (AccountReceivableModel receivable : adjustable) {
+        BigDecimal remaining = requestedBalances.get(receivable.getInstallmentNumber());
+        BigDecimal revisedAmount = receivable.getAllocatedAmount().add(remaining);
+        receivable.setOriginalAmount(revisedAmount);
+        receivable.setOutstandingAmount(remaining);
+        receivable.setStatus(
+            receivable.getAllocatedAmount().compareTo(ZERO_MONEY) > 0
+                ? ReceivableStatus.PARTIALLY_PAID
+                : ReceivableStatus.OPEN);
+        receivable.setUpdatedBy(actorId);
+        receivableRepository.save(receivable);
+
+        SaleInstallmentScheduleModel schedule =
+            schedulesByNumber.get(receivable.getInstallmentNumber());
+        if (schedule == null) {
+          throw new BusinessRuleException("Sale installment schedule is inconsistent.");
+        }
+        schedule.setAmount(revisedAmount);
+        scheduleRepository.save(schedule);
+      }
+    }
+
+    auditService.record(
+        companyId,
+        actorId,
+        AccountType.COMPANY,
+        AuditAction.SALE_INSTALLMENTS_ADJUSTED,
+        "SALE",
+        saleId);
+    return toSaleResponse(companyId, sale, businessToday());
+  }
+
   private void confirmDraftSaleInternal(
       UUID companyId,
       SaleModel sale,
@@ -327,7 +438,7 @@ public class SaleService {
                   () -> new ResourceNotFoundException("Product not found with ID: " + productId));
       if (!lockedProduct.isActive()) {
         throw new BusinessRuleException(
-            "Cannot confirm sale with inactive product: " + lockedProduct.getDescription());
+            "Cannot confirm sale with inactive product: " + lockedProduct.getName());
       }
       BigDecimal requiredQty = requiredProductQuantities.get(productId);
       BigDecimal available =
@@ -337,7 +448,7 @@ public class SaleService {
       if (available.compareTo(requiredQty) < 0) {
         throw new BusinessRuleException(
             "Insufficient stock for product '"
-                + lockedProduct.getDescription()
+                + lockedProduct.getName()
                 + "': available "
                 + available.toPlainString()
                 + ", required "
@@ -469,13 +580,13 @@ public class SaleService {
         lockedProduct.setQuantityOnHand(lockedProduct.getQuantityOnHand().add(restoreQty));
         productRepository.save(lockedProduct);
 
+        String movementReason = "Sale cancelled " + sale.getId() + ": " + reason;
+        if (movementReason.length() > 500) {
+          movementReason = movementReason.substring(0, 500);
+        }
         InventoryMovementModel movement =
             movementRepository.save(
-                new InventoryMovementModel(
-                    lockedProduct,
-                    restoreQty,
-                    "Sale cancelled " + sale.getId() + ": " + reason,
-                    actorId));
+                new InventoryMovementModel(lockedProduct, restoreQty, movementReason, actorId));
         auditService.record(
             companyId,
             actorId,
@@ -656,19 +767,24 @@ public class SaleService {
   @Transactional
   public AccountReceivableResponse cancelReceivable(
       UUID companyId, UUID receivableId, ReasonRequest request, UUID actorId) {
+    UUID saleId =
+        receivableRepository
+            .findWithSaleAndCustomerByIdAndCompanyId(receivableId, companyId)
+            .orElseThrow(
+                () ->
+                    new ResourceNotFoundException("Receivable not found with ID: " + receivableId))
+            .getSale()
+            .getId();
+    SaleModel sale =
+        saleRepository
+            .findByIdAndCompanyIdForUpdate(saleId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Sale not found with ID: " + saleId));
     AccountReceivableModel receivable =
         receivableRepository
             .findByIdAndCompanyIdForUpdate(receivableId, companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException("Receivable not found with ID: " + receivableId));
-    SaleModel sale =
-        saleRepository
-            .findByIdAndCompanyIdForUpdate(receivable.getSale().getId(), companyId)
-            .orElseThrow(
-                () ->
-                    new ResourceNotFoundException(
-                        "Sale not found with ID: " + receivable.getSale().getId()));
 
     if (receivable.getStatus() == ReceivableStatus.PAID
         || receivable.getStatus() == ReceivableStatus.CANCELLED
@@ -708,19 +824,24 @@ public class SaleService {
   @Transactional
   public AccountReceivableResponse writeOffReceivable(
       UUID companyId, UUID receivableId, ReasonRequest request, UUID actorId) {
+    UUID saleId =
+        receivableRepository
+            .findWithSaleAndCustomerByIdAndCompanyId(receivableId, companyId)
+            .orElseThrow(
+                () ->
+                    new ResourceNotFoundException("Receivable not found with ID: " + receivableId))
+            .getSale()
+            .getId();
+    SaleModel sale =
+        saleRepository
+            .findByIdAndCompanyIdForUpdate(saleId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Sale not found with ID: " + saleId));
     AccountReceivableModel receivable =
         receivableRepository
             .findByIdAndCompanyIdForUpdate(receivableId, companyId)
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException("Receivable not found with ID: " + receivableId));
-    SaleModel sale =
-        saleRepository
-            .findByIdAndCompanyIdForUpdate(receivable.getSale().getId(), companyId)
-            .orElseThrow(
-                () ->
-                    new ResourceNotFoundException(
-                        "Sale not found with ID: " + receivable.getSale().getId()));
 
     if (receivable.getStatus() != ReceivableStatus.OPEN
         && receivable.getStatus() != ReceivableStatus.PARTIALLY_PAID) {
@@ -861,7 +982,7 @@ public class SaleService {
                           "Product not found with ID: " + itemReq.productId()));
       if (!product.isActive()) {
         throw new BusinessRuleException(
-            "Cannot include inactive item in sale: " + product.getDescription());
+            "Cannot include inactive item in sale: " + product.getName());
       }
 
       BigDecimal quantity = itemReq.quantity().setScale(4, RoundingMode.HALF_UP);
@@ -869,11 +990,10 @@ public class SaleService {
         throw new BusinessRuleException("Item quantity must be greater than zero.");
       }
 
-      BigDecimal unitPrice =
-          itemReq.unitPrice() != null ? itemReq.unitPrice() : product.getUnitPrice();
+      BigDecimal unitPrice = itemReq.unitPrice() != null ? itemReq.unitPrice() : product.getPrice();
       if (unitPrice == null) {
         throw new BusinessRuleException(
-            "Unit price is required for item '" + product.getDescription() + "'.");
+            "Unit price is required for item '" + product.getName() + "'.");
       }
       unitPrice = unitPrice.setScale(4, RoundingMode.HALF_UP);
       if (unitPrice.compareTo(BigDecimal.ZERO) < 0) {
@@ -892,21 +1012,19 @@ public class SaleService {
       }
       BigDecimal netAmount = grossAmount.subtract(discount);
 
-      if (product.getKind() == ProductKind.PRODUCT) {
-        BigDecimal cumulativeQty =
-            productTotalsInRequest.merge(product.getId(), quantity, BigDecimal::add);
-        BigDecimal available =
-            product.getQuantityOnHand() == null ? BigDecimal.ZERO : product.getQuantityOnHand();
-        if (available.compareTo(cumulativeQty) < 0) {
-          throw new BusinessRuleException(
-              "Insufficient stock for product '"
-                  + product.getDescription()
-                  + "': available "
-                  + available.toPlainString()
-                  + ", requested "
-                  + cumulativeQty.toPlainString()
-                  + ".");
-        }
+      BigDecimal cumulativeQty =
+          productTotalsInRequest.merge(product.getId(), quantity, BigDecimal::add);
+      BigDecimal available =
+          product.getQuantityOnHand() == null ? BigDecimal.ZERO : product.getQuantityOnHand();
+      if (available.compareTo(cumulativeQty) < 0) {
+        throw new BusinessRuleException(
+            "Insufficient stock for product '"
+                + product.getName()
+                + "': available "
+                + available.toPlainString()
+                + ", requested "
+                + cumulativeQty.toPlainString()
+                + ".");
       }
 
       prepared.add(
@@ -1075,6 +1193,7 @@ public class SaleService {
         sale.getCustomer().getId(),
         sale.getCustomer().getColaborador(),
         sale.getCustomer().getCpf(),
+        sale.getCustomer().getNumeroContato(),
         sale.getSaleDate(),
         sale.getStatus(),
         effectiveStatus,
@@ -1157,6 +1276,7 @@ public class SaleService {
         receivable.getCustomer().getId(),
         receivable.getCustomer().getColaborador(),
         receivable.getCustomer().getCpf(),
+        receivable.getCustomer().getNumeroContato(),
         receivable.getInstallmentNumber(),
         receivable.getInstallmentCount(),
         decimalMoney(receivable.getOriginalAmount()),

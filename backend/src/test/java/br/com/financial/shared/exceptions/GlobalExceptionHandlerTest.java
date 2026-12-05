@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 class GlobalExceptionHandlerTest {
@@ -78,6 +79,14 @@ class GlobalExceptionHandlerTest {
     public void triggerRateLimit() {
       throw new RateLimitExceededException(30);
     }
+
+    @GetMapping("/illegal-argument")
+    public void triggerIllegalArgument() {
+      throw new IllegalArgumentException("from must not be after to");
+    }
+
+    @GetMapping("/type-mismatch")
+    public void triggerTypeMismatch(@RequestParam UUID id) {}
 
     @GetMapping("/unhandled")
     public void triggerUnhandled() {
@@ -172,5 +181,29 @@ class GlobalExceptionHandlerTest {
         .andExpect(jsonPath("$.error", is("Internal Server Error")))
         .andExpect(jsonPath("$.message", containsString("unexpected internal server error")))
         .andExpect(jsonPath("$.path", is("/test/exceptions/unhandled")));
+  }
+
+  @Test
+  void handlesIllegalArgumentMalformedJsonAndTypeMismatchWithBadRequest() throws Exception {
+    mockMvc
+        .perform(get("/test/exceptions/illegal-argument"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.status", is(400)))
+        .andExpect(jsonPath("$.message", is("from must not be after to")));
+
+    mockMvc
+        .perform(
+            post("/test/exceptions/validation")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"valid\",\"id\":\"not-a-uuid\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.status", is(400)))
+        .andExpect(jsonPath("$.message", is("Malformed request payload or invalid field format")));
+
+    mockMvc
+        .perform(get("/test/exceptions/type-mismatch").param("id", "bad-uuid"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.status", is(400)))
+        .andExpect(jsonPath("$.message", is("Invalid value for parameter: id")));
   }
 }

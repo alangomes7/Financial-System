@@ -1,6 +1,8 @@
 package br.com.financial.notification;
 
+import br.com.financial.customer.CustomerModel;
 import br.com.financial.sale.AccountReceivableModel;
+import br.com.financial.sale.SaleModel;
 import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
@@ -18,7 +20,15 @@ public class ReminderModel {
   private UUID companyId;
 
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "receivable_id", nullable = false)
+  @JoinColumn(name = "customer_id", nullable = false)
+  private CustomerModel customer;
+
+  @ManyToOne(fetch = FetchType.LAZY, optional = false)
+  @JoinColumn(name = "sale_id", nullable = false)
+  private SaleModel sale;
+
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "receivable_id")
   private AccountReceivableModel receivable;
 
   @ManyToOne(fetch = FetchType.LAZY)
@@ -29,8 +39,17 @@ public class ReminderModel {
   @Column(nullable = false)
   private NotificationChannel channel;
 
+  @Column(name = "recipient_phone", length = 30)
+  private String recipientPhone;
+
+  @Column(name = "message_content", columnDefinition = "TEXT")
+  private String messageContent;
+
   @Column(name = "scheduled_at", nullable = false)
   private Instant scheduledAt;
+
+  @Column(name = "sent_at")
+  private Instant sentAt;
 
   @Enumerated(EnumType.STRING)
   @Column(nullable = false)
@@ -74,6 +93,22 @@ public class ReminderModel {
     this.companyId = companyId;
   }
 
+  public CustomerModel getCustomer() {
+    return customer;
+  }
+
+  public void setCustomer(CustomerModel customer) {
+    this.customer = customer;
+  }
+
+  public SaleModel getSale() {
+    return sale;
+  }
+
+  public void setSale(SaleModel sale) {
+    this.sale = sale;
+  }
+
   public AccountReceivableModel getReceivable() {
     return receivable;
   }
@@ -98,12 +133,36 @@ public class ReminderModel {
     channel = v;
   }
 
+  public String getRecipientPhone() {
+    return recipientPhone;
+  }
+
+  public void setRecipientPhone(String recipientPhone) {
+    this.recipientPhone = recipientPhone;
+  }
+
+  public String getMessageContent() {
+    return messageContent;
+  }
+
+  public void setMessageContent(String messageContent) {
+    this.messageContent = messageContent;
+  }
+
   public Instant getScheduledAt() {
     return scheduledAt;
   }
 
   public void setScheduledAt(Instant v) {
     scheduledAt = v;
+  }
+
+  public Instant getSentAt() {
+    return sentAt;
+  }
+
+  public void setSentAt(Instant sentAt) {
+    this.sentAt = sentAt;
   }
 
   public ReminderStatus getStatus() {

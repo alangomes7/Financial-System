@@ -43,7 +43,10 @@ public class SecurityConfig {
                         "/api/v1/auth/company/login",
                         "/api/v1/auth/admin/login",
                         "/api/v1/auth/refresh",
-                        "/api/v1/auth/logout")
+                        "/api/v1/auth/logout",
+                        "/api/v1/webhooks/whatsapp",
+                        "/api/v1/whatsapp/webhook",
+                        "/api/whatsapp/webhook")
                     .permitAll()
                     .requestMatchers("/api/v1/admin/**")
                     .hasRole("SYSTEM_ADMINISTRATOR")
@@ -51,13 +54,14 @@ public class SecurityConfig {
                         "/api/v1/company",
                         "/api/v1/company/**",
                         "/api/v1/customers/**",
-                        "/api/v1/suppliers/**",
                         "/api/v1/products/**",
                         "/api/v1/fiscal/**",
                         "/api/v1/sales/**",
                         "/api/v1/finance/**",
                         "/api/v1/notifications/**",
-                        "/api/v1/payroll/**",
+                        "/api/v1/reminders/**",
+                        "/api/v1/whatsapp/**",
+                        "/api/whatsapp/**",
                         "/api/v1/reports/**")
                     .hasRole("COMPANY")
                     .anyRequest()

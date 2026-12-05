@@ -1,6 +1,6 @@
 # ADR 0001: Use a modular monolith
 
-- Status: Accepted
+- Status: Accepted (Single-company context superseded by [ADR 0007](0007-two-account-model-and-tenant-isolation.md))
 - Date: 2026-11-09
 
 ## Context

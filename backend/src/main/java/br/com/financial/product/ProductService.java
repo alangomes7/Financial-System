@@ -33,9 +33,9 @@ public class ProductService {
 
   @Transactional(readOnly = true)
   public Page<ProductResponse> getProducts(
-      UUID companyId, String search, ProductKind kind, Boolean active, Pageable pageable) {
+      UUID companyId, String search, Boolean active, Pageable pageable) {
     return productRepository
-        .searchProducts(companyId, normalizeOptional(search), kind, active, pageable)
+        .searchProducts(companyId, normalizeOptional(search), active, pageable)
         .map(this::toResponse);
   }
 
@@ -46,24 +46,15 @@ public class ProductService {
 
   @Transactional
   public ProductResponse createProduct(UUID companyId, ProductRequest request, UUID actorId) {
-    validateTypeSpecificFields(request);
-    validateCodeUniqueness(companyId, request.code(), null);
     ProductModel product = new ProductModel();
     product.setCompanyId(companyId);
     applyRequest(product, request);
     product.setActive(true);
 
-    if (request.kind() == ProductKind.PRODUCT) {
-      BigDecimal initialQuantity =
-          request.quantity() == null ? BigDecimal.ZERO : request.quantity();
-      product.setQuantityOnHand(initialQuantity);
-    } else {
-      product.setQuantityOnHand(null);
-    }
+    product.setQuantityOnHand(request.quantity());
 
     ProductModel savedProduct = productRepository.save(product);
-    if (savedProduct.getKind() == ProductKind.PRODUCT
-        && savedProduct.getQuantityOnHand().signum() > 0) {
+    if (savedProduct.getQuantityOnHand().signum() > 0) {
       InventoryMovementModel initialMovement =
           movementRepository.save(
               new InventoryMovementModel(
@@ -89,21 +80,27 @@ public class ProductService {
   @Transactional
   public ProductResponse updateProduct(
       UUID companyId, UUID id, ProductRequest request, UUID actorId) {
-    validateTypeSpecificFields(request);
-    ProductModel product = findProduct(companyId, id);
-    validateCodeUniqueness(companyId, request.code(), id);
-    if (request.quantity() != null
-        && (product.getKind() != ProductKind.PRODUCT
-            || request.quantity().compareTo(product.getQuantityOnHand()) != 0)) {
-      throw new BusinessRuleException(
-          "Stock quantity must be changed through an inventory movement.");
-    }
-    if (product.getKind() != request.kind()) {
-      throw new BusinessRuleException("An item's type cannot be changed after creation.");
-    }
-
+    ProductModel product =
+        productRepository
+            .findByIdAndCompanyIdForUpdate(id, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Product not found with ID: " + id));
+    BigDecimal previousQuantity = product.getQuantityOnHand();
     applyRequest(product, request);
     ProductModel updatedProduct = productRepository.save(product);
+    BigDecimal quantityDelta = updatedProduct.getQuantityOnHand().subtract(previousQuantity);
+    if (quantityDelta.signum() != 0) {
+      InventoryMovementModel movement =
+          movementRepository.save(
+              new InventoryMovementModel(
+                  updatedProduct, quantityDelta, "Manual stock adjustment", actorId));
+      auditService.record(
+          companyId,
+          actorId,
+          AccountType.COMPANY,
+          AuditAction.INVENTORY_MOVEMENT_CREATED,
+          "INVENTORY_MOVEMENT",
+          movement.getId());
+    }
     auditService.record(
         companyId,
         actorId,
@@ -133,7 +130,6 @@ public class ProductService {
   public Page<InventoryMovementResponse> getMovements(
       UUID companyId, UUID productId, Pageable pageable) {
     ProductModel product = findProduct(companyId, productId);
-    requirePhysicalProduct(product);
     return movementRepository
         .findByCompanyIdAndProductId(companyId, productId, pageable)
         .map(this::toMovementResponse);
@@ -147,7 +143,6 @@ public class ProductService {
             .findByIdAndCompanyIdForUpdate(productId, companyId)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Product not found with ID: " + productId));
-    requirePhysicalProduct(product);
 
     BigDecimal delta = request.quantityDelta();
     if (delta.signum() == 0) {
@@ -177,25 +172,25 @@ public class ProductService {
   public java.util.List<InvoiceLineItemResponse> importInvoiceLines(
       UUID companyId, InvoiceLineBatchImportRequest request, UUID actorId) {
     java.util.List<InvoiceLineItemResponse> imported = new java.util.ArrayList<>();
-    for (ProductRequest itemRequest : request.items()) {
+    for (InvoiceLineImportItemRequest itemRequest : request.items()) {
       validateUnit(itemRequest.unit());
       validateInvoiceLineFields(itemRequest);
-      validateCodeUniqueness(companyId, itemRequest.code(), null);
       ProductModel product = new ProductModel();
       product.setCompanyId(companyId);
-      applyRequest(product, itemRequest);
+      String trimmedDescription = itemRequest.description().trim();
+      product.setName(
+          trimmedDescription.length() > 200
+              ? trimmedDescription.substring(0, 200)
+              : trimmedDescription);
+      product.setQuantityOnHand(
+          itemRequest.kind() == ProductKind.PRODUCT && itemRequest.quantity() != null
+              ? itemRequest.quantity()
+              : BigDecimal.ZERO);
+      product.setPrice(itemRequest.unitPrice() == null ? BigDecimal.ZERO : itemRequest.unitPrice());
       product.setActive(true);
 
-      if (itemRequest.kind() == ProductKind.PRODUCT) {
-        BigDecimal initialQuantity =
-            itemRequest.quantity() == null ? BigDecimal.ZERO : itemRequest.quantity();
-        product.setQuantityOnHand(initialQuantity);
-      } else {
-        product.setQuantityOnHand(null);
-      }
-
       ProductModel savedProduct = productRepository.save(product);
-      if (savedProduct.getKind() == ProductKind.PRODUCT
+      if (itemRequest.kind() == ProductKind.PRODUCT
           && savedProduct.getQuantityOnHand().signum() > 0) {
         InventoryMovementModel initialMovement =
             movementRepository.save(
@@ -269,35 +264,6 @@ public class ProductService {
         .orElseThrow(() -> new ResourceNotFoundException("Product not found with ID: " + id));
   }
 
-  private void requirePhysicalProduct(ProductModel product) {
-    if (product.getKind() != ProductKind.PRODUCT) {
-      throw new BusinessRuleException("Inventory movements are only available for products.");
-    }
-  }
-
-  private void validateTypeSpecificFields(ProductRequest request) {
-    String unit = normalizeOptional(request.unit());
-    if (unit != null && !ProductUnit.isSupported(unit)) {
-      throw new BusinessRuleException(
-          "Unsupported unit. Use one of: " + ProductUnit.supportedCodes());
-    }
-    if (request.kind() == ProductKind.PRODUCT
-        && (request.issqnBase() != null || request.issqnValue() != null)) {
-      throw new BusinessRuleException("ISSQN fields are only available for services.");
-    }
-    if (request.kind() == ProductKind.SERVICE
-        && (request.quantity() != null
-            || request.ncm() != null
-            || request.cstCsosn() != null
-            || request.cfop() != null
-            || request.icmsBase() != null
-            || request.icmsValue() != null
-            || request.ipiValue() != null)) {
-      throw new BusinessRuleException(
-          "Inventory and product tax fields are only available for products.");
-    }
-  }
-
   private void validateUnit(String value) {
     String unit = normalizeOptional(value);
     if (unit != null && !ProductUnit.isSupported(unit)) {
@@ -306,22 +272,7 @@ public class ProductService {
     }
   }
 
-  private void validateCodeUniqueness(UUID companyId, String code, UUID currentId) {
-    String normalizedCode = normalizeOptional(code);
-    if (normalizedCode == null) {
-      return;
-    }
-    boolean alreadyExists =
-        currentId == null
-            ? productRepository.existsByCompanyIdAndCodeIgnoreCase(companyId, normalizedCode)
-            : productRepository.existsByCompanyIdAndCodeIgnoreCaseAndIdNot(
-                companyId, normalizedCode, currentId);
-    if (alreadyExists) {
-      throw new BusinessRuleException("Product or service code already exists.");
-    }
-  }
-
-  private void validateInvoiceLineFields(ProductRequest request) {
+  private void validateInvoiceLineFields(InvoiceLineImportItemRequest request) {
     if (request.kind() == ProductKind.PRODUCT
         && (request.issqnBase() != null || request.issqnValue() != null)) {
       throw new BusinessRuleException("ISSQN fields are only available for services.");
@@ -338,22 +289,9 @@ public class ProductService {
   }
 
   private void applyRequest(ProductModel product, ProductRequest request) {
-    product.setKind(request.kind());
-    product.setCode(normalizeOptional(request.code()));
-    product.setDescription(request.description());
-    product.setNcm(normalizeOptional(request.ncm()));
-    product.setCstCsosn(normalizeOptional(request.cstCsosn()));
-    product.setCfop(normalizeOptional(request.cfop()));
-    String unit = normalizeOptional(request.unit());
-    product.setUnit(unit == null ? null : unit.toUpperCase(java.util.Locale.ROOT));
-    product.setUnitPrice(request.unitPrice());
-    product.setTotalPrice(request.totalPrice());
-    product.setDiscount(request.discount());
-    product.setIcmsBase(request.icmsBase());
-    product.setIcmsValue(request.icmsValue());
-    product.setIpiValue(request.ipiValue());
-    product.setIssqnBase(request.issqnBase());
-    product.setIssqnValue(request.issqnValue());
+    product.setName(request.name().trim());
+    product.setQuantityOnHand(request.quantity());
+    product.setPrice(request.price());
   }
 
   private String normalizeOptional(String value) {
@@ -363,22 +301,9 @@ public class ProductService {
   private ProductResponse toResponse(ProductModel model) {
     return new ProductResponse(
         model.getId(),
-        model.getKind(),
-        model.getCode(),
-        model.getDescription(),
-        model.getNcm(),
-        model.getCstCsosn(),
-        model.getCfop(),
-        model.getUnit(),
+        model.getName(),
         decimalString(model.getQuantityOnHand()),
-        decimalString(model.getUnitPrice()),
-        decimalString(model.getTotalPrice()),
-        decimalString(model.getDiscount()),
-        decimalString(model.getIcmsBase()),
-        decimalString(model.getIcmsValue()),
-        decimalString(model.getIpiValue()),
-        decimalString(model.getIssqnBase()),
-        decimalString(model.getIssqnValue()),
+        decimalString(model.getPrice()),
         model.isActive(),
         model.getCreatedAt(),
         model.getUpdatedAt());

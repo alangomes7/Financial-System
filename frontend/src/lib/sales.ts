@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "./api";
+import { authorizedFetch, getApiBaseUrl } from "./api";
 import { ApiErrorPayload, AuthError } from "./auth";
 import { PageResponse, ProductKind } from "./products";
 
@@ -82,6 +82,7 @@ export interface AccountReceivable {
   customerId: string;
   customerName: string;
   customerCpf: string;
+  customerPhone: string | null;
   installmentNumber: number;
   installmentCount: number;
   originalAmount: string;
@@ -105,6 +106,7 @@ export interface Sale {
   customerId: string;
   customerName: string;
   customerCpf: string;
+  customerPhone: string | null;
   saleDate: string;
   persistedStatus: SaleStatus;
   status: SaleStatus;
@@ -138,6 +140,11 @@ export interface InstallmentRequest {
   amount?: string | null;
 }
 
+export interface InstallmentBalanceAdjustment {
+  installmentNumber: number;
+  outstandingAmount: string;
+}
+
 export interface SaleRequest {
   customerId: string;
   saleDate?: string | null;
@@ -158,6 +165,26 @@ export interface SalePaymentRequest {
   paymentDate?: string | null;
   method: PaymentMethod;
   reference?: string | null;
+}
+
+export async function adjustSaleInstallments(
+  token: string,
+  saleId: string,
+  installments: InstallmentBalanceAdjustment[],
+  fetchFn: typeof fetch = fetch,
+  baseUrl: string = getApiBaseUrl(),
+): Promise<Sale> {
+  const response = await authorizedFetch(
+    `${baseUrl}/sales/${saleId}/installments`,
+    {
+      method: "PUT",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ installments }),
+    },
+    fetchFn,
+    baseUrl,
+  );
+  return handleResponse<Sale>(response, "Falha ao ajustar parcelas da venda");
 }
 
 export interface FetchSalesParams {
@@ -215,10 +242,15 @@ export async function fetchSales(
 
   const queryString = query.toString();
   const url = `${baseUrl}/sales${queryString ? `?${queryString}` : ""}`;
-  const response = await fetchFn(url, {
-    headers: authHeaders(token),
-    cache: "no-store",
-  });
+  const response = await authorizedFetch(
+    url,
+    {
+      headers: authHeaders(token),
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<PageResponse<Sale>>(response, "Falha ao listar vendas");
 }
 
@@ -228,10 +260,15 @@ export async function fetchSaleById(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Sale> {
-  const response = await fetchFn(`${baseUrl}/sales/${id}`, {
-    headers: authHeaders(token),
-    cache: "no-store",
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/sales/${id}`,
+    {
+      headers: authHeaders(token),
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Sale>(response, "Falha ao carregar venda");
 }
 
@@ -241,11 +278,16 @@ export async function createSale(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Sale> {
-  const response = await fetchFn(`${baseUrl}/sales`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/sales`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Sale>(response, "Falha ao registrar venda");
 }
 
@@ -255,10 +297,15 @@ export async function confirmSale(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Sale> {
-  const response = await fetchFn(`${baseUrl}/sales/${id}/confirm`, {
-    method: "POST",
-    headers: authHeaders(token),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/sales/${id}/confirm`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Sale>(response, "Falha ao confirmar venda");
 }
 
@@ -269,11 +316,16 @@ export async function cancelSale(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Sale> {
-  const response = await fetchFn(`${baseUrl}/sales/${id}/cancel`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ reason }),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/sales/${id}/cancel`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Sale>(response, "Falha ao cancelar venda");
 }
 
@@ -284,11 +336,16 @@ export async function recordSalePayment(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Sale> {
-  const response = await fetchFn(`${baseUrl}/sales/${saleId}/payments`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/sales/${saleId}/payments`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<Sale>(response, "Falha ao registrar recebimento na venda");
 }
 
@@ -298,10 +355,15 @@ export async function fetchSaleReceivables(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<AccountReceivable[]> {
-  const response = await fetchFn(`${baseUrl}/sales/${saleId}/receivables`, {
-    headers: authHeaders(token),
-    cache: "no-store",
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/sales/${saleId}/receivables`,
+    {
+      headers: authHeaders(token),
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<AccountReceivable[]>(response, "Falha ao carregar contas a receber da venda");
 }
 
@@ -324,10 +386,15 @@ export async function fetchReceivables(
 
   const queryString = query.toString();
   const url = `${baseUrl}/finance/receivables${queryString ? `?${queryString}` : ""}`;
-  const response = await fetchFn(url, {
-    headers: authHeaders(token),
-    cache: "no-store",
-  });
+  const response = await authorizedFetch(
+    url,
+    {
+      headers: authHeaders(token),
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<PageResponse<AccountReceivable>>(
     response,
     "Falha ao listar contas a receber",
@@ -340,10 +407,15 @@ export async function fetchReceivableById(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<AccountReceivable> {
-  const response = await fetchFn(`${baseUrl}/finance/receivables/${id}`, {
-    headers: authHeaders(token),
-    cache: "no-store",
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/finance/receivables/${id}`,
+    {
+      headers: authHeaders(token),
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<AccountReceivable>(response, "Falha ao carregar conta a receber");
 }
 
@@ -354,11 +426,16 @@ export async function recordReceivablePayment(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<AccountReceivable> {
-  const response = await fetchFn(`${baseUrl}/finance/receivables/${receivableId}/payments`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/finance/receivables/${receivableId}/payments`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<AccountReceivable>(response, "Falha ao registrar recebimento");
 }
 
@@ -369,11 +446,16 @@ export async function cancelReceivable(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<AccountReceivable> {
-  const response = await fetchFn(`${baseUrl}/finance/receivables/${receivableId}/cancel`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ reason }),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/finance/receivables/${receivableId}/cancel`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<AccountReceivable>(response, "Falha ao cancelar título a receber");
 }
 
@@ -384,10 +466,47 @@ export async function writeOffReceivable(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<AccountReceivable> {
-  const response = await fetchFn(`${baseUrl}/finance/receivables/${receivableId}/write-off`, {
-    method: "POST",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ reason }),
-  });
+  const response = await authorizedFetch(
+    `${baseUrl}/finance/receivables/${receivableId}/write-off`,
+    {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+    fetchFn,
+    baseUrl,
+  );
   return handleResponse<AccountReceivable>(response, "Falha ao baixar título como incobrável");
+}
+
+export async function downloadSalePdf(
+  token: string,
+  saleId: string,
+  fetchFn: typeof fetch = fetch,
+  baseUrl: string = getApiBaseUrl(),
+): Promise<Blob> {
+  const response = await authorizedFetch(
+    `${baseUrl}/sales/${saleId}/pdf`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    },
+    fetchFn,
+    baseUrl,
+  );
+  if (!response.ok) {
+    let payload: ApiErrorPayload | undefined;
+    try {
+      payload = await response.json();
+    } catch {
+      // ignore non-JSON errors
+    }
+    throw new AuthError(
+      payload?.message || `Falha ao baixar PDF da venda (HTTP ${response.status})`,
+      response.status,
+      payload,
+    );
+  }
+  return await response.blob();
 }

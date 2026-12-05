@@ -11,6 +11,7 @@ public record AccountReceivableResponse(
     UUID customerId,
     String customerName,
     String customerCpf,
+    String customerPhone,
     int installmentNumber,
     int installmentCount,
     String originalAmount,

@@ -6,7 +6,6 @@ import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { FormErrorSummary } from "@/components/form-controls";
 import { ProtectedRoute } from "@/components/protected-route";
-import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
 import { firstFieldError, requiredField, validEmail } from "@/lib/validation";
@@ -19,6 +18,12 @@ import {
   updateCustomer,
   deactivateCustomer,
 } from "@/lib/customers";
+import {
+  fetchReminders,
+  Reminder,
+  reminderStatusBadgeClass,
+  reminderStatusLabel,
+} from "@/lib/reminders";
 
 const EMPTY_FORM: CustomerRequest = {
   colaborador: "",
@@ -60,6 +65,8 @@ export default function CustomersPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [customerToDeactivate, setCustomerToDeactivate] = useState<Customer | null>(null);
   const [isDeactivating, setIsDeactivating] = useState(false);
+  const [customerReminders, setCustomerReminders] = useState<Reminder[]>([]);
+  const [isLoadingCustomerReminders, setIsLoadingCustomerReminders] = useState(false);
 
   const triggerReload = useCallback(() => {
     setIsLoading(true);
@@ -98,6 +105,26 @@ export default function CustomersPage() {
       cancelled = true;
     };
   }, [token, search, activeFilter, page, sort, refreshTick]);
+
+  useEffect(() => {
+    if (!token || !selectedCustomer?.id) {
+      return;
+    }
+    let cancelled = false;
+    fetchReminders(token, { customerId: selectedCustomer.id, size: 5, sort: "createdAt,desc" })
+      .then((res) => {
+        if (cancelled) return;
+        setCustomerReminders(res.content);
+        setIsLoadingCustomerReminders(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setIsLoadingCustomerReminders(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, selectedCustomer?.id]);
 
   const openCreateForm = () => {
     setEditingCustomer(null);
@@ -140,11 +167,20 @@ export default function CustomersPage() {
       return;
     }
 
+    const trimmedCriatorio = formData.criatorio?.trim() || "";
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (trimmedCriatorio && !uuidRegex.test(trimmedCriatorio)) {
+      const msg = "ID do Criatório deve estar no formato UUID válido (ex.: 123e4567-e89b-12d3-a456-426614174000).";
+      setFormError(msg);
+      toast.error(msg);
+      return;
+    }
+
     const request: CustomerRequest = {
       ...formData,
       complemento: formData.complemento?.trim() || null,
       ctf: formData.ctf?.trim() || null,
-      criatorio: formData.criatorio?.trim() || null,
+      criatorio: trimmedCriatorio || null,
     };
 
     setIsSubmitting(true);
@@ -217,7 +253,6 @@ export default function CustomersPage() {
                 Novo Cliente
               </button>
             ) : null}
-            <UserNav />
           </div>
         </header>
 
@@ -599,7 +634,10 @@ export default function CustomersPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedCustomer(null)}
+                onClick={() => {
+                  setSelectedCustomer(null);
+                  setCustomerReminders([]);
+                }}
                 className="text-xs font-medium text-zinc-500 hover:text-zinc-800"
               >
                 Fechar detalhes
@@ -642,6 +680,55 @@ export default function CustomersPage() {
                 <dd className="text-zinc-900">{selectedCustomer.criatorio || "—"}</dd>
               </div>
             </dl>
+
+            <div className="mt-5 border-t border-zinc-100 pt-4">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                  Histórico recente de lembretes
+                </h3>
+                <Link
+                  href="/reminders"
+                  className="text-xs font-medium text-zinc-600 underline hover:text-zinc-900"
+                >
+                  Ver todos os lembretes
+                </Link>
+              </div>
+              {isLoadingCustomerReminders ? (
+                <p className="text-xs text-zinc-500">Carregando lembretes...</p>
+              ) : customerReminders.length === 0 ? (
+                <p className="text-xs text-zinc-500">
+                  Nenhum lembrete enviado para este cliente.
+                </p>
+              ) : (
+                <ul className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
+                  {customerReminders.map((rem) => (
+                    <li
+                      key={rem.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-medium ${reminderStatusBadgeClass(
+                            rem.status,
+                          )}`}
+                        >
+                          {reminderStatusLabel(rem.status)}
+                        </span>
+                        <span className="font-medium text-zinc-900">
+                          {rem.channel} {rem.recipientPhone ? `(+${rem.recipientPhone})` : ""}
+                        </span>
+                        <span className="text-zinc-500">
+                          {new Date(rem.sentAt ?? rem.createdAt).toLocaleString("pt-BR")}
+                        </span>
+                      </div>
+                      <span className="text-zinc-500">
+                        {rem.attachments.length > 0 ? `${rem.attachments.length} anexo(s)` : "Sem anexos"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </section>
         )}
 
@@ -692,7 +779,11 @@ export default function CustomersPage() {
                         <div className="flex justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => setSelectedCustomer(customer)}
+                            onClick={() => {
+                              setSelectedCustomer(customer);
+                              setCustomerReminders([]);
+                              setIsLoadingCustomerReminders(true);
+                            }}
                             className="rounded border border-zinc-300 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
                           >
                             Ver

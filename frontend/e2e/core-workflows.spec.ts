@@ -45,30 +45,6 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     await expect(dialog).toBeHidden();
   });
 
-  test("supplier workflow: create and deactivate with accessible confirmation dialog", async ({
-    page,
-  }) => {
-    const state = await installMockApi(page);
-    await loginAsAdmin(page);
-
-    await navigateViaMenu(page, "Fornecedores");
-    await expect(page).toHaveURL(/\/suppliers/);
-    await expect(page.getByText("Fornecedor Alpha Ltda")).toBeVisible();
-    await page.getByRole("button", { name: "Novo Fornecedor" }).click();
-    await page.getByLabel("Razão social *").fill("Fornecedor Beta Ltda");
-    await page.getByRole("button", { name: "Salvar Fornecedor" }).click();
-
-    await expect(page.getByText("Fornecedor cadastrado com sucesso.")).toBeVisible();
-    await expect(page.getByText("Fornecedor Beta Ltda")).toBeVisible();
-    expect(state.suppliers[0].legalName).toBe("Fornecedor Beta Ltda");
-    await page.getByRole("button", { name: "Desativar" }).first().click();
-    const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("Fornecedor Beta Ltda");
-    await dialog.getByRole("button", { name: "Desativar fornecedor" }).click();
-    await expect(dialog).toBeHidden();
-  });
-
   test("product workflow: create and deactivate through accessible dialogs", async ({
     page,
   }) => {
@@ -83,22 +59,19 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     await navigateViaMenu(page, "Produtos");
     await expect(page).toHaveURL(/\/products/);
     await expect(page.getByText("Ração Premium 20kg")).toBeVisible();
-    await page.getByRole("button", { name: "Novo item" }).click();
-    await page
-      .getByRole("textbox", { name: "Descrição", exact: true })
-      .fill("Produto de teste E2E");
-    await page.getByRole("button", { name: "Salvar item" }).click();
+    await page.getByLabel("Nome").fill("Produto de teste E2E");
+    await page.getByLabel("Quantidade").fill("10");
+    await page.getByLabel("Preço").fill("45.00");
+    await page.getByRole("button", { name: "Adicionar" }).click();
 
-    await expect(page.getByText("Item cadastrado.")).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Produto de teste E2E", exact: true }),
-    ).toBeVisible();
-    expect(state.products[0].description).toBe("Produto de teste E2E");
+    await expect(page.getByText("Produto cadastrado.")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Produto de teste E2E" })).toBeVisible();
+    expect(state.products[0].name).toBe("Produto de teste E2E");
     await page.getByRole("button", { name: "Desativar" }).first().click();
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Produto de teste E2E");
-    await dialog.getByRole("button", { name: "Desativar item" }).click();
+    await dialog.getByRole("button", { name: "Desativar" }).click();
     await expect(dialog).toBeHidden();
     expect(nativeDialogTriggered).toBe(false);
   });
@@ -132,6 +105,7 @@ test.describe("Core Financial Workflows & Confirmation Dialogs", () => {
     await expect(page.getByRole("heading", { name: "Despesas" })).toBeVisible();
     await page.getByRole("button", { name: "Nova despesa" }).click();
 
+    await page.getByLabel("Fornecedor / Favorecido (opcional)").fill("Papelaria Central");
     await page.getByLabel("Descrição *").fill("Material de escritório");
     await page.getByLabel("Valor (R$) *").fill("125.50");
     await page.getByLabel("Data de emissão *").fill("2026-11-27");

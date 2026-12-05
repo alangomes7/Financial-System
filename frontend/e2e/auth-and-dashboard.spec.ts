@@ -86,4 +86,22 @@ test.describe("Authentication and Financial Dashboard", () => {
     await page.getByRole("button", { name: "Tentar novamente" }).click();
     await expect(page.getByTestId("card-receivables")).toContainText("R$ 1.500,00");
   });
+
+  test("logs out from sidebar on a secondary route and hides sidebar on /login", async ({
+    page,
+  }) => {
+    await installMockApi(page);
+    await loginAsCompany(page);
+
+    const nav = page.getByRole("navigation", { name: "Navegação principal" });
+    await nav.getByRole("link", { name: "Clientes", exact: true }).click();
+    await expect(page).toHaveURL(/\/customers/);
+    await expect(page.getByTestId("app-sidebar")).toBeVisible();
+    await expect(page.getByTestId("sidebar-user-account")).toBeVisible();
+    await expect(page.getByTestId("sidebar-logout")).toBeVisible();
+
+    await page.getByTestId("sidebar-logout").click();
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.getByTestId("app-sidebar")).toHaveCount(0);
+  });
 });

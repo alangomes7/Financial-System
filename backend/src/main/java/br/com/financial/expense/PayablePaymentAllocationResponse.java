@@ -4,6 +4,7 @@ import br.com.financial.sale.PaymentAllocationModel;
 import br.com.financial.sale.PaymentMethod;
 import br.com.financial.sale.PaymentModel;
 import br.com.financial.sale.PaymentStatus;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -13,7 +14,7 @@ public record PayablePaymentAllocationResponse(
     UUID id,
     UUID paymentId,
     UUID payableId,
-    BigDecimal amount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal amount,
     LocalDate paymentDate,
     PaymentMethod method,
     String reference,

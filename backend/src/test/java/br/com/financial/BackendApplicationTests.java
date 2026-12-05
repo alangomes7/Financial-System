@@ -12,6 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import br.com.financial.auth.AccountType;
 import br.com.financial.auth.SystemAdminBootstrapService;
+import br.com.financial.whatsapp.entity.WhatsAppWebhookEventEntity;
+import br.com.financial.whatsapp.repository.WhatsAppWebhookEventRepository;
 import com.jayway.jsonpath.JsonPath;
 import java.util.List;
 import java.util.UUID;
@@ -51,6 +53,7 @@ class BackendApplicationTests {
   @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private PasswordEncoder passwordEncoder;
   @Autowired private SystemAdminBootstrapService bootstrapService;
+  @Autowired private WhatsAppWebhookEventRepository webhookEventRepository;
 
   @Test
   void contextLoads() {}
@@ -60,7 +63,7 @@ class BackendApplicationTests {
     flyway.validate();
 
     var appliedMigrations = flyway.info().applied();
-    assertThat(appliedMigrations).hasSize(25);
+    assertThat(appliedMigrations).hasSize(32);
     assertThat(appliedMigrations[0].getScript()).isEqualTo("V1__Create_initial_tables.sql");
     assertThat(appliedMigrations[20].getScript())
         .isEqualTo("V21__Create_fiscal_bird_inventory.sql");
@@ -72,6 +75,10 @@ class BackendApplicationTests {
         .isEqualTo("V24__Enforce_composite_tenant_fks_and_scoped_unique_indexes.sql");
     assertThat(appliedMigrations[24].getScript())
         .isEqualTo("V25__Repoint_actor_fks_and_drop_legacy_auth_tables.sql");
+    assertThat(appliedMigrations[30].getScript())
+        .isEqualTo("V31__Align_schema_with_frontend_and_optional_expense_supplier.sql");
+    assertThat(appliedMigrations[31].getScript())
+        .isEqualTo("V32__Add_whatsapp_integration_verification_fields.sql");
 
     List<String> tables =
         jdbcTemplate.queryForList(
@@ -93,9 +100,14 @@ class BackendApplicationTests {
             "accounts_payable",
             "cash_accounts",
             "payments",
-            "negotiations",
             "reminders",
-            "payroll_periods",
+            "reminder_attachments",
+            "whatsapp_integrations",
+            "whatsapp_messages",
+            "whatsapp_media",
+            "whatsapp_message_statuses",
+            "whatsapp_webhook_events",
+            "whatsapp_templates",
             "birds",
             "fiscal_issuer_settings")
         .doesNotContain("users", "roles", "user_roles", "accounts");
@@ -528,21 +540,6 @@ class BackendApplicationTests {
             .getContentAsString();
     String customerId = JsonPath.read(customerBody, "$.id");
 
-    // Supplier CRUD
-    mockMvc
-        .perform(
-            post("/api/v1/suppliers")
-                .with(companyToken)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    """
-                    {
-                      "legalName": "Fornecedor Teste Ltda.",
-                      "taxDocument": "11.222.333/0001-81"
-                    }
-                    """))
-        .andExpect(status().isCreated());
-
     // Product CRUD + movement
     String productBody =
         mockMvc
@@ -553,12 +550,9 @@ class BackendApplicationTests {
                     .content(
                         """
                         {
-                          "kind": "PRODUCT",
-                          "code": "PRD-OPS-01",
-                          "description": "Notebook Corporativo",
-                          "unit": "UN",
+                          "name": "Notebook Corporativo",
                           "quantity": "5.0000",
-                          "unitPrice": "1000.0000"
+                          "price": "1000.0000"
                         }
                         """))
             .andExpect(status().isCreated())
@@ -635,6 +629,118 @@ class BackendApplicationTests {
         .perform(delete("/api/v1/customers/" + customerId).with(companyToken))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.active").value(false));
+
+    // Expense without supplierId & money fields serialized as JSON strings
+    String categoryBody =
+        mockMvc
+            .perform(
+                post("/api/v1/finance/expense-categories")
+                    .with(companyToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"name\":\"Energia Ops\",\"description\":\"Despesa de teste\"}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String categoryId = JsonPath.read(categoryBody, "$.id");
+
+    String expenseBody =
+        mockMvc
+            .perform(
+                post("/api/v1/finance/expenses")
+                    .with(companyToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """
+                        {
+                          "categoryId": "%s",
+                          "supplierName": "Energisa",
+                          "description": "Conta de energia",
+                          "amount": "250.50",
+                          "issueDate": "2026-11-26",
+                          "dueDate": "2026-12-10",
+                          "recurring": false
+                        }
+                        """
+                            .formatted(categoryId)))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.supplierId").doesNotExist())
+            .andExpect(jsonPath("$.supplierName").value("Energisa"))
+            .andExpect(jsonPath("$.amount").isString())
+            .andExpect(jsonPath("$.totalAmount").isString())
+            .andExpect(jsonPath("$.payables[0].outstandingAmount").isString())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String payableId = JsonPath.read(expenseBody, "$.payables[0].id");
+
+    mockMvc
+        .perform(
+            post("/api/v1/finance/payments")
+                .with(companyToken)
+                .header("Idempotency-Key", "ops-pay-" + UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {
+                      "direction": "DISBURSEMENT",
+                      "amount": "100.00",
+                      "paymentDate": "2026-11-26",
+                      "method": "PIX",
+                      "allocations": [{ "payableId": "%s", "amount": "100.00" }]
+                    }
+                    """
+                        .formatted(payableId)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.amount").isString())
+        .andExpect(jsonPath("$.allocations[0].amount").isString());
+
+    // WhatsApp webhook JSONB round-trip check
+    WhatsAppWebhookEventEntity event = new WhatsAppWebhookEventEntity();
+    event.setEventKey("test-evt-" + UUID.randomUUID());
+    event.setPayload("{\"object\":\"whatsapp_business_account\",\"entry\":[]}");
+    WhatsAppWebhookEventEntity savedEvent = webhookEventRepository.saveAndFlush(event);
+    WhatsAppWebhookEventEntity reloadedEvent =
+        webhookEventRepository.findById(savedEvent.getId()).orElseThrow();
+    assertThat(reloadedEvent.getPayload()).startsWith("{");
+
+    // WhatsApp setup status (COMPANY) & platform provider diagnostics (SYSTEM_ADMINISTRATOR)
+    String setupBody =
+        mockMvc
+            .perform(get("/api/v1/whatsapp/setup/status").with(companyToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.platformConfigured").value(false))
+            .andExpect(jsonPath("$.embeddedSignupEnabled").value(false))
+            .andExpect(jsonPath("$.companyConnected").value(false))
+            .andExpect(jsonPath("$.connectionStatus").value("NOT_CONNECTED"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertThat(setupBody).doesNotContain("APP_WHATSAPP_").doesNotContain("appSecret");
+
+    mockMvc
+        .perform(get("/api/whatsapp/setup/status").with(companyToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.connectionStatus").value("NOT_CONNECTED"));
+
+    mockMvc
+        .perform(get("/api/v1/admin/platform/whatsapp/status").with(companyToken))
+        .andExpect(status().isForbidden());
+
+    String adminToken = bootstrapAndLoginAdmin();
+    mockMvc
+        .perform(
+            get("/api/v1/whatsapp/setup/status").header("Authorization", "Bearer " + adminToken))
+        .andExpect(status().isForbidden());
+
+    mockMvc
+        .perform(
+            get("/api/v1/admin/platform/whatsapp/status")
+                .header("Authorization", "Bearer " + adminToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.platformReady").value(false))
+        .andExpect(jsonPath("$.graphApiVersion").value("v24.0"))
+        .andExpect(jsonPath("$.requirements.length()").value(5));
   }
 
   private String bootstrapAndLoginAdmin() throws Exception {

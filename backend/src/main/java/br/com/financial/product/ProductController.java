@@ -33,7 +33,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 public class ProductController {
 
   private static final Set<String> SORTABLE_PROPERTIES =
-      Set.of("code", "description", "kind", "createdAt", "updatedAt");
+      Set.of("name", "quantity", "price", "createdAt", "updatedAt");
   private static final Set<String> MOVEMENT_SORTABLE_PROPERTIES = Set.of("occurredAt");
   private static final Set<String> INVOICE_LINE_SORTABLE_PROPERTIES = Set.of("importedAt");
 
@@ -48,7 +48,6 @@ public class ProductController {
   @GetMapping
   public ResponseEntity<PageResponse<ProductResponse>> getProducts(
       @RequestParam(required = false) String search,
-      @RequestParam(required = false) ProductKind kind,
       @RequestParam(required = false) Boolean active,
       @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC)
           Pageable pageable,
@@ -64,7 +63,7 @@ public class ProductController {
             });
 
     Page<ProductResponse> products =
-        productService.getProducts(principal.companyId(), search, kind, active, pageable);
+        productService.getProducts(principal.companyId(), search, active, pageable);
     return ResponseEntity.ok(PageResponse.from(products));
   }
 

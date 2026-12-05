@@ -16,8 +16,8 @@ spring:
 
   # Database Configuration
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/financial_db}
-    username: ${DB_USERNAME:postgres}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/finance_db}
+    username: ${DB_USERNAME:finance_user}
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
@@ -59,8 +59,8 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: ${APP_ATTACHMENTS_MAX_SIZE:5MB}
-      max-request-size: ${APP_ATTACHMENTS_MAX_REQUEST_SIZE:6MB}
+      max-file-size: ${APP_ATTACHMENTS_MAX_SIZE:16MB}
+      max-request-size: ${APP_ATTACHMENTS_MAX_REQUEST_SIZE:25MB}
 
 # ==========================================================
 # Server Configuration
@@ -98,6 +98,33 @@ app:
     poll-interval-ms: ${APP_NOTIFICATIONS_POLL_INTERVAL_MS:60000}
     email:
       enabled: ${APP_NOTIFICATIONS_EMAIL_ENABLED:false}
+    whatsapp:
+      api-url: ${WHATSAPP_API_URL:https://graph.facebook.com/v21.0}
+      access-token: ${WHATSAPP_ACCESS_TOKEN:}
+      phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+      webhook-verify-token: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:}
+      app-secret: ${WHATSAPP_APP_SECRET:}
+      default-country-code: ${WHATSAPP_DEFAULT_COUNTRY_CODE:55}
+  whatsapp:
+    api-url: ${APP_WHATSAPP_GRAPH_API_URL:https://graph.facebook.com/v24.0}
+    app-id: ${APP_WHATSAPP_META_APP_ID:}
+    app-secret: ${APP_WHATSAPP_META_APP_SECRET:}
+    embedded-signup-config-id: ${APP_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID:}
+    redirect-uri: ${APP_WHATSAPP_REDIRECT_URI:}
+    token-encryption-key: ${APP_WHATSAPP_TOKEN_ENCRYPTION_KEY:}
+    webhook-verify-token: ${APP_WHATSAPP_WEBHOOK_VERIFY_TOKEN:}
+    default-country-code: ${APP_WHATSAPP_DEFAULT_COUNTRY_CODE:55}
+    outbox-enabled: ${APP_WHATSAPP_OUTBOX_ENABLED:true}
+    outbox-poll-interval-ms: ${APP_WHATSAPP_OUTBOX_POLL_INTERVAL_MS:5000}
+    outbox-batch-size: ${APP_WHATSAPP_OUTBOX_BATCH_SIZE:20}
+    webhook-retry-interval-ms: ${APP_WHATSAPP_WEBHOOK_RETRY_INTERVAL_MS:30000}
+    max-retries: ${APP_WHATSAPP_MAX_RETRIES:4}
+    retry-base-delay-seconds: ${APP_WHATSAPP_RETRY_BASE_DELAY_SECONDS:30}
+    max-image-size-bytes: ${APP_WHATSAPP_MAX_IMAGE_SIZE_BYTES:5242880}
+    max-document-size-bytes: ${APP_WHATSAPP_MAX_DOCUMENT_SIZE_BYTES:16777216}
+    rate-limit-requests-per-minute: ${APP_WHATSAPP_RATE_LIMIT_REQUESTS_PER_MINUTE:60}
+    connect-timeout-ms: ${APP_WHATSAPP_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${APP_WHATSAPP_READ_TIMEOUT_MS:15000}
 
 # ==========================================================
 # Actuator & Monitoring

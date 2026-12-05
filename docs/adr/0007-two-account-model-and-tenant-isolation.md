@@ -44,3 +44,9 @@ The authoritative platform roadmap supersedes those assumptions:
 
 - Cross-tenant object references are rejected both in application services (`404 Not Found` / resource scoping) and at the PostgreSQL constraint layer (`V24` composite foreign keys).
 - Dual frontend portals (`/login` for `COMPANY` operational workspace and `/admin/login` + `/admin/companies` for `SYSTEM_ADMINISTRATOR`) isolate navigation and routes per account type, backed by backend authorization checks.
+
+## Subsequent updates (through V30)
+
+- **Removed modules:** `negotiations`, `payroll`, and standalone `supplier` REST/UI code were later removed from the application (`SupplierModel`/`SupplierRepository` remain internally for legacy expense and report linkage; `negotiation*` and `payroll_*` tables remain only as historical migration artifacts).
+- **Local dev seed vs. production safety:** `V26__Seed_development_system_admin.sql` remains for local development convenience only; `SystemAdminBootstrapService.verifyProductionSafety()` continues to abort startup in the `production` profile if an active `dev@financial.com` account exists.
+- **Tenant isolation extension (`V28`–`V30`):** Composite `(company_id, ...)` foreign keys, per-company rate limiting (`WhatsAppRateLimitInterceptor`), AES-256-GCM token encryption (`WhatsAppTokenCipher`), and `<storage-dir>/<companyId>/` filesystem partitioning extend the same tenant-isolation model to `reminder_attachments` and all `whatsapp_*` tables and media.

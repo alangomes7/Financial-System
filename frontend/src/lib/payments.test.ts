@@ -53,13 +53,13 @@ describe("payments and cash-flow API client", () => {
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect((fetchMock.mock.calls[0][1]?.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Idempotency-Key")).toBe(
       "idem-123",
     );
-    expect((fetchMock.mock.calls[1][1]?.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("Idempotency-Key")).toBe(
       "idem-rev-123",
     );
-    expect((fetchMock.mock.calls[2][1]?.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+    expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get("Idempotency-Key")).toBe(
       "idem-ref-123",
     );
   });

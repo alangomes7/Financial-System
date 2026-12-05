@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "./api";
+import { authorizedFetch, getApiBaseUrl } from "./api";
 import { ApiErrorPayload, AuthError } from "./auth";
 
 export interface Customer {
@@ -95,13 +95,18 @@ export async function fetchCustomers(
   const queryString = query.toString();
   const url = `${baseUrl}/customers${queryString ? `?${queryString}` : ""}`;
 
-  const response = await fetchFn(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
+  const response = await authorizedFetch(
+    url,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
     },
-    cache: "no-store",
-  });
+    fetchFn,
+    baseUrl,
+  );
 
   return handleApiResponse<PageResponse<Customer>>(response, "Falha ao listar clientes");
 }
@@ -112,13 +117,18 @@ export async function fetchCustomerById(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Customer> {
-  const response = await fetchFn(`${baseUrl}/customers/${id}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
+  const response = await authorizedFetch(
+    `${baseUrl}/customers/${id}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
     },
-    cache: "no-store",
-  });
+    fetchFn,
+    baseUrl,
+  );
 
   return handleApiResponse<Customer>(response, "Falha ao carregar cliente");
 }
@@ -129,15 +139,20 @@ export async function createCustomer(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Customer> {
-  const response = await fetchFn(`${baseUrl}/customers`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
+  const response = await authorizedFetch(
+    `${baseUrl}/customers`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(data),
     },
-    body: JSON.stringify(data),
-  });
+    fetchFn,
+    baseUrl,
+  );
 
   return handleApiResponse<Customer>(response, "Falha ao cadastrar cliente");
 }
@@ -149,15 +164,20 @@ export async function updateCustomer(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Customer> {
-  const response = await fetchFn(`${baseUrl}/customers/${id}`, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
+  const response = await authorizedFetch(
+    `${baseUrl}/customers/${id}`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(data),
     },
-    body: JSON.stringify(data),
-  });
+    fetchFn,
+    baseUrl,
+  );
 
   return handleApiResponse<Customer>(response, "Falha ao atualizar cliente");
 }
@@ -168,13 +188,18 @@ export async function deactivateCustomer(
   fetchFn: typeof fetch = fetch,
   baseUrl: string = getApiBaseUrl(),
 ): Promise<Customer> {
-  const response = await fetchFn(`${baseUrl}/customers/${id}`, {
-    method: "DELETE",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
+  const response = await authorizedFetch(
+    `${baseUrl}/customers/${id}`,
+    {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
     },
-  });
+    fetchFn,
+    baseUrl,
+  );
 
   return handleApiResponse<Customer>(response, "Falha ao desativar cliente");
 }

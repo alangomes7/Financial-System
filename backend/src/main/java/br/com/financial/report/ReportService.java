@@ -31,7 +31,7 @@ public class ReportService {
     return switch (format.toLowerCase(Locale.ROOT)) {
       case "csv" -> csv(rows, totals);
       case "xlsx" -> xlsx(rows, totals);
-      case "pdf" -> br.com.financial.payroll.SimplePdf.document(toText(type, rows, totals));
+      case "pdf" -> SimplePdf.document(toText(type, rows, totals));
       default -> throw new IllegalArgumentException("format must be csv, xlsx, or pdf");
     };
   }
@@ -43,13 +43,13 @@ public class ReportService {
           case RECEIVABLES ->
               "SELECT r.due_date AS due_date, c.colaborador AS party, r.status, r.original_amount AS amount, r.outstanding_amount AS outstanding FROM accounts_receivable r JOIN customers c ON c.id=r.customer_id AND c.company_id=r.company_id WHERE r.company_id = ? AND r.due_date BETWEEN ? AND ? ORDER BY r.due_date";
           case PAYABLES ->
-              "SELECT p.due_date AS due_date, COALESCE(s.trade_name,s.legal_name) AS party, p.status, p.original_amount AS amount, p.outstanding_amount AS outstanding FROM accounts_payable p JOIN suppliers s ON s.id=p.supplier_id AND s.company_id=p.company_id WHERE p.company_id = ? AND p.due_date BETWEEN ? AND ? ORDER BY p.due_date";
+              "SELECT p.due_date AS due_date, COALESCE(p.supplier_name, s.trade_name, s.legal_name, 'Sem fornecedor') AS party, p.status, p.original_amount AS amount, p.outstanding_amount AS outstanding FROM accounts_payable p LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.company_id=p.company_id WHERE p.company_id = ? AND p.due_date BETWEEN ? AND ? ORDER BY p.due_date";
           case INCOME_EXPENSE ->
-              "SELECT 'INCOME' AS kind, s.sale_date AS date, s.total_amount AS amount FROM sales s WHERE s.company_id = ? AND s.sale_date BETWEEN ? AND ? UNION ALL SELECT 'EXPENSE', e.issue_date, e.total_amount FROM expenses e WHERE e.company_id = ? AND e.issue_date BETWEEN ? AND ? ORDER BY date";
+              "SELECT 'INCOME' AS kind, s.sale_date AS date, s.total_amount AS amount FROM sales s WHERE s.company_id = ? AND s.status NOT IN ('DRAFT', 'CANCELLED', 'REFUNDED') AND s.sale_date BETWEEN ? AND ? UNION ALL SELECT 'EXPENSE', e.issue_date, e.total_amount FROM expenses e WHERE e.company_id = ? AND e.status <> 'CANCELLED' AND e.issue_date BETWEEN ? AND ? ORDER BY date";
           case SALES ->
               "SELECT s.sale_date AS date, s.status, s.total_amount AS amount FROM sales s WHERE s.company_id = ? AND s.sale_date BETWEEN ? AND ? ORDER BY s.sale_date";
           case CASH_FLOW ->
-              "SELECT payment_date AS date, direction, amount, status FROM payments WHERE company_id = ? AND payment_date BETWEEN ? AND ? ORDER BY payment_date";
+              "SELECT payment_date AS date, direction, amount, status FROM payments WHERE company_id = ? AND status = 'POSTED' AND NOT (reverses_payment_id IS NOT NULL AND is_refund = FALSE) AND payment_date BETWEEN ? AND ? ORDER BY payment_date";
           case CUSTOMERS_SUPPLIERS ->
               "SELECT 'CUSTOMER' AS kind, colaborador AS name, cpf AS document FROM customers WHERE company_id = ? AND created_at::date BETWEEN ? AND ? UNION ALL SELECT 'SUPPLIER', COALESCE(trade_name,legal_name), tax_document FROM suppliers WHERE company_id = ? AND created_at::date BETWEEN ? AND ? ORDER BY name";
         };
@@ -102,8 +102,10 @@ public class ReportService {
         for (int i = 0; i < headers.size(); i++) hr.createCell(i).setCellValue(headers.get(i));
         for (int r = 0; r < rows.size(); r++) {
           var row = sheet.createRow(r + 1);
-          for (int c = 0; c < headers.size(); c++)
-            row.createCell(c).setCellValue(String.valueOf(rows.get(r).get(headers.get(c))));
+          for (int c = 0; c < headers.size(); c++) {
+            var value = rows.get(r).get(headers.get(c));
+            row.createCell(c).setCellValue(value == null ? "" : String.valueOf(value));
+          }
         }
         var totalRow = sheet.createRow(rows.size() + 1);
         for (int c = 0; c < headers.size(); c++) {

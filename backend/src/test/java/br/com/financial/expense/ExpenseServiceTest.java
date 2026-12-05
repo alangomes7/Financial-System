@@ -114,6 +114,7 @@ class ExpenseServiceTest {
         new ExpenseCreateRequest(
             categoryId,
             supplierId,
+            null,
             "Aluguel sala comercial",
             new BigDecimal("2500.00"),
             LocalDate.of(2026, 11, 20),
@@ -181,6 +182,7 @@ class ExpenseServiceTest {
         new ExpenseCreateRequest(
             categoryId,
             supplierId,
+            null,
             "Link dedicado mensal",
             new BigDecimal("350.00"),
             LocalDate.of(2026, 11, 1),
@@ -201,6 +203,70 @@ class ExpenseServiceTest {
     assertThat(response.payables().get(1).dueDate()).isEqualTo(LocalDate.of(2026, 12, 10));
     assertThat(response.payables().get(1).status()).isEqualTo(PayableStatus.OPEN);
     assertThat(response.payables().get(2).dueDate()).isEqualTo(LocalDate.of(2027, 1, 10));
+  }
+
+  @Test
+  void createsExpenseWithoutSupplierIdUsingOptionalSupplierName() {
+    UUID categoryId = UUID.randomUUID();
+    when(categoryRepository.findByIdAndCompanyId(categoryId, companyId))
+        .thenReturn(Optional.of(activeCategory(categoryId, "Energia")));
+    when(expenseRepository.save(any(ExpenseModel.class)))
+        .thenAnswer(
+            inv -> {
+              ExpenseModel e = inv.getArgument(0);
+              e.setId(UUID.randomUUID());
+              return e;
+            });
+    when(payableRepository.save(any(AccountPayableModel.class)))
+        .thenAnswer(
+            inv -> {
+              AccountPayableModel p = inv.getArgument(0);
+              p.setId(UUID.randomUUID());
+              return p;
+            });
+
+    ExpenseResponse withName =
+        expenseService.createExpense(
+            companyId,
+            new ExpenseCreateRequest(
+                categoryId,
+                null,
+                "Energisa",
+                "Conta de luz",
+                new BigDecimal("300.00"),
+                LocalDate.of(2026, 11, 20),
+                LocalDate.of(2026, 12, 5),
+                false,
+                null,
+                null,
+                null),
+            actorId);
+
+    assertThat(withName.supplierId()).isNull();
+    assertThat(withName.supplierName()).isEqualTo("Energisa");
+    assertThat(withName.payables().get(0).supplierId()).isNull();
+    assertThat(withName.payables().get(0).supplierName()).isEqualTo("Energisa");
+
+    ExpenseResponse withoutSupplier =
+        expenseService.createExpense(
+            companyId,
+            new ExpenseCreateRequest(
+                categoryId,
+                null,
+                "   ",
+                "Despesa avulsa",
+                new BigDecimal("120.00"),
+                LocalDate.of(2026, 11, 20),
+                LocalDate.of(2026, 12, 5),
+                false,
+                null,
+                null,
+                null),
+            actorId);
+
+    assertThat(withoutSupplier.supplierId()).isNull();
+    assertThat(withoutSupplier.supplierName()).isNull();
+    verify(supplierRepository, never()).findByIdAndCompanyId(any(), any());
   }
 
   @Test

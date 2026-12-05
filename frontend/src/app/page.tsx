@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { ProtectedRoute } from "@/components/protected-route";
-import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
 import { AccountPayable, fetchPayables } from "@/lib/expenses";
@@ -287,7 +286,6 @@ export default function Home() {
               Saldos atuais e movimentações financeiras da empresa.
             </p>
           </div>
-          <UserNav />
         </header>
 
         {!canViewFinancials ? (

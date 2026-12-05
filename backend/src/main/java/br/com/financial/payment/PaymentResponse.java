@@ -3,6 +3,7 @@ package br.com.financial.payment;
 import br.com.financial.sale.PaymentDirection;
 import br.com.financial.sale.PaymentMethod;
 import br.com.financial.sale.PaymentStatus;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -12,7 +13,7 @@ import java.util.UUID;
 public record PaymentResponse(
     UUID id,
     PaymentDirection direction,
-    BigDecimal amount,
+    @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal amount,
     LocalDate paymentDate,
     PaymentMethod method,
     UUID cashAccountId,

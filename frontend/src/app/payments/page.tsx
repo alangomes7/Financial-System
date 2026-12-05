@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ProtectedRoute } from "@/components/protected-route";
-import { UserNav } from "@/components/user-nav";
 import { useAuth } from "@/lib/auth-context";
 import { extractAuthErrorMessage } from "@/lib/auth";
 import { getBusinessToday } from "@/lib/dashboard";
@@ -286,10 +285,10 @@ export default function PaymentsPage() {
     setPostValidationError(null);
     if (postDirection === "RECEIPT") {
       const target = openReceivables.find((item) => item.id === id);
-      if (target) setPostAmount(target.outstandingAmount);
+      if (target) setPostAmount(String(target.outstandingAmount ?? ""));
     } else {
       const target = openPayables.find((item) => item.id === id);
-      if (target) setPostAmount(target.outstandingAmount);
+      if (target) setPostAmount(String(target.outstandingAmount ?? ""));
     }
   };
 
@@ -417,7 +416,7 @@ export default function PaymentsPage() {
       branchNumber: account.branchNumber ?? "",
       accountNumber: account.accountNumber ?? "",
       pixKey: account.pixKey ?? "",
-      openingBalance: account.openingBalance,
+      openingBalance: String(account.openingBalance ?? ""),
     });
     setIsAccountFormOpen(true);
   };
@@ -485,7 +484,6 @@ export default function PaymentsPage() {
               Registre recebimentos, pagamentos, estornos e gerencie contas de caixa.
             </p>
           </div>
-          <UserNav />
         </header>
 
         {!canManage ? (
@@ -790,7 +788,7 @@ export default function PaymentsPage() {
                                     onClick={() => {
                                       setSelectedPayment(payment);
                                       setReverseReason("");
-                                      setRefundAmount(payment.amount);
+                                      setRefundAmount(String(payment.amount ?? ""));
                                       setRefundReason("");
                                       setRefundMethod(payment.method);
                                     }}

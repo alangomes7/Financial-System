@@ -13,22 +13,9 @@ import {
 
 const sampleProduct: Product = {
   id: "product-1",
-  kind: "PRODUCT",
-  code: "001",
-  description: "Original item description",
-  ncm: "00012345",
-  cstCsosn: "010",
-  cfop: "5102",
-  unit: "UN",
+  name: "Original item",
   quantity: "3.2500",
-  unitPrice: "15.2500",
-  totalPrice: null,
-  discount: null,
-  icmsBase: "10.0000",
-  icmsValue: null,
-  ipiValue: null,
-  issqnBase: null,
-  issqnValue: null,
+  price: "15.2500",
   active: true,
   createdAt: "2026-01-01T10:00:00",
   updatedAt: null,
@@ -50,17 +37,20 @@ describe("products api client", () => {
 
     const result = await fetchProducts(
       "token",
-      { search: "  001 ", kind: "PRODUCT", active: true, page: 0, size: 10 },
+      { search: "  Original ", active: true, page: 0, size: 10 },
       fetchMock as unknown as typeof fetch,
       "http://test-api/api/v1",
     );
 
     expect(result.content[0].quantity).toBe("3.2500");
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://test-api/api/v1/products?search=001&kind=PRODUCT&active=true&page=0&size=10",
+      "http://test-api/api/v1/products?search=Original&active=true&page=0&size=10",
       expect.objectContaining({
-        headers: { Authorization: "Bearer token", Accept: "application/json" },
+        cache: "no-store",
       }),
+    );
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe(
+      "Bearer token",
     );
   });
 
@@ -103,14 +93,7 @@ describe("products api client", () => {
       status: 201,
       json: async () => sampleProduct,
     });
-    const request = {
-      kind: "PRODUCT" as const,
-      code: "001",
-      description: "Original item description",
-      ncm: "00012345",
-      unitPrice: "15.2500",
-      quantity: "1.0000",
-    };
+    const request = { name: "Original item", price: "15.2500", quantity: "1.0000" };
 
     const product = await createProduct(
       "token",
@@ -119,7 +102,7 @@ describe("products api client", () => {
       "http://test-api/api/v1",
     );
 
-    expect(product.ncm).toBe("00012345");
+    expect(product.name).toBe("Original item");
     expect(fetchMock).toHaveBeenCalledWith(
       "http://test-api/api/v1/products",
       expect.objectContaining({
@@ -238,7 +221,7 @@ describe("products api client", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ ...sampleProduct, description: "Updated item description" }),
+        json: async () => ({ ...sampleProduct, name: "Updated item" }),
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -291,11 +274,11 @@ describe("products api client", () => {
     const updated = await updateProduct(
       "token",
       "product-1",
-      { kind: "PRODUCT", description: "Updated item description" },
+      { name: "Updated item", quantity: "3.2500", price: "15.2500" },
       fetchMock as unknown as typeof fetch,
       "http://test-api/api/v1",
     );
-    expect(updated.description).toBe("Updated item description");
+    expect(updated.name).toBe("Updated item");
 
     const deactivated = await deactivateProduct(
       "token",

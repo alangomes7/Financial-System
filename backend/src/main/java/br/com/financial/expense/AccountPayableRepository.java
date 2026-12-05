@@ -36,8 +36,9 @@ public interface AccountPayableRepository extends JpaRepository<AccountPayableMo
   @Query(
       """
       SELECT p FROM AccountPayableModel p
+      LEFT JOIN p.supplier s
       WHERE p.companyId = :companyId
-        AND (:supplierId IS NULL OR p.supplier.id = :supplierId)
+        AND (:supplierId IS NULL OR s.id = :supplierId)
         AND (:expenseId IS NULL OR p.expense.id = :expenseId)
         AND (:categoryId IS NULL OR p.expense.category.id = :categoryId)
         AND (:status IS NULL OR p.status = :status)
@@ -63,8 +64,9 @@ public interface AccountPayableRepository extends JpaRepository<AccountPayableMo
           :search IS NULL
           OR LOWER(p.expense.description) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
           OR LOWER(p.expense.category.name) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
-          OR LOWER(p.supplier.legalName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%'))
-          OR (p.supplier.tradeName IS NOT NULL AND LOWER(p.supplier.tradeName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
+          OR (p.supplierName IS NOT NULL AND LOWER(p.supplierName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
+          OR (s IS NOT NULL AND LOWER(s.legalName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
+          OR (s IS NOT NULL AND s.tradeName IS NOT NULL AND LOWER(s.tradeName) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))
         )
       """)
   Page<AccountPayableModel> searchPayables(

@@ -55,11 +55,11 @@ describe("customers api client", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://test-api/api/v1/customers?search=Beta&active=true&page=0&size=20&sort=colaborador%2Casc",
       expect.objectContaining({
-        headers: {
-          Authorization: "Bearer token-123",
-          Accept: "application/json",
-        },
+        cache: "no-store",
       }),
+    );
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe(
+      "Bearer token-123",
     );
   });
 
@@ -81,11 +81,11 @@ describe("customers api client", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://test-api/api/v1/customers/cust-1",
       expect.objectContaining({
-        headers: {
-          Authorization: "Bearer token-123",
-          Accept: "application/json",
-        },
+        cache: "no-store",
       }),
+    );
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe(
+      "Bearer token-123",
     );
   });
 

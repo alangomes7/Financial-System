@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded in part by `V27__Simplify_products.sql` (which dropped `kind`, `code`, `ncm`, `cst_csosn`, `cfop`, `unit`, `total_price`, `discount`, `icms_*`, `ipi_value`, `issqn_*`, and `uq_products_company_code_ci` from `products`, renaming `description` → `name`, `quantity_on_hand` → `quantity`, and `unit_price` → `price`; `ProductKind` and `ProductUnit` remain in use on `invoice_line_items` and `sale_items`).
 
 ## Decisions
 

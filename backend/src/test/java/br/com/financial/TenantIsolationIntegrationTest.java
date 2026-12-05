@@ -162,45 +162,7 @@ class TenantIsolationIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.totalElements").value(0));
 
-    String supplierABody =
-        mockMvc
-            .perform(
-                post("/api/v1/suppliers")
-                    .header("Authorization", "Bearer " + tokenA)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(
-                        """
-                        {
-                          "legalName": "Fornecedor Alpha Segredo Ltda.",
-                          "taxDocument": "11.222.333/0001-81"
-                        }
-                        """))
-            .andExpect(status().isCreated())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    String supplierAId = JsonPath.read(supplierABody, "$.id");
-
-    // Same CNPJ allowed in Company B, Company A's supplier unreachable from B
-    mockMvc
-        .perform(
-            post("/api/v1/suppliers")
-                .header("Authorization", "Bearer " + tokenB)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    """
-                    {
-                      "legalName": "Fornecedor Beta Mesmo CNPJ",
-                      "taxDocument": "11.222.333/0001-81"
-                    }
-                    """))
-        .andExpect(status().isCreated());
-    mockMvc
-        .perform(
-            get("/api/v1/suppliers/" + supplierAId).header("Authorization", "Bearer " + tokenB))
-        .andExpect(status().isNotFound());
-
-    // 4. Products (same code allowed across companies) & fiscal birds (same bandNumber allowed)
+    // 4. Products & fiscal birds (same bandNumber allowed across companies)
     String productABody =
         mockMvc
             .perform(
@@ -210,12 +172,9 @@ class TenantIsolationIntegrationTest {
                     .content(
                         """
                         {
-                          "kind": "PRODUCT",
-                          "code": "SKU-SHARED-01",
-                          "description": "Produto Alpha Exclusivo",
-                          "unit": "UN",
+                          "name": "Produto Alpha Exclusivo",
                           "quantity": "10.0000",
-                          "unitPrice": "100.0000"
+                          "price": "100.0000"
                         }
                         """))
             .andExpect(status().isCreated())
@@ -233,12 +192,9 @@ class TenantIsolationIntegrationTest {
                     .content(
                         """
                         {
-                          "kind": "PRODUCT",
-                          "code": "SKU-SHARED-01",
-                          "description": "Produto Beta",
-                          "unit": "UN",
+                          "name": "Produto Beta",
                           "quantity": "5.0000",
-                          "unitPrice": "50.0000"
+                          "price": "50.0000"
                         }
                         """))
             .andExpect(status().isCreated())
@@ -367,37 +323,6 @@ class TenantIsolationIntegrationTest {
                         .formatted(customerAId, today, productAId)))
         .andExpect(status().isNotFound());
 
-    // Negotiations with responsibleName
-    String negotiationABody =
-        mockMvc
-            .perform(
-                post("/api/v1/finance/negotiations")
-                    .header("Authorization", "Bearer " + tokenA)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(
-                        """
-                        {
-                          "customerId": "%s",
-                          "receivableId": "%s",
-                          "responsibleName": "Maria Cobrança",
-                          "status": "OPEN",
-                          "nextFollowUpDate": "%s"
-                        }
-                        """
-                            .formatted(customerAId, receivableAId, today.plusDays(2))))
-            .andExpect(status().isCreated())
-            .andExpect(jsonPath("$.responsibleName").value("Maria Cobrança"))
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    String negotiationAId = JsonPath.read(negotiationABody, "$.id");
-
-    mockMvc
-        .perform(
-            get("/api/v1/finance/negotiations/" + negotiationAId)
-                .header("Authorization", "Bearer " + tokenB))
-        .andExpect(status().isNotFound());
-
     // Reminders + scheduler processQueue remain company-scoped
     mockMvc
         .perform(post("/api/v1/notifications/generate").header("Authorization", "Bearer " + tokenA))
@@ -434,7 +359,7 @@ class TenantIsolationIntegrationTest {
                         """
                         {
                           "categoryId": "%s",
-                          "supplierId": "%s",
+                          "supplierName": "Fornecedor Alpha Segredo Ltda.",
                           "description": "Despesa Alpha Exclusiva",
                           "amount": "150.00",
                           "issueDate": "%s",
@@ -442,7 +367,7 @@ class TenantIsolationIntegrationTest {
                           "recurring": false
                         }
                         """
-                            .formatted(categoryAId, supplierAId, today, today.plusDays(5))))
+                            .formatted(categoryAId, today, today.plusDays(5))))
             .andExpect(status().isCreated())
             .andReturn()
             .getResponse()
@@ -619,60 +544,13 @@ class TenantIsolationIntegrationTest {
     mockMvc
         .perform(get("/api/v1/finance/cash-flow").header("Authorization", "Bearer " + tokenA))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.totalInflows").value(100.0));
+        .andExpect(jsonPath("$.totalInflows").value("100.00"));
     mockMvc
         .perform(get("/api/v1/finance/cash-flow").header("Authorization", "Bearer " + tokenB))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.totalInflows").value(25.0));
+        .andExpect(jsonPath("$.totalInflows").value("25.00"));
 
-    // 7. Payroll recipients, periods, corrections & PDF isolation
-    mockMvc
-        .perform(
-            post("/api/v1/payroll/recipients")
-                .header("Authorization", "Bearer " + tokenA)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"Colaborador Alpha\"}"))
-        .andExpect(status().isCreated());
-    UUID recipientAId =
-        jdbcTemplate.queryForObject(
-            "SELECT id FROM payroll_recipients WHERE company_id = ?", UUID.class, companyAId);
-
-    String payrollABody =
-        mockMvc
-            .perform(
-                post("/api/v1/payroll/periods")
-                    .header("Authorization", "Bearer " + tokenA)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(
-                        """
-                        {
-                          "recipientId": "%s",
-                          "periodStart": "%s",
-                          "periodEnd": "%s",
-                          "grossAmount": 3000.00,
-                          "additionsAmount": 200.00,
-                          "deductionsAmount": 100.00,
-                          "description": "Folha Alpha"
-                        }
-                        """
-                            .formatted(recipientAId, today.withDayOfMonth(1), today)))
-            .andExpect(status().isCreated())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    String payrollAId = JsonPath.read(payrollABody, "$.id");
-
-    mockMvc
-        .perform(
-            get("/api/v1/payroll/periods/" + payrollAId + "/pdf")
-                .header("Authorization", "Bearer " + tokenB))
-        .andExpect(status().isNotFound());
-    mockMvc
-        .perform(get("/api/v1/payroll/periods").header("Authorization", "Bearer " + tokenB))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.totalElements").value(0));
-
-    // 8. Native SQL Reports (CSV/XLSX/PDF across all 6 report types) exclude Company A data from B
+    // 7. Native SQL Reports (CSV/XLSX/PDF across all 6 report types) exclude Company A data from B
     for (String reportType :
         new String[] {
           "RECEIVABLES", "PAYABLES", "INCOME_EXPENSE", "SALES", "CASH_FLOW", "CUSTOMERS_SUPPLIERS"
