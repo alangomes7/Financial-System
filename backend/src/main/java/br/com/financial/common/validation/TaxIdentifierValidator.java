@@ -34,6 +34,11 @@ public class TaxIdentifierValidator implements ConstraintValidator<ValidTaxIdent
     return false;
   }
 
+  public static boolean isValidCpfOnly(String raw) {
+    String digits = normalize(raw);
+    return digits.length() == 11 && isValidCpf(digits);
+  }
+
   private static boolean isValidCpf(String digits) {
     if (allDigitsEqual(digits)) {
       return false;

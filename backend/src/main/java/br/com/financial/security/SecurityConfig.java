@@ -67,11 +67,24 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/info")
                     .permitAll()
+                    .requestMatchers("/api/webhooks/whatsapp")
+                    .permitAll()
                     .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
                     .permitAll()
                     .requestMatchers("/api/admin/**")
                     .hasRole("SYSTEM_ADMIN")
-                    .requestMatchers("/api/company/**")
+                    .requestMatchers(
+                        "/api/company/**",
+                        "/api/customers/**",
+                        "/api/products/**",
+                        "/api/inventory/**",
+                        "/api/sales/**",
+                        "/api/installments/**",
+                        "/api/payments/**",
+                        "/api/dashboard/**",
+                        "/api/reminders/**",
+                        "/api/settings/**",
+                        "/api/whatsapp/**")
                     .hasRole("COMPANY_ACCOUNT")
                     .anyRequest()
                     .authenticated())

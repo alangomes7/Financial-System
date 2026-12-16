@@ -41,3 +41,19 @@ app:
       email: ${APP_ADMIN_BOOTSTRAP_EMAIL:}
       password: ${APP_ADMIN_BOOTSTRAP_PASSWORD:}
       name: ${APP_ADMIN_BOOTSTRAP_NAME:System Administrator}
+  notifications:
+    provider: ${APP_NOTIFICATIONS_PROVIDER:MOCK}
+    max-retries: ${APP_NOTIFICATIONS_MAX_RETRIES:3}
+    retry-delay-seconds: ${APP_NOTIFICATIONS_RETRY_DELAY_SECONDS:60}
+    scheduler-enabled: ${APP_NOTIFICATIONS_SCHEDULER_ENABLED:true}
+    poll-interval-ms: ${APP_NOTIFICATIONS_POLL_INTERVAL_MS:30000}
+    automatic-generation-interval-ms: ${APP_NOTIFICATIONS_AUTO_GEN_INTERVAL_MS:300000}
+  whatsapp:
+    api-base-url: ${APP_WHATSAPP_API_BASE_URL:https://graph.facebook.com}
+    api-version: ${APP_WHATSAPP_API_VERSION:v21.0}
+    webhook-verify-token: ${APP_WHATSAPP_WEBHOOK_VERIFY_TOKEN:local-dev-verify-token}
+    app-secret: ${APP_WHATSAPP_APP_SECRET:local-dev-app-secret}
+    encryption-key: ${APP_WHATSAPP_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+    embedded-signup-app-id: ${APP_WHATSAPP_EMBEDDED_SIGNUP_APP_ID:}
+    embedded-signup-config-id: ${APP_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID:}
+    token-expiry-warning-days: ${APP_WHATSAPP_TOKEN_EXPIRY_WARNING_DAYS:7}
