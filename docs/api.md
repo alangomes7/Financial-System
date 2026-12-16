@@ -1,52 +1,213 @@
-# REST API
+# REST API Specification & Backend Scope
 
-Base URL: `/api/v1` (with `/api/whatsapp` also mapped as an alias for the multi-tenant WhatsApp controller and webhook). Protected calls require `Authorization: Bearer <access-token>`. JSON validation and business errors are handled by `GlobalExceptionHandler` and returned as `ApiErrorResponse`. Pagination uses Spring pageable parameters (`page`, `size`, `sort`) with default size `20` and maximum size `100`.
+> Source of truth: [README.md](../README.md)
 
-## Public, authentication, and webhook endpoints
+## 1. API Overview & Design Conventions
 
-| Method | Endpoint | Auth | Notes |
-|---|---|---|---|
-| `GET` | `/api/v1/health` | Public | Database connectivity check (`200 UP` / `503 DOWN`) |
-| `GET` | `/actuator/health/**`, `/actuator/info` | Public | Probes enabled; `health.show-details: never` |
-| `GET` | `/v3/api-docs/**`, `/swagger-ui.html` | Public (non-prod) | Disabled in `production` profile |
-| `POST` | `/api/v1/auth/company/login` | Public (rate-limited) | `COMPANY` login (`LoginRequest` → `TokenResponse`) |
-| `POST` | `/api/v1/auth/admin/login` | Public (rate-limited) | `SYSTEM_ADMINISTRATOR` login |
-| `POST` | `/api/v1/auth/refresh` | Public (rate-limited) | Rotates refresh token (`RefreshRequest` → `TokenResponse`) |
-| `POST` | `/api/v1/auth/logout` | Public (rate-limited) | Revokes refresh token (`204 No Content`) |
-| `GET` / `POST` | `/api/v1/webhooks/whatsapp` | Public (HMAC verified) | Legacy reminder webhook (`WHATSAPP_WEBHOOK_VERIFY_TOKEN` / `X-Hub-Signature-256`) |
-| `GET` / `POST` | `/api/v1/whatsapp/webhook` (and `/api/whatsapp/webhook`) | Public (HMAC verified) | Multi-tenant Meta webhook (`APP_WHATSAPP_WEBHOOK_VERIFY_TOKEN` / raw-body `X-Hub-Signature-256`) |
+The backend is built as a **modular monolith** using **Java 25**, **Spring Boot**, **Spring Security + JWT**, **Jakarta Bean Validation**, and **OpenAPI / Swagger** for API documentation.
 
-## System administrator APIs (`ROLE_SYSTEM_ADMINISTRATOR`)
+### Design Principles
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/api/v1/admin/companies` | List companies (`search`, `active`, paginated) |
-| `GET` | `/api/v1/admin/companies/{id}` | Get company details |
-| `POST` | `/api/v1/admin/companies` | Create company + `COMPANY` auth account + default categories/cash accounts/reminder rules |
-| `PUT` | `/api/v1/admin/companies/{id}` | Update company profile/settings |
-| `POST` | `/api/v1/admin/companies/{id}/activate` | Activate company and account |
-| `POST` | `/api/v1/admin/companies/{id}/deactivate` | Deactivate company and revoke sessions |
-| `POST` | `/api/v1/admin/companies/{id}/reset-password` | Reset company account password (`204 No Content`) |
+- **DTO isolation:** Use DTOs for all API requests and responses; never expose JPA entities directly through REST endpoints.
+- **Validation:** Enforce input constraints using Jakarta Bean Validation (`common/validation`).
+- **Centralized error handling & responses:** Standardize error payloads and responses (`common/exception`, `common/response`).
+- **Backend authority:** Financial calculations (subtotals, sale totals, outstanding balances) and derived statuses (installment and sale financial status) are computed by the backend, never trusted from clients.
+- **Explicit business actions:** Sensitive financial and inventory operations use explicit action endpoints rather than generic `PUT`/`PATCH` CRUD updates.
+- **Transactional boundaries:** Financial and inventory mutations execute within database transactions in service classes.
 
-## Company operational APIs (`ROLE_COMPANY`)
+---
 
-All endpoints below resolve `companyId` strictly from the authenticated `COMPANY` JWT via `PrincipalResolver.requireCompany`.
+## 2. Authentication, Authorization & Security
 
-| Module | Endpoints |
+### 2.1 Authentication
+
+- **Mechanism:** Spring Security + JWT.
+- **Password storage:** Secure password hashing; plaintext passwords are never stored.
+- **Separate authentication flows:**
+  - Company Account login: `POST /api/auth/login`
+  - System Administrator login: `POST /api/admin/auth/login`
+- **Token lifecycle:** Token expiration and secure refresh strategy.
+- **Account status enforcement:** Login and access must respect both `company_accounts.enabled` and `companies.status` (`ACTIVE` / `INACTIVE`).
+
+### 2.2 Authorization & Tenant Context
+
+| Actor | Access Scope |
 |---|---|
-| **Company settings** | `GET /company`, `PUT /company` |
-| **Customers** | `GET/POST /customers`, `GET/PUT/DELETE /customers/{id}` (`DELETE` soft-deactivates) |
-| **Products** | `GET/POST /products`, `GET/PUT/DELETE /products/{id}` (`name`, `quantity`, `price`); `GET/POST /products/{id}/movements`; `POST /products/invoice-lines`, `GET /products/{id}/invoice-lines` |
-| **Sales** | `GET/POST /sales`, `GET /sales/{id}`, `POST /sales/{id}/confirm`, `PUT /sales/{id}/installments` (adjust planned or unpaid installment balances), `POST /sales/{id}/cancel`, `POST /sales/{id}/payments`, `GET /sales/{id}/receivables`, `GET /sales/{id}/pdf` (non-fiscal `application/pdf` receipt) |
-| **Receivables** | `GET /finance/receivables`, `GET /finance/receivables/{id}`, `POST /finance/receivables/{id}/payments`, `POST /finance/receivables/{id}/cancel`, `POST /finance/receivables/{id}/write-off` |
-| **Expense categories** | `GET/POST /finance/expense-categories`, `PUT/DELETE /finance/expense-categories/{id}` |
-| **Expenses** | `GET/POST /finance/expenses`, `GET /finance/expenses/{id}`, `POST /finance/expenses/{id}/cancel`, `GET/POST /finance/expenses/{id}/attachments`, `GET /finance/expenses/{id}/attachments/{attachmentId}/download`, `DELETE /finance/expenses/{id}/attachments/{attachmentId}` |
-| **Payables** | `GET /finance/payables`, `GET /finance/payables/{id}`, `POST /finance/payables/{id}/payments`, `POST /finance/payables/{id}/cancel` |
-| **Payments & cash** | `GET/POST /finance/payments` (optional `Idempotency-Key`), `GET /finance/payments/{id}`, `POST /finance/payments/{id}/reverse` (`Idempotency-Key`), `POST /finance/payments/{id}/refund` (`Idempotency-Key`); `GET/POST /finance/cash-accounts`, `PUT/DELETE /finance/cash-accounts/{id}`; `GET /finance/cash-flow`, `GET /finance/reconciliation` |
-| **Notifications** | `GET /notifications`, `POST /notifications/generate`, `POST /notifications/send`, `POST /notifications/{id}/retry`, `GET /notifications/rules`, `PUT /notifications/rules/{id}`, `PUT /notifications/preferences/{customerId}` |
-| **Reminders** | `GET /reminders/config`, `GET /reminders/compose`, `GET /reminders`, `GET /reminders/{id}`, `POST /reminders/whatsapp` (`multipart/form-data`), `POST /reminders/{id}/send`, `GET /reminders/{id}/attachments/{attachmentId}/download`, `DELETE /reminders/{id}/attachments/{attachmentId}` |
-| **WhatsApp Cloud API** | Mounted at `/api/v1/whatsapp` and `/api/whatsapp` (mutating endpoints rate-limited): `GET/DELETE /integration`, `POST /integration/embedded-signup`, `POST /integration/test`, `POST /messages/{text,document,image}`, `GET /messages`, `GET /messages/{id}`, `GET /messages/{id}/status`, `GET /media/{mediaId}`, `GET/POST /templates`, `POST /templates/sync`, `DELETE /templates/{id}`, `GET/PUT /customers/{customerId}/policy`. See [WhatsApp Integration](whatsapp-integration.md) |
-| **Fiscal (birds)** | `POST/GET /fiscal/birds`, `GET /fiscal/birds/{id}` (backend API only) |
-| **Reports** | `GET /reports/export?type={RECEIVABLES\|PAYABLES\|INCOME_EXPENSE\|CASH_FLOW\|SALES\|CUSTOMERS_SUPPLIERS}&format={csv\|xlsx\|pdf}&from=...&to=...` |
+| **System Administrator** | Platform-level operations (`/api/admin/**`) such as registering, updating, activating, and deactivating companies |
+| **Company Account** | Business operations scoped strictly to its own company; cannot access platform administration |
 
-> **Removed / inactive endpoints:** Legacy `/api/v1/auth/login`, `/api/v1/accounts`, `/api/v1/suppliers`, `/api/v1/finance/negotiations`, and payroll statement endpoints have been removed.
+**Tenant Identification Rule:**
+- `company_id` must **always** be extracted from the authenticated security context (`TenantContext`, populated via `JwtAuthenticationFilter`), never from frontend-supplied `company_id` fields or parameters.
+- Company ownership must be validated on every relevant operation.
+
+### 2.3 Data Protection
+
+- HTTPS for all production communication.
+- Sensitive credentials encrypted or securely hashed as appropriate.
+- Restricted access to personal information (e.g., customer CPF, WhatsApp, address, photo).
+- Preserved audit trails for financial and inventory operations.
+- Compliance with applicable LGPD requirements.
+
+---
+
+## 3. Endpoint Scope Overview
+
+| Domain | Endpoint | Operation |
+|---|---|---|
+| Authentication | `POST /api/auth/login` | Company login |
+| Authentication | `POST /api/admin/auth/login` | Administrator login |
+| Companies | `/api/admin/companies` | Company management |
+| Customers | `/api/customers` | Customer CRUD |
+| Products | `/api/products` | Product CRUD |
+| Inventory | `/api/inventory/movements` | Stock history |
+| Sales | `/api/sales` | Sales management |
+| Installments | `/api/installments` | Installment queries |
+| Payments | `/api/payments` | Payment management |
+| Reminders | `/api/reminders` | Reminder management |
+| Dashboard | `/api/dashboard` | Financial summaries |
+| Settings | `/api/settings` | Company configuration |
+
+---
+
+## 4. Explicit Business Actions
+
+Sensitive financial operations use explicit business action endpoints rather than generic CRUD mutations:
+
+```http
+POST /api/sales
+POST /api/sales/{id}/confirm
+POST /api/sales/{id}/cancel
+
+POST /api/installments/{id}/payments
+
+POST /api/reminders
+POST /api/reminders/{id}/send
+
+GET /api/customers/{id}/financial-history
+GET /api/dashboard/financial-summary
+```
+
+---
+
+## 5. Domain API Breakdown
+
+### 5.1 Authentication (`/api/auth/login`, `/api/admin/auth/login`)
+- **Actors:** Company Account (`POST /api/auth/login`) and System Administrator (`POST /api/admin/auth/login`).
+- **Behavior:** Authenticates credentials, enforces account/company activation status, and issues JWT credentials with token expiration and refresh support.
+
+### 5.2 Companies (`/api/admin/companies`)
+- **Actor:** System Administrator only.
+- **Operations:** Register companies (with validated CPF/CNPJ `tax_identifier` and single `company_account`), update company information, activate/deactivate company accounts, and view registered companies.
+
+### 5.3 Customers (`/api/customers`)
+- **Actor:** Company Account.
+- **Operations:** Register, update, search, and soft-delete customers; retrieve customer purchase history, financial information, outstanding balances, and payment history (`GET /api/customers/{id}/financial-history`).
+- **Constraints:** CPF is mandatory, validated, and unique within the company; soft deletion preserves financial history.
+
+### 5.4 Products (`/api/products`)
+- **Actor:** Company Account.
+- **Operations:** Register and update products, manage prices (`>= 0`), track available quantities (`>= 0`), and soft-delete catalog entries without affecting historical sales.
+
+### 5.5 Inventory (`/api/inventory/movements`)
+- **Actor:** Company Account.
+- **Operations:** Query product stock movement history (`SALE`, `PURCHASE`, `ADJUSTMENT`, `RETURN`, `CANCELLATION`) showing `previous_quantity`, `quantity_change`, `new_quantity`, `reason`, and optional `sale_id`.
+
+### 5.6 Sales (`/api/sales`)
+- **Actor:** Company Account.
+- **Operations:** Create sales with customer, products, discounts, and installment conditions (`POST /api/sales`), confirm sales with transactional stock validation & deduction (`POST /api/sales/{id}/confirm`), cancel sales with stock restoration (`POST /api/sales/{id}/cancel`), and view sales history.
+- **Constraints:** Totals and subtotals are computed server-side; `sale_items` capture historical `product_name` and `unit_price` snapshots.
+
+### 5.7 Installments (`/api/installments`)
+- **Actor:** Company Account.
+- **Operations:** Query installments and filter upcoming, overdue, unpaid, or partially paid obligations.
+- **Derived state:** Exposes calculated `PENDING`, `PARTIALLY_PAID`, `PAID`, and `OVERDUE` status (including whether a `PARTIALLY_PAID` installment is also overdue) and outstanding balance (`amount - confirmed payments`).
+
+### 5.8 Payments (`/api/payments` & `/api/installments/{id}/payments`)
+- **Actor:** Company Account.
+- **Operations:** Register full or partial payments against a specific installment (`POST /api/installments/{id}/payments`) with `payment_method` (`PIX`, `CASH`, `CREDIT_CARD`, `DEBIT_CARD`, `BANK_TRANSFER`, `OTHER`), `transaction_reference`, and `notes`; manage payment lifecycle (`CONFIRMED`, `CANCELLED`, `REFUNDED`).
+- **Constraints:** Transactional locking prevents concurrent overpayment; cancelled payments are excluded from settled balances.
+
+### 5.9 Reminders (`/api/reminders`) & WhatsApp Integration
+- **Actor:** Company Account (and WhatsApp Cloud API webhooks).
+- **Operations:** Create reminder drafts (`POST /api/reminders`), attach PDF/image files (stored in external object storage), send manual WhatsApp reminders (`POST /api/reminders/{id}/send`), and view reminder history and status (`SCHEDULED`, `PENDING`, `PROCESSING`, `SENT`, `FAILED`, `CANCELLED`).
+- **Webhooks:** WhatsApp Cloud API webhook events update delivery statuses asynchronously when available.
+
+### 5.10 Dashboard (`/api/dashboard`)
+- **Actor:** Company Account.
+- **Operations:** Retrieve financial summaries (`GET /api/dashboard/financial-summary`), total sales, total received payments, outstanding balances, overdue installments, monthly financial reports, and inventory reports.
+
+### 5.11 Settings (`/api/settings`)
+- **Actor:** Company Account.
+- **Operations:** View and update company preferences in `company_settings`: `automatic_reminders_enabled`, `reminder_days_before`, `reminder_days_after`, `max_reminders_per_installment`, and `minimum_reminder_interval_days`.
+
+---
+
+## 6. Backend Module & Package Architecture
+
+```text
+br.com.financial/
+│
+├── auth/
+├── admin/
+├── company/
+├── customer/
+├── product/
+├── inventory/
+├── sale/
+├── installment/
+├── payment/
+├── reminder/
+├── whatsapp/
+├── dashboard/
+│
+├── security/
+│   ├── JwtAuthenticationFilter
+│   ├── SecurityConfig
+│   └── TenantContext
+│
+├── config/
+│
+├── common/
+│   ├── exception/
+│   ├── validation/
+│   └── response/
+│
+└── FinancialApplication.java
+```
+
+Each business module follows a consistent internal layering:
+
+```text
+module/
+├── controller/
+├── service/
+├── repository/
+├── entity/
+├── dto/
+└── mapper/
+```
+
+---
+
+## 7. API Testing Scope
+
+Integration tests use **JUnit + PostgreSQL Testcontainers** and cover:
+
+- Company registration and administrator flows
+- Company and administrator authentication
+- Customer and product CRUD
+- Sale creation, confirmation, and automatic stock deduction
+- Sale cancellation and stock restoration
+- Payment registration and partial payment handling
+- Reminder creation and sending
+- Strict tenant isolation (e.g., Company A cannot access Company B records)
+- Concurrency protection (no stock oversell on concurrent sales; no overpayment on concurrent installment payments)
+
+---
+
+## Related Documentation
+
+- [Project Overview & Architecture (README.md)](../README.md)
+- [Database Architecture](./DATABASE.md)
+- [Business Rules](./BUSINESS_RULES.md)
+- [Development Roadmap](./ROADMAP.md)

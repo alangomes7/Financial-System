@@ -1,221 +1,1206 @@
-# Financial Management System
+# Financial System
 
-A multi-company modular monolith for managing Brazilian business financial operations with strict tenant isolation. It centralizes customers (CRM/business records only), simplified products, sales, installments, accounts receivable, expenses, accounts payable, payments, cash-flow tracking, payment reminders, tenant-scoped WhatsApp Cloud API messaging, and financial exports in one hosted application.
+**Multi-tenant SaaS for Company, Sales, Inventory, and Financial Management**
 
-Each company operates in an isolated tenant workspace through a dedicated `COMPANY` account, while platform operators use a separate `SYSTEM_ADMINISTRATOR` account to create, update, activate/deactivate, and reset credentials for company accounts without accessing company operational data.
+## 1. Project Overview
 
-## Project status
+Financial System is a multi-tenant SaaS application designed to help companies manage their customers, products, sales, inventory, payments, installments, and payment reminders.
 
-**Stage:** Implemented operational multi-company platform (commercial SaaS billing, subscriptions, trials, and plan entitlements remain planned).  
-**Scope:** Multi-company tenant isolation, Brazilian Portuguese (`pt-BR`) UI, BRL currency (`NUMERIC`/`BigDecimal`), `America/Sao_Paulo` timezone, non-fiscal sale receipt PDFs, payment reminders, and Meta WhatsApp Cloud API integration.
+The platform provides a centralized environment where each registered company can independently manage its business operations and financial information.
 
-> **Out of scope / removed modules:** Official CLT payroll (`folha`), internal payroll statements, customer negotiations, and standalone supplier management UI/REST CRUD are not part of the active application.
+The system has two administrative concepts:
 
-## Key decisions
+- **System Administrator:** Responsible for managing companies registered on the platform.
+- **Company Account:** Responsible for managing the company's internal business operations.
 
-| Area | Decision |
-| --- | --- |
-| Business model | Multi-company SaaS foundation (`SYSTEM_ADMINISTRATOR` + `COMPANY` accounts; commercial billing planned) |
-| Architecture | Spring Boot modular monolith + Next.js App Router frontend |
-| Frontend | Next.js `16.4.3`, React `19.3.0`, TypeScript `5`, Tailwind CSS `4`, `react-toastify`, native `fetch`, custom `validation.ts` |
-| Backend | Java `25` (LTS) and Spring Boot `4.1.2` (`@EnableScheduling`, `@EnableAsync`) |
-| Database & migrations | PostgreSQL `17-alpine`, Spring Data JPA / Hibernate (`ddl-auto: validate`), Flyway (`V1`–`V30`) |
-| API & docs | Versioned REST API (`/api/v1`), SpringDoc OpenAPI `3.2.0` (disabled in `production`) |
-| Authentication & security | Spring Security, stateless HS256 JWT with session (`sid`) revocation check, Argon2id password hashing |
-| Exports & PDFs | Apache POI `5.4.1` (XLSX), CSV, and in-house `SimplePdf` (reports & non-fiscal sale receipt PDFs) |
-| Notifications & messaging | Payment reminders + multi-tenant Meta WhatsApp Business Platform Cloud API (`v24.0`) + legacy reminder webhook (`v21.0`) |
-| Infrastructure & CI | Docker Compose (PostgreSQL), GitHub Actions (`gitleaks`, `dependency-review`, `trivy`, backend `verify`, frontend checks) |
-| Localization | Brazilian Portuguese (`pt-BR`), `BRL`, `DD/MM/YYYY`, `America/Sao_Paulo` |
+Each company has exactly one login account in the initial version. Its business data must remain isolated from all other companies.
 
-## Implemented capabilities
+### Main Objectives
 
-- **Platform administration (`SYSTEM_ADMINISTRATOR`):** Dedicated `/admin/login` and `/admin/companies` workspace to create, edit, activate, deactivate, and reset passwords for company accounts.
-- **Dashboard (`/`):** Current reconciled receivable and payable balances, combined overdue balance, estimated cash position (`opening balances + all-time net posted cash movement`), and date-filtered cash-flow summaries by method and cash account.
-- **Company settings (`/settings`):** Company profile, currency, timezone, and contact details used on documents, plus navigation to WhatsApp Cloud API settings.
-- **Customers (`/customers`):** Internal CRM records (`colaborador`, CPF, RG, Google Drive email, contact phone, address, optional `ctf` and `criatorio`) with reminder history; customers cannot authenticate.
-- **Products (`/products`):** Simplified catalog (`name`, `quantity`, `price`, `active` per Flyway `V27`); backend also exposes `/api/v1/products/{id}/movements` and `/api/v1/products/invoice-lines` endpoints.
-- **Sales & receivables (`/sales`, `/sales/[id]/documento`, `/receivables`):** Draft/confirm/cancel sales, multi-item lines with item and sale discounts, additional charges, installment schedules, inline unpaid installment balance adjustments (`PUT /api/v1/sales/{id}/installments`), printable non-fiscal receipt and backend PDF download (`GET /api/v1/sales/{id}/pdf`), partial/full payments, cancellations, and write-offs.
-- **Expenses & payables (`/expenses`, `/payables`):** Expense categories, one-off and recurring expenses (`WEEKLY` to `YEARLY`), linked accounts payable, private per-company file attachments (`PDF`, `PNG`, `JPG`, `WEBP`, `CSV`, `XLSX`), and payable settlements.
-- **Payments & cash accounts (`/payments`):** Cash accounts with opening balances, posted receipts/disbursements with `Idempotency-Key`, reversals, refunds, cash-flow summaries, and balance reconciliation.
-- **Payment reminders (`/reminders`):** Scheduled/manual reminders, WhatsApp reminder composer with attachments, delivery attempt logs, and legacy webhook tracking (`/api/v1/webhooks/whatsapp`).
-- **Multi-tenant WhatsApp Cloud API (`/dashboard/settings/integrations/whatsapp`):** Per-company Meta Embedded Signup, AES-256-GCM encrypted token storage, private media uploads (`application/pdf`, `image/jpeg`, `image/png`), direct sale PDF delivery via `WhatsAppSalePort`, customer opt-in/opt-out and 24-hour customer service window enforcement, approved Meta templates, transactional outbox retries with ambiguous-timeout duplicate protection, and raw-body HMAC-SHA256 webhooks (`/api/v1/whatsapp/webhook`). See [WhatsApp Cloud API Integration](docs/whatsapp-integration.md).
-- **Reports & exports (`/reports`):** PDF, XLSX, and CSV exports (`RECEIVABLES`, `PAYABLES`, `INCOME_EXPENSE`, `CASH_FLOW`, `SALES`, `CUSTOMERS_SUPPLIERS`).
-- **Backend fiscal birds API:** `/api/v1/fiscal/birds` CRUD (backend API only; no frontend UI or NF-e emission).
-- **Audit & operations:** `audit_events` trail, `/api/v1/health`, Actuator liveness/readiness probes, rate limiting on auth and WhatsApp mutating endpoints, and database backup/restore scripts.
+- Manage company registration and access.
+- Register and manage customers.
+- Manage products and inventory.
+- Register sales containing multiple products.
+- Generate payment installments.
+- Register full and partial payments.
+- Track outstanding balances and overdue payments.
+- Send manual and automatic WhatsApp reminders.
+- Provide financial summaries and reports.
 
-## Repository structure
+---
+
+## 2. Business Architecture
+
+### 2.1 System Hierarchy
 
 ```text
-Financial-System/
-├── frontend/                              # Next.js 16 App Router application
-├── backend/                               # Spring Boot 4.1.2 modular monolith (br.com.financial)
-├── infrastructure/
-│   ├── database/                          # Postgres init scripts, backup.sh, restore-drill.sh, systemd units
-│   └── docker/                            # Container notes (root docker-compose.yml runs PostgreSQL)
-├── .github/workflows/ci.yml               # CI: gitleaks, dependency-review, trivy, backend & frontend checks
-├── docs/
-│   ├── PRODUCT_OVERVIEW.md                # Product scope and SaaS status
-│   ├── architecture.md                    # Stack, backend packages, frontend routes, request flow
-│   ├── requirements.md                    # Functional & non-functional requirements
-│   ├── database.md                        # Schema overview & Flyway migrations V1–V30
-│   ├── api.md                             # REST API endpoint reference
-│   ├── USER_ROLES_AND_PERMISSIONS.md      # Two-account model & enforcement
-│   ├── MULTI_TENANCY.md                   # Tenant isolation across auth, services, storage & DB
-│   ├── SECURITY.md                        # Security controls & residual risks
-│   ├── production-security.md             # Production hardening & CI release checklist
-│   ├── development.md                     # Local setup, testing & troubleshooting
-│   ├── DEPLOYMENT.md                      # Build & deployment guide
-│   ├── operations-runbook.md              # Backups, restore drills, health & incident response
-│   ├── whatsapp-integration.md            # Multi-tenant Meta WhatsApp Cloud API guide
-│   ├── ROADMAP.md                         # Current scope & future SaaS priorities
-│   ├── Financial-Management-System-Roadmap-Updated.md  # Historical phased build blueprint
-│   └── adr/                               # Architecture Decision Records (0001–0007)
-├── docker-compose.yml                     # Local PostgreSQL 17 Alpine service
-├── .env.example                           # Backend & database environment template
-├── .editorconfig
-├── .gitattributes
-├── .gitignore
-└── README.md
+FINANCIAL SYSTEM
+│
+├── SYSTEM ADMINISTRATOR
+│   ├── Register companies
+│   ├── Update company information
+│   ├── Activate companies
+│   └── Deactivate companies
+│
+├── COMPANY A
+│   ├── Company Account
+│   ├── Customers
+│   ├── Products
+│   ├── Inventory
+│   ├── Sales
+│   ├── Installments
+│   ├── Payments
+│   └── Reminders
+│
+└── COMPANY B
+    ├── Company Account
+    ├── Customers
+    ├── Products
+    ├── Inventory
+    ├── Sales
+    ├── Installments
+    ├── Payments
+    └── Reminders
 ```
 
-## Quick start
+### 2.2 Multi-Tenant Architecture
 
-Prerequisites:
+The application follows a shared-database, shared-schema multi-tenant architecture.
 
-- Git
-- Docker Desktop or Docker Engine with Compose v2
-- JDK 25 (e.g., Eclipse Temurin 25) with `JAVA_HOME` set — Maven is provided via the wrapper
-- Node.js 24 LTS (`.nvmrc`) and npm
+All companies share the same PostgreSQL database, but their business records are logically isolated.
 
-1. Copy environment templates:
+**Core rule:** Every company-owned entity must contain a `company_id` referencing its owner.
 
-```bash
-cp .env.example .env                              # Windows: Copy-Item .env.example .env
-cp frontend/.env.example frontend/.env.local      # Windows: Copy-Item frontend\.env.example frontend\.env.local
+Examples:
+
+- A customer belongs to one company.
+- A product belongs to one company.
+- A sale belongs to one company.
+- An installment belongs to one company.
+- A payment belongs to one company.
+- A reminder belongs to one company.
+
+The backend must never allow one company to access another company's records.
+
+### 2.3 User and Authentication Model
+
+The initial version supports two account types:
+
+| Account | Responsibilities |
+|---|---|
+| System Administrator | Platform-level company management |
+| Company Account | Company-level business management |
+
+Business rules:
+
+1. Each company must have exactly one company account.
+2. A company account cannot access platform administration.
+3. A company account can only access its own business data.
+4. Company identification must come from the authenticated security context, not from frontend-supplied `company_id` values.
+5. Employee accounts and multiple company users are outside the initial scope.
+
+---
+
+## 3. Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | Next.js |
+| Frontend Language | TypeScript |
+| Backend | Java 25 |
+| Backend Framework | Spring Boot |
+| Database | PostgreSQL |
+| ORM | Spring Data JPA / Hibernate |
+| Database Migrations | Flyway |
+| Authentication | Spring Security + JWT |
+| Validation | Jakarta Bean Validation |
+| API Documentation | OpenAPI / Swagger |
+| Testing | JUnit + Testcontainers |
+| Build | Maven |
+| Deployment | Docker |
+| Messaging Integration | WhatsApp Cloud API |
+
+### Architecture Pattern
+
+The backend will follow a modular monolithic architecture.
+
+Each business domain will have its own entities, repositories, services, controllers, and DTOs.
+
+Microservices are not required for the initial scope.
+
+---
+
+# 4. Business Modules
+
+## 4.1 Company Management
+
+**Responsible actor:** System Administrator.
+
+Companies are the tenants of the application.
+
+### Responsibilities
+
+- Register companies.
+- Update company information.
+- Activate and deactivate company accounts.
+- View registered companies.
+- Manage company registration information.
+
+### Company Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Internal primary key |
+| tax_identifier | VARCHAR(14) | CPF or CNPJ |
+| name | VARCHAR(150) | Company name |
+| email | VARCHAR(150) | Contact email |
+| phone | VARCHAR(20) | Contact phone |
+| address | Structured fields | Company address |
+| status | VARCHAR(20) | ACTIVE / INACTIVE |
+| created_at | TIMESTAMPTZ | Registration date |
+| updated_at | TIMESTAMPTZ | Last update |
+
+CPF and CNPJ must be stored as strings and validated before registration.
+
+The internal UUID is the primary key.
+
+## 4.2 Company Account
+
+Each registered company has exactly one login account.
+
+### Attributes
+
+| Attribute | Type |
+|---|---|
+| id | UUID |
+| company_id | UUID |
+| email | VARCHAR(150) |
+| password_hash | VARCHAR(255) |
+| enabled | BOOLEAN |
+| last_login_at | TIMESTAMPTZ |
+| created_at | TIMESTAMPTZ |
+| updated_at | TIMESTAMPTZ |
+
+Constraints:
+
+- `company_id` must be unique.
+- Account email must be globally unique.
+- Passwords must be securely hashed.
+- Account access must respect company activation status.
+
+## 4.3 Customer Management
+
+Each company maintains its own customer database.
+
+### Responsibilities
+
+- Register customers.
+- Update customer information.
+- Search customers.
+- View customer purchase history.
+- View customer financial information.
+- View outstanding balances.
+- View payment history.
+
+### Customer Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| cpf | VARCHAR(11) | Customer CPF |
+| name | VARCHAR(150) | Customer name |
+| photo | jpg | customer photo |
+| whatsapp | VARCHAR(20) | WhatsApp number |
+| postal_code | VARCHAR(8) | CEP |
+| street | VARCHAR(150) | Street |
+| number | VARCHAR(20) | Address number |
+| complement | VARCHAR(100) | Additional information |
+| neighborhood | VARCHAR(100) | Neighborhood |
+| city | VARCHAR(100) | City |
+| state | VARCHAR(2) | State |
+| created_at | TIMESTAMPTZ | Registration date |
+| updated_at | TIMESTAMPTZ | Last update |
+| deleted_at | TIMESTAMPTZ | Soft deletion |
+
+Business rules:
+
+- A customer belongs to one company.
+- CPF is not optional and should be validated.
+- CPF must be unique within the company when provided.
+- Customers can have multiple sales.
+- Customer deletion must not remove financial history.
+
+## 4.4 Product Management
+
+Each company manages its own product catalog.
+
+### Responsibilities
+
+- Register products.
+- Update products.
+- Manage product prices.
+- Track available quantities.
+- View stock history.
+
+### Product Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| name | VARCHAR(150) | Product name |
+| quantity | INTEGER | Available stock |
+| price | NUMERIC(12,2) | Current unit price |
+| created_at | TIMESTAMPTZ | Registration date |
+| updated_at | TIMESTAMPTZ | Last update |
+| deleted_at | TIMESTAMPTZ | Soft deletion |
+
+Business rules:
+
+- Quantity cannot be negative.
+- Price cannot be negative.
+- Products belong to one company.
+- Product prices must be copied into sale items.
+- Historical sales must not change when product information is updated.
+
+## 4.5 Inventory Management
+
+Inventory is automatically updated when a sale is confirmed.
+
+The system must maintain:
+
+1. Current product quantity.
+2. Stock movement history.
+
+### Stock Movements
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| product_id | UUID | Associated product |
+| sale_id | UUID | Related sale, nullable |
+| movement_type | VARCHAR(30) | Movement classification |
+| quantity_change | INTEGER | Positive or negative change |
+| previous_quantity | INTEGER | Previous stock |
+| new_quantity | INTEGER | Resulting stock |
+| reason | VARCHAR(255) | Movement explanation |
+| created_at | TIMESTAMPTZ | Movement date |
+
+Movement types:
+
+- SALE
+- PURCHASE
+- ADJUSTMENT
+- RETURN
+- CANCELLATION
+
+Business rules:
+
+- Confirming a sale automatically decreases stock.
+- Insufficient stock must prevent sale confirmation.
+- Stock must never become negative.
+- Every stock change must create a movement record.
+- Cancelling a sale restores the deducted stock.
+- Stock updates must be transactional.
+
+## 4.6 Sales Management
+
+Sales represent commercial transactions between a company and its customers.
+
+A sale can contain multiple products and generate one or multiple installments.
+
+### Responsibilities
+
+- Create sales.
+- Select customers.
+- Add products.
+- Calculate totals.
+- Apply discounts.
+- Define payment conditions.
+- Generate installments.
+- View sales history.
+- Cancel sales.
+
+### Sales Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| customer_id | UUID | Associated customer |
+| sale_date | TIMESTAMPTZ | Sale date |
+| total_amount | NUMERIC(12,2) | Sale total |
+| discount_amount | NUMERIC(12,2) | Discount |
+| notes | TEXT | Additional information |
+| status | VARCHAR(20) | Financial/business status |
+| created_at | TIMESTAMPTZ | Creation date |
+| updated_at | TIMESTAMPTZ | Last update |
+| cancelled_at | TIMESTAMPTZ | Cancellation date |
+
+### Sale Items
+
+A separate table is required because a sale can contain multiple products.
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| sale_id | UUID | Associated sale |
+| product_id | UUID | Associated product |
+| product_name | VARCHAR(150) | Historical name |
+| quantity | INTEGER | Quantity sold |
+| unit_price | NUMERIC(12,2) | Historical unit price |
+| subtotal | NUMERIC(12,2) | Quantity × unit price |
+
+Business rules:
+
+- A sale must belong to one customer.
+- A sale can contain multiple sale items.
+- Sale items preserve product name and price snapshots.
+- The total must be calculated by the backend.
+- Sale confirmation triggers stock deduction.
+- Cancelling a confirmed sale restores stock.
+- Cancelled sales must retain their historical records.
+
+## 4.7 Installment Management
+
+Installments represent the financial obligations generated by a sale.
+
+A sale can generate one or multiple installments.
+
+### Installment Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| sale_id | UUID | Associated sale |
+| installment_number | INTEGER | Installment sequence |
+| amount | NUMERIC(12,2) | Original installment value |
+| due_date | DATE | Payment deadline |
+| created_at | TIMESTAMPTZ | Creation date |
+| updated_at | TIMESTAMPTZ | Last update |
+
+Constraint:
+
+`UNIQUE (sale_id, installment_number)`
+
+### Installment Status
+
+The status must be calculated using the installment amount, confirmed payments, and due date.
+
+| Status | Condition |
+|---|---|
+| PENDING | No payment received and not overdue |
+| PARTIALLY_PAID | Some amount received |
+| PAID | Fully settled |
+| OVERDUE | Outstanding balance and due date passed |
+
+An installment can remain partially paid while also being overdue in terms of its remaining balance. The system should expose this overdue condition separately when necessary.
+
+## 4.8 Payment Management
+
+Payments represent actual money received from customers.
+
+One installment can receive multiple payments.
+
+### Payment Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| installment_id | UUID | Associated installment |
+| amount | NUMERIC(12,2) | Received amount |
+| payment_method | VARCHAR(30) | Payment method |
+| payment_date | TIMESTAMPTZ | Payment date |
+| status | VARCHAR(20) | Payment status |
+| transaction_reference | VARCHAR(150) | External reference |
+| notes | TEXT | Additional information |
+| created_at | TIMESTAMPTZ | Registration date |
+
+### Supported Payment Methods
+
+- PIX
+- CASH
+- CREDIT_CARD
+- DEBIT_CARD
+- BANK_TRANSFER
+- OTHER
+
+### Payment Status
+
+- CONFIRMED
+- CANCELLED
+- REFUNDED
+
+Only confirmed payments contribute to the settled balance.
+
+### Partial Payment Example
+
+An installment has a value of R$300.
+
+| Payment | Method | Amount |
+|---|---|---:|
+| Payment 1 | PIX | R$100 |
+| Payment 2 | CASH | R$50 |
+| Payment 3 | CREDIT_CARD | R$50 |
+| **Total received** | | **R$200** |
+| **Outstanding balance** | | **R$100** |
+
+Calculation:
+
+```text
+Outstanding Balance =
+Installment Amount - Confirmed Payments
 ```
 
-Review `.env` and replace local development placeholders (`POSTGRES_PASSWORD`, matching `DB_PASSWORD`, and a Base64 32+ byte `APP_AUTH_JWT_SECRET`; see [Development Setup](docs/development.md)). Never put production credentials in `.env`.
+The payment method belongs to each payment transaction, not to the sale or installment.
 
-2. Start PostgreSQL and wait until healthy:
+For the initial version, each payment belongs to exactly one installment.
 
-```bash
-docker compose up -d --wait postgres
-docker compose ps
+## 4.9 Payment Reminders
+
+The reminder module manages manual and automatic customer notifications.
+
+### Responsibilities
+
+- List upcoming payments.
+- List overdue payments.
+- Identify unpaid installments.
+- Identify partially paid installments.
+- Send manual WhatsApp reminders.
+- Schedule automatic reminders.
+- Maintain reminder history.
+- Track sending results.
+
+### Reminder Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| id | UUID | Primary key |
+| company_id | UUID | Owner company |
+| installment_id | UUID | Associated installment |
+| channel | VARCHAR(20) | WHATSAPP |
+| trigger_type | VARCHAR(20) | MANUAL / AUTOMATIC |
+| status | VARCHAR(20) | Sending status |
+| message | TEXT | Message content |
+| scheduled_at | TIMESTAMPTZ | Scheduled time |
+| sent_at | TIMESTAMPTZ | Actual sending time |
+| external_message_id | VARCHAR(150) | WhatsApp message ID |
+| error_message | TEXT | Sending error |
+| created_at | TIMESTAMPTZ | Creation date |
+
+### Reminder Status
+
+- SCHEDULED
+- PENDING
+- PROCESSING
+- SENT
+- FAILED
+- CANCELLED
+
+### Manual Reminders
+
+1. Company selects an installment.
+2. System retrieves customer information.
+3. System prepares a reminder message.
+4. Company can edit the message.
+5. Company can attach PDF documents or images.
+6. Company confirms sending.
+7. System records the sending result.
+
+### Automatic Reminders
+
+1. A scheduled backend job identifies eligible installments.
+2. The system calculates outstanding balances.
+3. The system checks reminder configuration.
+4. The system verifies customer WhatsApp information.
+5. The system creates a reminder record.
+6. The WhatsApp message is sent.
+7. The sending result is recorded.
+
+Automatic reminders must be idempotent to prevent duplicate messages.
+
+WhatsApp delivery status should be updated through provider webhook events when available.
+
+### Reminder Attachments
+
+A separate `reminder_attachments` table should store attachment metadata.
+
+| Attribute | Type |
+|---|---|
+| id | UUID |
+| reminder_id | UUID |
+| file_name | VARCHAR(255) |
+| file_url | TEXT |
+| file_type | VARCHAR(100) |
+| file_size | BIGINT |
+| created_at | TIMESTAMPTZ |
+
+Files should be stored in external object storage rather than directly in PostgreSQL.
+
+## 4.10 Company Settings
+
+Each company can configure its own reminder behavior and business preferences.
+
+### Initial Settings
+
+| Attribute | Type |
+|---|---|
+| id | UUID |
+| company_id | UUID |
+| automatic_reminders_enabled | BOOLEAN |
+| reminder_days_before | INTEGER |
+| reminder_days_after | INTEGER |
+| max_reminders_per_installment | INTEGER |
+| minimum_reminder_interval_days | INTEGER |
+| created_at | TIMESTAMPTZ |
+| updated_at | TIMESTAMPTZ |
+
+---
+
+# 5. Database Architecture
+
+## 5.1 Main Tables
+
+| Table | Responsibility |
+|---|---|
+| system_admins | Platform administrator accounts |
+| companies | Registered companies |
+| company_accounts | Company authentication |
+| customers | Customer records |
+| products | Product catalog |
+| stock_movements | Inventory history |
+| sales | Sales transactions |
+| sale_items | Products included in sales |
+| installments | Payment obligations |
+| payments | Payments received |
+| reminders | Reminder history |
+| reminder_attachments | Reminder files |
+| company_settings | Company preferences |
+
+## 5.2 Entity Relationships
+
+```text
+COMPANIES
+    │
+    ├── COMPANY_ACCOUNTS
+    ├── CUSTOMERS
+    ├── PRODUCTS
+    ├── SALES
+    ├── STOCK_MOVEMENTS
+    └── COMPANY_SETTINGS
+
+CUSTOMERS
+    │
+    └── SALES
+          │
+          ├── SALE_ITEMS
+          │     │
+          │     └── PRODUCTS
+          │
+          └── INSTALLMENTS
+                │
+                ├── PAYMENTS
+                │
+                └── REMINDERS
+                       │
+                       └── REMINDER_ATTACHMENTS
 ```
 
-3. Run the backend:
+## 5.3 Database Design Rules
 
-```powershell
-# Windows PowerShell
-cd backend
-.\mvnw.cmd spring-boot:run
+- Use UUID as the primary key for application entities.
+- Use NUMERIC(12,2) for monetary values.
+- Use TIMESTAMPTZ for timestamps.
+- Use DATE for installment due dates.
+- Use foreign keys to maintain referential integrity.
+- Use composite foreign keys to enforce tenant ownership.
+- Use indexes on frequently queried columns.
+- Use database transactions for financial operations.
+- Avoid physical deletion of financial records.
+
+### Tenant Isolation
+
+Every company-owned table must include `company_id`.
+
+Composite foreign keys must prevent records from referencing entities belonging to another company.
+
+Example:
+
+```sql
+ALTER TABLE customers
+ADD CONSTRAINT uq_customer_company
+UNIQUE (company_id, id);
+
+ALTER TABLE sales
+ADD CONSTRAINT fk_sale_customer_company
+FOREIGN KEY (company_id, customer_id)
+REFERENCES customers(company_id, id);
 ```
 
-```bash
-# Linux / macOS
-cd backend
-./mvnw spring-boot:run
+PostgreSQL Row-Level Security can be implemented as an additional security layer.
+
+---
+
+# 6. Financial Business Rules
+
+## 6.1 Financial Calculations
+
+All financial calculations must be performed by the backend.
+
+### Sale Total
+
+```text
+Subtotal = Quantity × Unit Price
+
+Sale Total = Sum of Sale Items - Discount
 ```
 
-4. Run the frontend in a second terminal:
+### Installment Balance
 
-```bash
-cd frontend
-npm ci
-npm run dev
+```text
+Outstanding Balance =
+Installment Amount - Sum of Confirmed Payments
 ```
 
-### `SYSTEM_ADMINISTRATOR` bootstrap and local seed
+### Sale Financial Status
 
-- **Local development seed (`V26`):** Flyway migration `V26__Seed_development_system_admin.sql` seeds a development-only `SYSTEM_ADMINISTRATOR` (`dev@financial.com`) for local non-production databases. **Never apply or rely on `V26` in production.**
-- **Production safety block:** When `SPRING_PROFILES_ACTIVE=production`, `SystemAdminBootstrapService.verifyProductionSafety()` refuses startup if an active `dev@financial.com` account exists.
-- **Bootstrap CLI / env:** To create or update a `SYSTEM_ADMINISTRATOR` interactively without echoing the password (minimum 12 characters):
+| Status | Condition |
+|---|---|
+| UNPAID | No confirmed payments |
+| PARTIALLY_PAID | Some amount received |
+| PAID | All installments settled |
+| OVERDUE | Outstanding balance with overdue installments |
+| CANCELLED | Sale cancelled |
 
-```powershell
-cd backend
-.\mvnw.cmd package -DskipTests
-java -jar target\backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.bootstrap.system-admin=true
+Priority:
+
+1. CANCELLED
+2. PAID
+3. OVERDUE
+4. PARTIALLY_PAID
+5. UNPAID
+
+### Important Rules
+
+- Payments cannot exceed outstanding balances unless an explicit overpayment policy is introduced.
+- Partial payments are allowed.
+- Each payment can have a different payment method.
+- Cancelled payments must not contribute to settled balances.
+- Financial history must be preserved.
+- Financial status must be derived from the underlying records.
+
+## 6.2 Financial Data Integrity
+
+Payment registration must be transactional.
+
+The backend must:
+
+1. Lock or otherwise safely serialize access to the installment.
+2. Calculate the current outstanding balance.
+3. Validate the incoming payment.
+4. Register the payment.
+5. Commit the transaction.
+
+This prevents concurrent requests from overpaying the same installment.
+
+Financial records must never be silently overwritten or physically deleted.
+
+Corrections must be represented by cancellation, reversal, or refund operations with an audit trail.
+
+---
+
+# 7. Main Business Workflows
+
+## 7.1 Register a Sale
+
+```text
+START
+  │
+  ▼
+Select Customer
+  │
+  ▼
+Add Products
+  │
+  ▼
+Validate Stock
+  │
+  ▼
+Calculate Sale Total
+  │
+  ▼
+Define Installments
+  │
+  ▼
+Create Sale and Sale Items
+  │
+  ▼
+Deduct Inventory
+  │
+  ▼
+Register Stock Movements
+  │
+  ▼
+COMMIT TRANSACTION
+  │
+  ▼
+END
 ```
 
-```bash
-cd backend
-./mvnw package -DskipTests
-java -jar target/backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --app.bootstrap.system-admin=true
+All operations must execute within a database transaction.
+
+If any operation fails, the transaction must roll back.
+
+## 7.2 Register a Payment
+
+```text
+START
+  │
+  ▼
+Select Installment
+  │
+  ▼
+Enter Payment Amount
+  │
+  ▼
+Select Payment Method
+  │
+  ▼
+Validate Outstanding Balance
+  │
+  ▼
+Register Payment
+  │
+  ▼
+Recalculate Financial Status
+  │
+  ▼
+COMMIT TRANSACTION
+  │
+  ▼
+END
 ```
 
-Alternatively, for automated non-interactive provisioning when no `SYSTEM_ADMINISTRATOR` exists, set `APP_BOOTSTRAP_SYSTEM_ADMIN_ENV_ENABLED=true` along with `APP_BOOTSTRAP_SYSTEM_ADMIN_EMAIL`, `APP_BOOTSTRAP_SYSTEM_ADMIN_NAME`, and `APP_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD`.
+## 7.3 Send a Reminder
 
-Once signed in at `/admin/login` (`POST /api/v1/auth/admin/login`), create company accounts in `/admin/companies` (`/api/v1/admin/companies`), which sign in separately at `/login` (`POST /api/v1/auth/company/login`).
+```text
+START
+  │
+  ▼
+Identify Eligible Installment
+  │
+  ▼
+Retrieve Customer Information
+  │
+  ▼
+Prepare Message
+  │
+  ▼
+Select Attachments
+  │
+  ▼
+Send WhatsApp Message
+  │
+  ▼
+Record Sending Result
+  │
+  ▼
+END
+```
 
-### Local URLs
+---
 
-| Service | URL |
-| --- | --- |
-| Frontend | `http://localhost:3000` |
-| Backend health | `http://localhost:8080/api/v1/health` |
-| Actuator health | `http://localhost:8080/actuator/health` |
-| Swagger UI (non-production) | `http://localhost:8080/swagger-ui.html` |
-| OpenAPI JSON (non-production) | `http://localhost:8080/v3/api-docs` |
-| API base path | `/api/v1` |
+# 8. Backend Architecture
 
-### Build and test
+## 8.1 Suggested Package Structure
 
-| Component | Command (from the component directory) |
-| --- | --- |
-| Backend full verify | `./mvnw verify` (Windows: `.\mvnw.cmd verify`) |
-| Backend WhatsApp & Sale PDF tests | `.\mvnw.cmd -o "-Daether.syncContext.named.factory=rwlock-local" surefire:test "-Dtest=br.com.financial.whatsapp.**.*Test,br.com.financial.sale.SaleDocumentPdfServiceTest"` |
-| Frontend checks & build | `npm ci && npm run lint && npm run typecheck && npm test && npm run build` |
-| Frontend E2E (Playwright) | `npm run test:e2e` |
+```text
+br.com.financial/
+│
+├── auth/
+│
+├── admin/
+│
+├── company/
+│
+├── customer/
+│
+├── product/
+│
+├── inventory/
+│
+├── sale/
+│
+├── installment/
+│
+├── payment/
+│
+├── reminder/
+│
+├── whatsapp/
+│
+├── dashboard/
+│
+├── security/
+│   ├── JwtAuthenticationFilter
+│   ├── SecurityConfig
+│   └── TenantContext
+│
+├── config/
+│
+├── common/
+│   ├── exception/
+│   ├── validation/
+│   └── response/
+│
+└── FinancialApplication.java
+```
 
-CI (`.github/workflows/ci.yml`) runs Gitleaks secret scanning, PR dependency review, Trivy image scanning (`postgres:17-alpine`), backend `./mvnw -B -ntp verify`, frontend `lint`/`typecheck`/`test`/`build`, and a PostgreSQL Compose health/timezone check.
+Each business module should contain:
 
-## Core financial rules
+```text
+module/
+├── controller/
+├── service/
+├── repository/
+├── entity/
+├── dto/
+└── mapper/
+```
 
-1. Use `BigDecimal` in Java and `NUMERIC`/`DECIMAL` in PostgreSQL for monetary values. Never use `float` or `double` for money.
-2. A sale, an account receivable, and a payment are distinct records.
-3. Support partial payments and compute outstanding balances from persisted payment allocations.
-4. Execute related financial mutations inside database transactions.
-5. Prevent duplicate payment processing with `Idempotency-Key` controls and database constraints.
-6. Preserve financial audit history; cancel, reverse, or write off posted records rather than deleting them.
-7. Separate cash-basis movement (`paymentDate`) from accrual-basis recognition (`saleDate` / `issueDate`).
-8. Never trust frontend calculations as authoritative; recalculate and validate totals on the backend.
+## 8.2 Development Principles
 
-## Security and privacy
+- Follow SOLID principles.
+- Use DTOs for API communication.
+- Keep business logic in service classes.
+- Use repositories for data access.
+- Use Bean Validation.
+- Implement centralized exception handling.
+- Use transactions for financial and inventory operations.
+- Avoid exposing JPA entities directly through REST endpoints.
+- Maintain clear domain boundaries.
+- Use Flyway for schema evolution.
 
-- Stateless HS256 JWT authentication with session (`sid`) revocation validation on every request (`AuthTokenConfiguration`).
-- Argon2id password hashing (`Argon2PasswordEncoder`) and refresh token SHA-256 hashing + rotation.
-- Strict tenant isolation via JWT `company_id`, repository scoping, and composite `(company_id, id)` database foreign keys.
-- Rate limiting on `/api/v1/auth/**` POST requests and mutating `/api/v1/whatsapp/**` endpoints.
-- Private per-company filesystem attachment/media storage (`<APP_ATTACHMENTS_STORAGE_DIR>/<companyId>/`) with MIME, extension, magic-byte, and path-traversal checks.
-- HTTPS enforcement (`app.security.require-https=true`), strict HTTPS CORS origins, and HSTS in `production` profile.
+---
 
-## WhatsApp Cloud API integration
+# 9. REST API Scope
 
-The tenant-scoped module (`br.com.financial.whatsapp`) supports per-company Meta Embedded Signup, AES-256-GCM encrypted token storage (`APP_WHATSAPP_TOKEN_ENCRYPTION_KEY`), private media uploads (`application/pdf`, `image/jpeg`, `image/png`), sale receipt PDF delivery (`GET /api/v1/sales/{id}/pdf` via `WhatsAppSalePort`), customer opt-in/opt-out and 24-hour customer service window enforcement, Meta templates, transactional outbox retries with ambiguous-timeout duplicate protection, and raw-body HMAC-SHA256 webhooks (`/api/v1/whatsapp/webhook`). Legacy reminder endpoints (`/api/v1/reminders/**`, `/api/v1/webhooks/whatsapp`) remain available for backward compatibility. See [docs/whatsapp-integration.md](docs/whatsapp-integration.md).
+| Domain | Endpoint | Operation |
+|---|---|---|
+| Authentication | POST /api/auth/login | Company login |
+| Authentication | POST /api/admin/auth/login | Administrator login |
+| Companies | /api/admin/companies | Company management |
+| Customers | /api/customers | Customer CRUD |
+| Products | /api/products | Product CRUD |
+| Inventory | /api/inventory/movements | Stock history |
+| Sales | /api/sales | Sales management |
+| Installments | /api/installments | Installment queries |
+| Payments | /api/payments | Payment management |
+| Reminders | /api/reminders | Reminder management |
+| Dashboard | /api/dashboard | Financial summaries |
+| Settings | /api/settings | Company configuration |
 
-## Documentation
+### Important Business Actions
 
-- [Product Overview](docs/PRODUCT_OVERVIEW.md)
-- [Architecture](docs/architecture.md)
-- [Requirements](docs/requirements.md)
-- [Database Design](docs/database.md)
-- [API Reference](docs/api.md)
-- [User Roles and Permissions](docs/USER_ROLES_AND_PERMISSIONS.md)
-- [Multi-Tenancy](docs/MULTI_TENANCY.md)
-- [Security Overview](docs/SECURITY.md)
-- [Production Security Checklist](docs/production-security.md)
-- [Development Setup](docs/development.md)
-- [Deployment Guide](docs/DEPLOYMENT.md)
-- [Operations Runbook](docs/operations-runbook.md)
-- [WhatsApp Integration](docs/whatsapp-integration.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Historical Phased Construction Roadmap](docs/Financial-Management-System-Roadmap-Updated.md)
-- Architecture Decision Records: [ADR 0001](docs/adr/0001-modular-monolith.md), [ADR 0002](docs/adr/0002-postgresql-and-flyway.md), [ADR 0003](docs/adr/0003-payment-and-allocation-model.md), [ADR 0004](docs/adr/0004-inventory-quantity-tracking.md), [ADR 0005](docs/adr/0005-cash-and-accrual-reporting.md), [ADR 0006](docs/adr/0006-product-service-catalog-rules.md), [ADR 0007](docs/adr/0007-two-account-model-and-tenant-isolation.md)
+```http
+POST /api/sales
+POST /api/sales/{id}/confirm
+POST /api/sales/{id}/cancel
 
-## Definition of done & contributing
+POST /api/installments/{id}/payments
 
-A feature is complete only when backend business rules, Flyway migrations, authorization/tenant isolation, validation, error handling, frontend workflows, automated tests, and documentation are updated together.
+POST /api/reminders
+POST /api/reminders/{id}/send
 
-## License
+GET /api/customers/{id}/financial-history
+GET /api/dashboard/financial-summary
+```
 
-No license has been selected yet. Add a `LICENSE` file before distributing or accepting external contributions.
+Sensitive financial operations should use explicit business actions rather than generic CRUD operations.
+
+---
+
+# 10. Database Migration Strategy
+
+Flyway will manage database schema evolution.
+
+Suggested migration sequence:
+
+| Migration | Description |
+|---|---|
+| V1 | System administrators and companies |
+| V2 | Company accounts |
+| V3 | Customers |
+| V4 | Products |
+| V5 | Sales and sale items |
+| V6 | Installments |
+| V7 | Payments |
+| V8 | Stock movements |
+| V9 | Reminders |
+| V10 | Reminder attachments |
+| V11 | Company settings |
+| V12 | Additional indexes and constraints |
+
+Example:
+
+```text
+src/main/resources/db/migration/
+│
+├── V1__create_system_admins_and_companies.sql
+├── V2__create_company_accounts.sql
+├── V3__create_customers.sql
+├── V4__create_products.sql
+├── V5__create_sales_and_sale_items.sql
+├── V6__create_installments.sql
+├── V7__create_payments.sql
+├── V8__create_stock_movements.sql
+├── V9__create_reminders.sql
+├── V10__create_reminder_attachments.sql
+├── V11__create_company_settings.sql
+└── V12__add_indexes_and_constraints.sql
+```
+
+Migrations must be incremental and must never silently modify historical financial data.
+
+---
+
+# 11. Security Requirements
+
+Security is essential because the application stores financial and personal information.
+
+### Authentication
+
+- Spring Security.
+- JWT authentication.
+- Secure password hashing.
+- Separate administrator and company authentication.
+- Account activation and deactivation.
+- Token expiration and secure refresh strategy.
+
+### Authorization
+
+- System administrators can access platform-level operations.
+- Company accounts can access only their own business data.
+- Company ownership must be validated on every relevant operation.
+- `company_id` must come from the authenticated context.
+
+### Data Protection
+
+- HTTPS for all production communication.
+- Sensitive credentials must be encrypted or securely hashed as appropriate.
+- Never store plaintext passwords.
+- Restrict access to personal information.
+- Preserve audit trails for financial operations.
+- Follow applicable LGPD requirements.
+
+---
+
+# 12. Testing Strategy
+
+### Unit Tests
+
+- Sale calculations.
+- Installment calculations.
+- Partial payment validation.
+- Payment status calculations.
+- Inventory calculations.
+- Reminder eligibility.
+
+### Integration Tests
+
+- Company registration.
+- Authentication.
+- Customer and product CRUD.
+- Sale creation and confirmation.
+- Automatic stock deduction.
+- Sale cancellation and stock restoration.
+- Payment registration.
+- Partial payment handling.
+- Reminder creation and sending.
+- Tenant isolation.
+
+### Critical Scenarios
+
+1. Company A cannot access Company B customers.
+2. A company cannot sell more products than available stock.
+3. Two concurrent sales cannot oversell the same stock.
+4. A partial payment must update the outstanding balance correctly.
+5. A cancelled payment must not count toward the settled amount.
+6. A paid installment must not receive automatic overdue reminders.
+7. Cancelling a sale must restore stock correctly.
+8. Duplicate scheduler executions must not create duplicate automatic reminders.
+
+Use PostgreSQL Testcontainers for integration testing.
+
+---
+
+# 13. Development Roadmap
+
+## Phase 1 — Foundation
+
+- [x] Configure PostgreSQL.
+- [x] Configure Flyway.
+- [x] Create companies table.
+- [x] Create system administrator accounts.
+- [x] Create company accounts.
+- [x] Implement authentication.
+- [x] Implement tenant isolation.
+
+## Phase 2 — Business Entities
+
+- [ ] Create customers table.
+- [ ] Implement customer CRUD.
+- [ ] Create products table.
+- [ ] Implement product CRUD.
+- [ ] Implement stock movements.
+- [ ] Implement inventory validation.
+
+## Phase 3 — Sales Management
+
+- [ ] Create sales table.
+- [ ] Create sale items table.
+- [ ] Implement sale creation.
+- [ ] Implement sale calculations.
+- [ ] Implement installment generation.
+- [ ] Implement automatic stock deduction.
+- [ ] Implement sale cancellation.
+
+## Phase 4 — Financial Management
+
+- [ ] Create installments table.
+- [ ] Create payments table.
+- [ ] Implement payment registration.
+- [ ] Implement partial payments.
+- [ ] Implement payment methods.
+- [ ] Implement outstanding balance calculations.
+- [ ] Implement financial status calculations.
+- [ ] Implement payment cancellation and refunds.
+
+## Phase 5 — Reminders
+
+- [ ] Create reminders table.
+- [ ] Create reminder attachments table.
+- [ ] Implement manual reminders.
+- [ ] Implement automatic reminders.
+- [ ] Implement scheduling.
+- [ ] Integrate WhatsApp Cloud API.
+- [ ] Implement WhatsApp webhooks.
+- [ ] Implement reminder history.
+
+## Phase 6 — Dashboard and Reports
+
+- [ ] Total sales.
+- [ ] Total received payments.
+- [ ] Outstanding balances.
+- [ ] Overdue installments.
+- [ ] Monthly financial reports.
+- [ ] Customer financial history.
+- [ ] Inventory reports.
+
+---
+
+# 14. MVP Scope
+
+The first production-ready version should include:
+
+| Feature | Priority |
+|---|---|
+| System administrator | MVP |
+| Company registration | MVP |
+| One login account per company | MVP |
+| Customer management | MVP |
+| Product management | MVP |
+| Inventory management | MVP |
+| Automatic stock deduction | MVP |
+| Sales with multiple products | MVP |
+| Installment generation | MVP |
+| Partial payments | MVP |
+| Multiple payment methods | MVP |
+| Manual reminders | MVP |
+| Automatic reminders | MVP |
+| WhatsApp integration | MVP |
+| Financial dashboard | MVP |
+
+### Future Improvements
+
+The following features are outside the initial scope:
+
+- Multiple employees per company.
+- Advanced roles and permissions.
+- Multiple branches.
+- Multiple warehouses.
+- Supplier management.
+- Purchase orders.
+- Accounting integration.
+- Bank reconciliation.
+- Payment gateway integration.
+- Automatic payment collection.
+- Advanced financial analytics.
+- Customer-facing portal.
+
+---
+
+# 15. Architectural Decisions Summary
+
+| Decision | Definition |
+|---|---|
+| Architecture | Modular monolith |
+| Application type | Multi-tenant SaaS |
+| Database | PostgreSQL |
+| Tenant isolation | Shared database and schema |
+| Primary keys | UUID |
+| Company access | One account per company |
+| Authentication | Spring Security + JWT |
+| ORM | Spring Data JPA |
+| Migrations | Flyway |
+| Monetary precision | NUMERIC(12,2) |
+| Financial transactions | Transactional operations |
+| Payment model | Multiple payments per installment |
+| Payment methods | Per payment transaction |
+| Inventory | Automatic stock deduction |
+| Stock history | Stock movements |
+| Reminders | Manual and automatic |
+| Messaging | WhatsApp Cloud API |
+| Backend structure | Domain-oriented modular packages |
+
+---
+
+# 16. Final Development Guidelines
+
+The database must be the foundation of the application.
+
+Before implementing frontend functionality or extensive REST controllers, complete the following:
+
+1. Finalize the Entity Relationship Diagram.
+2. Define all database tables.
+3. Define primary and foreign keys.
+4. Define composite tenant constraints.
+5. Define indexes and unique constraints.
+6. Implement Flyway migrations.
+7. Map entities using JPA.
+8. Test the database relationships.
+9. Implement tenant isolation.
+10. Implement transactional financial operations.
+
+**Important architectural principle:**
+
+A sale is not a payment. An installment is not a payment. A stock quantity is not a stock movement. A reminder is not a payment status.
+
+These concepts must remain separate in the database to preserve financial integrity, historical information, and future extensibility.
+
+The initial implementation should prioritize data consistency, tenant isolation, and reliable financial calculations over unnecessary architectural complexity.
+
+---
+
+**Project:** Financial System  
+**Architecture:** Multi-tenant Modular Monolith  
+**Backend:** Java + Spring Boot  
+**Database:** PostgreSQL  
+**Frontend:** Next.js + TypeScript  
+**Documentation:** Project Scope & Technical Architecture  
+**Status:** Initial Architecture Defined

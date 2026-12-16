@@ -1,0 +1,168 @@
+package br.com.financial.auth.service;
+
+import br.com.financial.admin.entity.SystemAdmin;
+import br.com.financial.admin.repository.SystemAdminRepository;
+import br.com.financial.auth.dto.AuthTokenResponse;
+import br.com.financial.auth.dto.CurrentUserResponse;
+import br.com.financial.auth.dto.LoginRequest;
+import br.com.financial.auth.dto.RefreshTokenRequest;
+import br.com.financial.common.exception.ForbiddenException;
+import br.com.financial.common.exception.UnauthorizedException;
+import br.com.financial.company.entity.Company;
+import br.com.financial.company.entity.CompanyAccount;
+import br.com.financial.company.entity.CompanyStatus;
+import br.com.financial.company.repository.CompanyAccountRepository;
+import br.com.financial.security.AccountType;
+import br.com.financial.security.AuthenticatedPrincipal;
+import br.com.financial.security.JwtTokenService;
+import br.com.financial.security.TokenType;
+import java.time.Clock;
+import java.util.Locale;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+  private static final String TOKEN_TYPE_BEARER = "Bearer";
+
+  private final CompanyAccountRepository companyAccountRepository;
+  private final SystemAdminRepository systemAdminRepository;
+  private final PasswordEncoder passwordEncoder;
+  private final JwtTokenService jwtTokenService;
+  private final Clock clock;
+
+  @Transactional
+  public AuthTokenResponse loginCompany(LoginRequest request) {
+    String normalizedEmail = normalizeEmail(request.email());
+    CompanyAccount account =
+        companyAccountRepository
+            .findByEmailIgnoreCase(normalizedEmail)
+            .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
+
+    if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {
+      throw new UnauthorizedException("Invalid email or password");
+    }
+
+    ensureCompanyAccountActive(account);
+
+    account.setLastLoginAt(clock.instant());
+    companyAccountRepository.save(account);
+
+    return issueTokens(toPrincipal(account));
+  }
+
+  @Transactional
+  public AuthTokenResponse loginAdmin(LoginRequest request) {
+    String normalizedEmail = normalizeEmail(request.email());
+    SystemAdmin admin =
+        systemAdminRepository
+            .findByEmailIgnoreCase(normalizedEmail)
+            .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
+
+    if (!passwordEncoder.matches(request.password(), admin.getPasswordHash())) {
+      throw new UnauthorizedException("Invalid email or password");
+    }
+
+    ensureAdminActive(admin);
+
+    admin.setLastLoginAt(clock.instant());
+    systemAdminRepository.save(admin);
+
+    return issueTokens(toPrincipal(admin));
+  }
+
+  @Transactional(readOnly = true)
+  public AuthTokenResponse refreshCompanyToken(RefreshTokenRequest request) {
+    AuthenticatedPrincipal parsed =
+        jwtTokenService.parseAndValidate(request.refreshToken(), TokenType.REFRESH);
+    if (parsed.accountType() != AccountType.COMPANY_ACCOUNT) {
+      throw new UnauthorizedException("Invalid refresh token for company account");
+    }
+
+    CompanyAccount account =
+        companyAccountRepository
+            .findWithCompanyById(parsed.accountId())
+            .orElseThrow(() -> new UnauthorizedException("Company account not found"));
+
+    if (account.getCompany() == null || !account.getCompany().getId().equals(parsed.companyId())) {
+      throw new UnauthorizedException("Invalid refresh token");
+    }
+
+    ensureCompanyAccountActive(account);
+
+    return issueTokens(toPrincipal(account));
+  }
+
+  @Transactional(readOnly = true)
+  public AuthTokenResponse refreshAdminToken(RefreshTokenRequest request) {
+    AuthenticatedPrincipal parsed =
+        jwtTokenService.parseAndValidate(request.refreshToken(), TokenType.REFRESH);
+    if (parsed.accountType() != AccountType.SYSTEM_ADMIN) {
+      throw new UnauthorizedException("Invalid refresh token for administrator account");
+    }
+
+    SystemAdmin admin =
+        systemAdminRepository
+            .findById(parsed.accountId())
+            .orElseThrow(() -> new UnauthorizedException("Administrator account not found"));
+
+    ensureAdminActive(admin);
+
+    return issueTokens(toPrincipal(admin));
+  }
+
+  public CurrentUserResponse getCurrentUser(AuthenticatedPrincipal principal) {
+    return new CurrentUserResponse(
+        principal.accountId(), principal.accountType(), principal.companyId(), principal.email());
+  }
+
+  private AuthTokenResponse issueTokens(AuthenticatedPrincipal principal) {
+    String accessToken = jwtTokenService.generateAccessToken(principal);
+    String refreshToken = jwtTokenService.generateRefreshToken(principal);
+    return new AuthTokenResponse(
+        accessToken,
+        refreshToken,
+        TOKEN_TYPE_BEARER,
+        jwtTokenService.getAccessTokenExpirationSeconds(),
+        principal.accountType(),
+        principal.accountId(),
+        principal.companyId(),
+        principal.email());
+  }
+
+  private static void ensureCompanyAccountActive(CompanyAccount account) {
+    Company company = account.getCompany();
+    if (!account.isEnabled()
+        || company == null
+        || company.getStatus() != CompanyStatus.ACTIVE) {
+      throw new ForbiddenException("Company account is inactive or disabled");
+    }
+  }
+
+  private static void ensureAdminActive(SystemAdmin admin) {
+    if (!admin.isEnabled()) {
+      throw new ForbiddenException("Administrator account is disabled");
+    }
+  }
+
+  private static AuthenticatedPrincipal toPrincipal(CompanyAccount account) {
+    return new AuthenticatedPrincipal(
+        account.getId(),
+        AccountType.COMPANY_ACCOUNT,
+        account.getCompany().getId(),
+        account.getEmail());
+  }
+
+  private static AuthenticatedPrincipal toPrincipal(SystemAdmin admin) {
+    return new AuthenticatedPrincipal(
+        admin.getId(), AccountType.SYSTEM_ADMIN, null, admin.getEmail());
+  }
+
+  private static String normalizeEmail(String email) {
+    return email.trim().toLowerCase(Locale.ROOT);
+  }
+}

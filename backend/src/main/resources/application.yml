@@ -1,134 +1,25 @@
-# ==========================================================
-# Application Configuration
-# ==========================================================
+server:
+  port: ${SERVER_PORT:8080}
 
 spring:
   application:
-    name: financial-backend
-
-  # Environment Configuration
-  config:
-    # Load root and backend .env files for local development.
-    # Environment variables take precedence over imported values.
-    import:
-      - optional:file:../.env[.properties]
-      - optional:file:.env[.properties]
-
-  # Database Configuration
+    name: financial-system-backend
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/finance_db}
     username: ${DB_USERNAME:finance_user}
-    password: ${DB_PASSWORD}
-    driver-class-name: org.postgresql.Driver
-
-    # HikariCP Connection Pool
-    hikari:
-      pool-name: financial-hikari
-      maximum-pool-size: 10
-      connection-timeout: 10000
-
-  # JSON Configuration
-  jackson:
-    time-zone: America/Sao_Paulo
-
-  web:
-    error:
-      include-message: never
-      include-stacktrace: never
-
-  flyway:
-    enabled: true
-    baseline-on-migrate: true
-
-  # JPA & Hibernate Configuration
+    password: ${DB_PASSWORD:change_me_local_only}
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-    show-sql: false
     properties:
       hibernate:
-        "[format_sql]": false
-
-  data:
-    web:
-      pageable:
-        default-page-size: 20
-        max-page-size: 100
-        one-indexed-parameters: false
-
-  servlet:
-    multipart:
-      max-file-size: ${APP_ATTACHMENTS_MAX_SIZE:16MB}
-      max-request-size: ${APP_ATTACHMENTS_MAX_REQUEST_SIZE:25MB}
-
-# ==========================================================
-# Server Configuration
-# ==========================================================
-
-server:
-  port: ${SERVER_PORT:8080}
-
-# ==========================================================
-# Application Settings
-# ==========================================================
-
-app:
-  cors:
-    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
-  auth:
-    jwt-secret: ${APP_AUTH_JWT_SECRET}
-    jwt-issuer: ${APP_AUTH_JWT_ISSUER:financial-system}
-    access-token-ttl: ${APP_AUTH_ACCESS_TOKEN_TTL:PT15M}
-    refresh-token-ttl: ${APP_AUTH_REFRESH_TOKEN_TTL:P30D}
-    rate-limit:
-      requests-per-minute: ${APP_AUTH_RATE_LIMIT_REQUESTS_PER_MINUTE:10}
-  bootstrap:
-    system-admin: ${APP_BOOTSTRAP_SYSTEM_ADMIN:false}
-    system-admin-env:
-      enabled: ${APP_BOOTSTRAP_SYSTEM_ADMIN_ENV_ENABLED:false}
-      email: ${APP_BOOTSTRAP_SYSTEM_ADMIN_EMAIL:}
-      display-name: ${APP_BOOTSTRAP_SYSTEM_ADMIN_NAME:System Administrator}
-      password: ${APP_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD:}
-  attachments:
-    storage-dir: ${APP_ATTACHMENTS_STORAGE_DIR:./storage/attachments}
-    max-size-bytes: ${APP_ATTACHMENTS_MAX_SIZE_BYTES:5242880}
-  notifications:
-    processing-enabled: ${APP_NOTIFICATIONS_PROCESSING_ENABLED:false}
-    poll-interval-ms: ${APP_NOTIFICATIONS_POLL_INTERVAL_MS:60000}
-    email:
-      enabled: ${APP_NOTIFICATIONS_EMAIL_ENABLED:false}
-    whatsapp:
-      api-url: ${WHATSAPP_API_URL:https://graph.facebook.com/v21.0}
-      access-token: ${WHATSAPP_ACCESS_TOKEN:}
-      phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
-      webhook-verify-token: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:}
-      app-secret: ${WHATSAPP_APP_SECRET:}
-      default-country-code: ${WHATSAPP_DEFAULT_COUNTRY_CODE:55}
-  whatsapp:
-    api-url: ${APP_WHATSAPP_GRAPH_API_URL:https://graph.facebook.com/v24.0}
-    app-id: ${APP_WHATSAPP_META_APP_ID:}
-    app-secret: ${APP_WHATSAPP_META_APP_SECRET:}
-    embedded-signup-config-id: ${APP_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID:}
-    redirect-uri: ${APP_WHATSAPP_REDIRECT_URI:}
-    token-encryption-key: ${APP_WHATSAPP_TOKEN_ENCRYPTION_KEY:}
-    webhook-verify-token: ${APP_WHATSAPP_WEBHOOK_VERIFY_TOKEN:}
-    default-country-code: ${APP_WHATSAPP_DEFAULT_COUNTRY_CODE:55}
-    outbox-enabled: ${APP_WHATSAPP_OUTBOX_ENABLED:true}
-    outbox-poll-interval-ms: ${APP_WHATSAPP_OUTBOX_POLL_INTERVAL_MS:5000}
-    outbox-batch-size: ${APP_WHATSAPP_OUTBOX_BATCH_SIZE:20}
-    webhook-retry-interval-ms: ${APP_WHATSAPP_WEBHOOK_RETRY_INTERVAL_MS:30000}
-    max-retries: ${APP_WHATSAPP_MAX_RETRIES:4}
-    retry-base-delay-seconds: ${APP_WHATSAPP_RETRY_BASE_DELAY_SECONDS:30}
-    max-image-size-bytes: ${APP_WHATSAPP_MAX_IMAGE_SIZE_BYTES:5242880}
-    max-document-size-bytes: ${APP_WHATSAPP_MAX_DOCUMENT_SIZE_BYTES:16777216}
-    rate-limit-requests-per-minute: ${APP_WHATSAPP_RATE_LIMIT_REQUESTS_PER_MINUTE:60}
-    connect-timeout-ms: ${APP_WHATSAPP_CONNECT_TIMEOUT_MS:5000}
-    read-timeout-ms: ${APP_WHATSAPP_READ_TIMEOUT_MS:15000}
-
-# ==========================================================
-# Actuator & Monitoring
-# ==========================================================
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
 
 management:
   endpoints:
@@ -136,33 +27,17 @@ management:
       exposure:
         include: health,info
 
-  endpoint:
-    health:
-      show-details: never
-      probes:
-        enabled: true
-
-  info:
-    env:
-      enabled: false
-
-# ==========================================================
-# OpenAPI / SpringDoc Configuration
-# ==========================================================
-
-springdoc:
-  api-docs:
-    enabled: ${SPRINGDOC_API_DOCS_ENABLED:true}
-  swagger-ui:
-    enabled: ${SPRINGDOC_SWAGGER_UI_ENABLED:true}
-
-# ==========================================================
-# Logging Configuration
-# ==========================================================
-
-logging:
-  structured:
-    format:
-      console: ecs
-  level:
-    root: INFO
+app:
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
+  auth:
+    jwt-secret: ${APP_AUTH_JWT_SECRET:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+    issuer: ${APP_AUTH_JWT_ISSUER:financial-system}
+    access-token-expiration-seconds: ${APP_AUTH_ACCESS_TOKEN_EXPIRATION_SECONDS:3600}
+    refresh-token-expiration-seconds: ${APP_AUTH_REFRESH_TOKEN_EXPIRATION_SECONDS:604800}
+  admin:
+    bootstrap:
+      enabled: ${APP_ADMIN_BOOTSTRAP_ENABLED:false}
+      email: ${APP_ADMIN_BOOTSTRAP_EMAIL:}
+      password: ${APP_ADMIN_BOOTSTRAP_PASSWORD:}
+      name: ${APP_ADMIN_BOOTSTRAP_NAME:System Administrator}
