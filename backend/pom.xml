@@ -22,7 +22,7 @@
         <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <springdoc.version>3.2.0</springdoc.version>
+        <springdoc.version>3.3.0</springdoc.version>
         <sqlite-jdbc.version>3.49.1.0</sqlite-jdbc.version>
     </properties>
 
