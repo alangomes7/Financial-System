@@ -1,0 +1,312 @@
+"use client";
+
+import React, { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BellRing,
+  CreditCard,
+  DollarSign,
+  ShoppingCart,
+  Wallet,
+} from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { KpiCard } from "@/components/ui/KpiCard";
+import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
+import { EnumBadge, StatusBadge } from "@/components/ui/StatusBadge";
+import { customersApi } from "@/lib/api";
+import { ApiError } from "@/lib/api-client";
+import {
+  formatAddressLine,
+  formatCpf,
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatPhone,
+} from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
+import { useToast } from "@/lib/toast-context";
+import type { CustomerFinancialHistoryResponse, CustomerResponse } from "@/types/api";
+
+function CustomerDetailContent() {
+  const searchParams = useSearchParams();
+  const customerId = searchParams.get("id") || "";
+  const { locale, t } = useLocale();
+  const toast = useToast();
+
+  const [customer, setCustomer] = useState<CustomerResponse | null>(null);
+  const [history, setHistory] = useState<CustomerFinancialHistoryResponse | null>(null);
+  const [activeTab, setActiveTab] = useState<"sales" | "payments">("sales");
+  const [loading, setLoading] = useState(true);
+
+  const loadData = useCallback(async () => {
+    if (!customerId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const hist = await customersApi.financialHistory(customerId);
+      setHistory(hist);
+      try {
+        const cust = await customersApi.get(customerId);
+        setCustomer(cust);
+      } catch {
+        setCustomer(null);
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setLoading(false);
+    }
+  }, [customerId, toast, t.common.unexpectedError]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  return (
+    <AppShell requiredRole="COMPANY_ACCOUNT">
+      <div className="no-print mb-4">
+        <Link
+          href="/customers"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-indigo-600"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>{t.common.back}</span>
+        </Link>
+      </div>
+
+      {!customerId ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+          {t.desktop.missingRecordId}
+        </div>
+      ) : loading && !history ? (
+        <LoadingSkeleton rows={5} />
+      ) : history ? (
+        <div className="space-y-6">
+          <PageHeader
+            title={history.customerName}
+            subtitle={`CPF: ${formatCpf(history.customerCpf)} · ${t.customers.historySubtitle}`}
+            actions={
+              !history.deleted ? (
+                <>
+                  <Link
+                    href={`/sales/new?customerId=${history.customerId}`}
+                    className="no-print inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <ShoppingCart className="h-4 w-4" />
+                    <span>{t.customers.newSaleForCustomer}</span>
+                  </Link>
+                  <Link
+                    href={`/reminders?action=new&customerId=${history.customerId}`}
+                    className="no-print inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <BellRing className="h-4 w-4" />
+                    <span>{t.customers.sendReminderForCustomer}</span>
+                  </Link>
+                </>
+              ) : (
+                <StatusBadge label={t.customers.deletedBadge} tone="neutral" />
+              )
+            }
+          />
+
+          {customer && (
+            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-3">
+              <div>
+                <p className="text-xs font-semibold uppercase text-slate-400">
+                  {t.customers.whatsapp}
+                </p>
+                <p className="mt-0.5 font-medium text-slate-800">
+                  {formatPhone(customer.whatsapp)}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-xs font-semibold uppercase text-slate-400">
+                  {t.customers.address}
+                </p>
+                <p className="mt-0.5 font-medium text-slate-800">
+                  {formatAddressLine(customer.address)}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <KpiCard
+              label={t.dashboard.totalSales}
+              value={formatCurrency(history.totalSalesAmount)}
+              hint={`${history.confirmedSalesCount} ${t.dashboard.confirmedSales} · ${history.cancelledSalesCount} ${t.customers.cancelledSales}`}
+              icon={<ShoppingCart className="h-5 w-5" />}
+              accent="indigo"
+            />
+            <KpiCard
+              label={t.customers.totalPaid}
+              value={formatCurrency(history.totalPaidAmount)}
+              icon={<DollarSign className="h-5 w-5" />}
+              accent="emerald"
+            />
+            <KpiCard
+              label={t.dashboard.outstandingBalance}
+              value={formatCurrency(history.totalOutstandingBalance)}
+              icon={<Wallet className="h-5 w-5" />}
+              accent="amber"
+            />
+            <KpiCard
+              label={t.dashboard.overdueAmount}
+              value={formatCurrency(history.overdueAmount)}
+              hint={`${history.overdueInstallmentsCount} ${t.dashboard.overdueCount}`}
+              icon={<AlertTriangle className="h-5 w-5" />}
+              accent="rose"
+            />
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="mb-4 flex items-center gap-2 border-b border-slate-200 pb-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab("sales")}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
+                  activeTab === "sales"
+                    ? "bg-indigo-50 text-indigo-700"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <ShoppingCart className="h-4 w-4" />
+                <span>
+                  {t.customers.salesTab} ({history.sales.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("payments")}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
+                  activeTab === "payments"
+                    ? "bg-indigo-50 text-indigo-700"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <CreditCard className="h-4 w-4" />
+                <span>
+                  {t.customers.paymentsTab} ({history.payments.length})
+                </span>
+              </button>
+            </div>
+
+            {activeTab === "sales" ? (
+              history.sales.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500">{t.common.noData}</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left text-sm">
+                    <thead className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="py-2.5 pr-3">{t.sales.saleDate}</th>
+                        <th className="px-3 py-2.5">{t.sales.saleStatus}</th>
+                        <th className="px-3 py-2.5">{t.sales.financialStatus}</th>
+                        <th className="px-3 py-2.5 text-right">{t.sales.totalAmount}</th>
+                        <th className="px-3 py-2.5 text-right">{t.sales.paidAmount}</th>
+                        <th className="px-3 py-2.5 text-right">{t.sales.outstanding}</th>
+                        <th className="no-print py-2.5 pl-3 text-right">{t.common.actions}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {history.sales.map((sale) => (
+                        <tr key={sale.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 pr-3 font-medium text-slate-800">
+                            {formatDate(sale.saleDate, locale)}
+                          </td>
+                          <td className="px-3 py-3">
+                            <EnumBadge category="saleStatus" value={sale.status} />
+                          </td>
+                          <td className="px-3 py-3">
+                            <EnumBadge
+                              category="saleFinancialStatus"
+                              value={sale.financialStatus}
+                            />
+                          </td>
+                          <td className="tabular-nums px-3 py-3 text-right font-semibold text-slate-900">
+                            {formatCurrency(sale.totalAmount)}
+                          </td>
+                          <td className="tabular-nums px-3 py-3 text-right text-emerald-700">
+                            {formatCurrency(sale.paidAmount)}
+                          </td>
+                          <td className="tabular-nums px-3 py-3 text-right text-amber-700">
+                            {formatCurrency(sale.outstandingBalance)}
+                          </td>
+                          <td className="no-print py-3 pl-3 text-right">
+                            <Link
+                              href={`/sales/detail?id=${sale.id}`}
+                              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                            >
+                              {t.common.details}
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : history.payments.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">{t.common.noData}</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] text-left text-sm">
+                  <thead className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="py-2.5 pr-3">{t.payments.paymentDate}</th>
+                      <th className="px-3 py-2.5">{t.payments.paymentMethod}</th>
+                      <th className="px-3 py-2.5">{t.common.status}</th>
+                      <th className="px-3 py-2.5">{t.payments.transactionReference}</th>
+                      <th className="py-2.5 pl-3 text-right">{t.common.amount}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {history.payments.map((p) => (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 pr-3 text-slate-800">
+                          {formatDateTime(p.paymentDate, locale)}
+                        </td>
+                        <td className="px-3 py-3">
+                          <EnumBadge category="paymentMethod" value={p.paymentMethod} />
+                        </td>
+                        <td className="px-3 py-3">
+                          <EnumBadge category="paymentStatus" value={p.status} />
+                        </td>
+                        <td className="px-3 py-3 text-slate-500">
+                          {p.transactionReference || "—"}
+                        </td>
+                        <td className="tabular-nums py-3 pl-3 text-right font-semibold text-slate-900">
+                          {formatCurrency(p.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </AppShell>
+  );
+}
+
+export default function CustomerDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell requiredRole="COMPANY_ACCOUNT">
+          <LoadingSkeleton rows={5} />
+        </AppShell>
+      }
+    >
+      <CustomerDetailContent />
+    </Suspense>
+  );
+}

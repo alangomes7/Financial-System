@@ -1,8 +1,10 @@
 package br.com.financial.reminder.controller;
 
+import br.com.financial.notification.entity.NotificationChannel;
 import br.com.financial.notification.entity.NotificationStatus;
 import br.com.financial.reminder.dto.AutomaticReminderGenerationResponse;
 import br.com.financial.reminder.dto.CreateReminderRequest;
+import br.com.financial.reminder.dto.MarkReminderSentRequest;
 import br.com.financial.reminder.dto.ReminderDeliveryResponse;
 import br.com.financial.reminder.dto.ReminderResponse;
 import br.com.financial.reminder.dto.UpdateReminderRequest;
@@ -44,9 +46,12 @@ public class ReminderController {
       @RequestParam(required = false) NotificationStatus status,
       @RequestParam(required = false) UUID customerId,
       @RequestParam(required = false) UUID installmentId,
-      @RequestParam(required = false) ReminderTriggerType triggerType) {
+      @RequestParam(required = false) ReminderTriggerType triggerType,
+      @RequestParam(required = false) NotificationChannel channel,
+      @RequestParam(required = false) Boolean externalOnly) {
     return ResponseEntity.ok(
-        reminderService.listReminders(status, customerId, installmentId, triggerType));
+        reminderService.listReminders(
+            status, customerId, installmentId, triggerType, channel, externalOnly));
   }
 
   @GetMapping("/{id}")
@@ -68,6 +73,13 @@ public class ReminderController {
   @PostMapping("/{id}/send")
   public ResponseEntity<ReminderResponse> sendReminderNow(@PathVariable UUID id) {
     return ResponseEntity.ok(reminderService.sendReminderNow(id));
+  }
+
+  @PostMapping("/{id}/mark-sent")
+  public ResponseEntity<ReminderResponse> markReminderAsSent(
+      @PathVariable UUID id,
+      @Valid @RequestBody(required = false) MarkReminderSentRequest request) {
+    return ResponseEntity.ok(reminderService.markReminderAsSent(id, request));
   }
 
   @GetMapping("/{id}/deliveries")

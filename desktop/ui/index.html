@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Financial System — Desktop Edition</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f8fafc;
+        color: #0f172a;
+        padding: 24px;
+      }
+      .card {
+        width: 100%;
+        max-width: 640px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        padding: 28px;
+        box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+      .badge {
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        background: #4f46e5;
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 16px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+      }
+      .subtitle {
+        margin: 2px 0 0;
+        font-size: 13px;
+        color: #64748b;
+      }
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #ecfdf5;
+        color: #047857;
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 18px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #10b981;
+      }
+      .grid {
+        display: grid;
+        gap: 10px;
+        border-top: 1px solid #e2e8f0;
+        padding-top: 16px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        font-size: 13px;
+      }
+      .label {
+        color: #64748b;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .value {
+        color: #0f172a;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+        text-align: right;
+        word-break: break-all;
+      }
+      .error {
+        margin-top: 12px;
+        padding: 12px;
+        border-radius: 10px;
+        background: #fef2f2;
+        color: #b91c1c;
+        font-size: 13px;
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="brand">
+        <div class="badge">FC</div>
+        <div>
+          <h1>Financial System — Desktop Edition</h1>
+          <p class="subtitle">Offline-first desktop foundation (Phase 1)</p>
+        </div>
+      </div>
+
+      <div class="status" id="status-badge">
+        <span class="dot"></span>
+        <span id="status-text">Initializing desktop environment...</span>
+      </div>
+
+      <section class="grid" aria-label="Desktop environment details">
+        <div class="row">
+          <span class="label">Application</span>
+          <span class="value" id="env-app">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Platform</span>
+          <span class="value" id="env-platform">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Local Data Dir</span>
+          <span class="value" id="env-data-dir">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Database Dir</span>
+          <span class="value" id="env-db-dir">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Backups Dir</span>
+          <span class="value" id="env-backups-dir">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Logs Dir</span>
+          <span class="value" id="env-logs-dir">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Config Dir</span>
+          <span class="value" id="env-config-dir">—</span>
+        </div>
+      </section>
+
+      <div class="error" id="error-box"></div>
+    </main>
+
+    <script>
+      async function loadDesktopInfo() {
+        const statusText = document.getElementById("status-text");
+        const errorBox = document.getElementById("error-box");
+
+        try {
+          const invoke =
+            window.__TAURI__ &&
+            window.__TAURI__.core &&
+            window.__TAURI__.core.invoke;
+
+          if (typeof invoke !== "function") {
+            throw new Error("Tauri IPC bridge is unavailable in this window.");
+          }
+
+          const info = await invoke("get_desktop_environment");
+          document.getElementById("env-app").textContent =
+            info.productName + " v" + info.version;
+          document.getElementById("env-platform").textContent =
+            info.os + " (" + info.arch + ")";
+          document.getElementById("env-data-dir").textContent = info.dataDir;
+          document.getElementById("env-db-dir").textContent = info.databaseDir;
+          document.getElementById("env-backups-dir").textContent = info.backupsDir;
+          document.getElementById("env-logs-dir").textContent = info.logsDir;
+          document.getElementById("env-config-dir").textContent = info.configDir;
+          statusText.textContent = "Desktop shell ready (Tauri 2)";
+        } catch (err) {
+          statusText.textContent = "Desktop initialization error";
+          errorBox.style.display = "block";
+          errorBox.textContent = err && err.message ? err.message : String(err);
+        }
+      }
+
+      window.addEventListener("DOMContentLoaded", loadDesktopInfo);
+    </script>
+  </body>
+</html>

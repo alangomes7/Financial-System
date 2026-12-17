@@ -21,6 +21,7 @@ import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.product.dto.CreateProductRequest;
 import br.com.financial.product.dto.ProductResponse;
 import br.com.financial.reminder.dto.CreateReminderRequest;
+import br.com.financial.reminder.dto.MarkReminderSentRequest;
 import br.com.financial.reminder.dto.ReminderAttachmentRequest;
 import br.com.financial.reminder.dto.ReminderResponse;
 import br.com.financial.reminder.dto.UpdateReminderRequest;
@@ -474,6 +475,250 @@ class ReminderAndNotificationIntegrationTest extends AbstractIntegrationTest {
     } finally {
       executor.shutdownNow();
     }
+  }
+
+  @Test
+  void shouldSupportExternalNonWhatsAppRemindersAndAutomaticExternalGeneration() throws Exception {
+    seedSystemAdmin("admin@platform.com", "AdminPass123!", true);
+    AuthTokenResponse adminTokens =
+        login("/api/admin/auth/login", "admin@platform.com", "AdminPass123!");
+    createCompany(
+        adminTokens.accessToken(),
+        "11222333000181",
+        "Company Alpha",
+        "alpha@company.com",
+        "alpha@login.com");
+    AuthTokenResponse alphaTokens =
+        login("/api/auth/login", "alpha@login.com", "CompanyPass123!");
+
+    // Customer without WhatsApp number
+    CustomerResponse noWaCustomer =
+        createCustomer(alphaTokens.accessToken(), "52998224725", "Bob NoWhatsApp", null);
+    ProductResponse service =
+        createProduct(alphaTokens.accessToken(), "Consulting", 10, new BigDecimal("150.00"));
+    LocalDate companyToday = LocalDate.now(clock.withZone(ZoneId.of("America/Sao_Paulo")));
+    SaleResponse sale =
+        createSale(
+            alphaTokens.accessToken(),
+            noWaCustomer.id(),
+            service.id(),
+            1,
+            companyToday.plusDays(1),
+            companyToday.plusDays(2));
+    UUID installmentId = sale.installments().get(0).id();
+
+    // Create EXTERNAL and EMAIL reminders without customer WhatsApp -> PENDING, external=true
+    MvcResult extResult =
+        mockMvc
+            .perform(
+                post("/api/reminders")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        objectMapper.writeValueAsString(
+                            new CreateReminderRequest(
+                                noWaCustomer.id(),
+                                installmentId,
+                                NotificationChannel.EXTERNAL,
+                                "Call customer directly",
+                                null,
+                                null,
+                                false))))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.channel").value("EXTERNAL"))
+            .andExpect(jsonPath("$.external").value(true))
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andReturn();
+    ReminderResponse externalReminder =
+        objectMapper.readValue(extResult.getResponse().getContentAsString(), ReminderResponse.class);
+
+    mockMvc
+        .perform(
+            post("/api/reminders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new CreateReminderRequest(
+                            noWaCustomer.id(),
+                            installmentId,
+                            NotificationChannel.EMAIL,
+                            "Send invoice via email",
+                            null,
+                            null,
+                            false))))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.channel").value("EMAIL"))
+        .andExpect(jsonPath("$.external").value(true))
+        .andExpect(jsonPath("$.status").value("PENDING"));
+
+    // Scheduler must never dispatch external/non-WhatsApp reminders
+    assertThat(reminderScheduler.processDueAndRetryableReminders()).isZero();
+    mockMvc
+        .perform(
+            get("/api/reminders/{id}", externalReminder.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("PENDING"));
+
+    // POST /send on external reminder -> 400 Bad Request
+    mockMvc
+        .perform(
+            post("/api/reminders/{id}/send", externalReminder.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isBadRequest());
+
+    // POST /mark-sent with notes transitions to SENT + MANUAL_EXTERNAL delivery; second call -> 409
+    mockMvc
+        .perform(
+            post("/api/reminders/{id}/mark-sent", externalReminder.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new MarkReminderSentRequest("Sent via personal WhatsApp"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SENT"))
+        .andExpect(jsonPath("$.sentAt").isNotEmpty())
+        .andExpect(jsonPath("$.deliveries.length()").value(1))
+        .andExpect(jsonPath("$.deliveries[0].providerName").value("MANUAL_EXTERNAL"))
+        .andExpect(jsonPath("$.deliveries[0].status").value("SENT"))
+        .andExpect(
+            jsonPath("$.deliveries[0].providerResponse").value("Sent via personal WhatsApp"));
+
+    mockMvc
+        .perform(
+            post("/api/reminders/{id}/mark-sent", externalReminder.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new MarkReminderSentRequest("Duplicate"))))
+        .andExpect(status().isConflict());
+
+    // WHATSAPP reminder cannot use /mark-sent -> 400 Bad Request
+    CustomerResponse waCustomer =
+        createCustomer(
+            alphaTokens.accessToken(), "39053344705", "Carol WhatsApp", "+5511988887777");
+    MvcResult waCreateResult =
+        mockMvc
+            .perform(
+                post("/api/reminders")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        objectMapper.writeValueAsString(
+                            new CreateReminderRequest(
+                                waCustomer.id(),
+                                null,
+                                NotificationChannel.WHATSAPP,
+                                "System WA reminder",
+                                null,
+                                null,
+                                false))))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.external").value(false))
+            .andReturn();
+    ReminderResponse waReminder =
+        objectMapper.readValue(
+            waCreateResult.getResponse().getContentAsString(), ReminderResponse.class);
+
+    mockMvc
+        .perform(
+            post("/api/reminders/{id}/mark-sent", waReminder.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isBadRequest());
+
+    // Dispatch waReminder so it is no longer PENDING when testing scheduler against automatic EXTERNAL reminders
+    mockMvc
+        .perform(
+            post("/api/reminders/{id}/send", waReminder.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SENT"));
+
+    // Create EXTERNAL reminder with sendImmediately=true -> immediately marked SENT
+    mockMvc
+        .perform(
+            post("/api/reminders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new CreateReminderRequest(
+                            noWaCustomer.id(),
+                            null,
+                            NotificationChannel.EXTERNAL,
+                            "Already sent externally",
+                            null,
+                            null,
+                            true))))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.status").value("SENT"))
+        .andExpect(jsonPath("$.deliveries[0].providerName").value("MANUAL_EXTERNAL"));
+
+    // Filter externalOnly=true vs externalOnly=false
+    mockMvc
+        .perform(
+            get("/api/reminders")
+                .param("externalOnly", "true")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(3));
+
+    mockMvc
+        .perform(
+            get("/api/reminders")
+                .param("externalOnly", "false")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].channel").value("WHATSAPP"));
+
+    // Automatic generation with defaultReminderChannel = EXTERNAL generates for customer without WhatsApp
+    mockMvc
+        .perform(
+            put("/api/settings")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateCompanySettingsRequest(
+                            true,
+                            3,
+                            3,
+                            3,
+                            2,
+                            "America/Sao_Paulo",
+                            NotificationChannel.EXTERNAL))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.defaultReminderChannel").value("EXTERNAL"));
+
+    mockMvc
+        .perform(
+            post("/api/reminders/generate-automatic")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.generatedCount").value(1));
+
+    mockMvc
+        .perform(
+            get("/api/reminders")
+                .param("triggerType", "AUTOMATIC")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].channel").value("EXTERNAL"))
+        .andExpect(jsonPath("$[0].external").value(true))
+        .andExpect(jsonPath("$[0].status").value("PENDING"));
+
+    // Scheduler still must not dispatch the generated EXTERNAL reminder
+    assertThat(reminderScheduler.processDueAndRetryableReminders()).isZero();
+    mockMvc
+        .perform(
+            get("/api/reminders")
+                .param("triggerType", "AUTOMATIC")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].status").value("PENDING"));
   }
 
   private SaleResponse createSale(

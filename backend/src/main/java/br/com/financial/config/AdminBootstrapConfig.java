@@ -2,6 +2,7 @@ package br.com.financial.config;
 
 import br.com.financial.admin.entity.SystemAdmin;
 import br.com.financial.admin.repository.SystemAdminRepository;
+import br.com.financial.company.repository.CompanyAccountRepository;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,6 +19,7 @@ public class AdminBootstrapConfig {
 
   private final AdminBootstrapProperties properties;
   private final SystemAdminRepository systemAdminRepository;
+  private final CompanyAccountRepository companyAccountRepository;
   private final PasswordEncoder passwordEncoder;
 
   @Bean
@@ -33,6 +35,12 @@ public class AdminBootstrapConfig {
       }
       String normalizedEmail = properties.getEmail().trim().toLowerCase(Locale.ROOT);
       if (systemAdminRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+        return;
+      }
+      if (companyAccountRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+        log.warn(
+            "Admin bootstrap email {} conflicts with an existing company account; skipping.",
+            normalizedEmail);
         return;
       }
       SystemAdmin admin = new SystemAdmin();

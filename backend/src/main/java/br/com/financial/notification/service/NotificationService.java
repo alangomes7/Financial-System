@@ -54,6 +54,14 @@ public class NotificationService {
             .orElseThrow(() -> new ResourceNotFoundException("Reminder not found"));
 
     Instant now = Instant.now(clock);
+    if (reminder.getChannel().isExternal()) {
+      if (manualTrigger) {
+        throw new BadRequestException(
+            "Non-WhatsApp reminders are handled externally. Use mark-sent to record manual delivery.");
+      }
+      return Optional.empty();
+    }
+
     if (!isEligibleForDispatch(reminder, manualTrigger, now)) {
       return Optional.empty();
     }
@@ -273,7 +281,7 @@ public class NotificationService {
   private static String resolveRecipientContact(NotificationChannel channel, Customer customer) {
     return switch (channel) {
       case WHATSAPP, SMS -> customer.getWhatsapp();
-      case EMAIL -> null;
+      case EXTERNAL, EMAIL -> null;
     };
   }
 }

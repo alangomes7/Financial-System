@@ -36,14 +36,41 @@ public class AuthService {
   private final Clock clock;
 
   @Transactional
+  public AuthTokenResponse login(LoginRequest request) {
+    String normalizedEmail = normalizeEmail(request.email());
+    return systemAdminRepository
+        .findByEmailIgnoreCase(normalizedEmail)
+        .map(admin -> authenticateAdmin(admin, request.password()))
+        .orElseGet(
+            () ->
+                companyAccountRepository
+                    .findByEmailIgnoreCase(normalizedEmail)
+                    .map(account -> authenticateCompanyAccount(account, request.password()))
+                    .orElseThrow(() -> new UnauthorizedException("Invalid email or password")));
+  }
+
+  @Transactional
   public AuthTokenResponse loginCompany(LoginRequest request) {
     String normalizedEmail = normalizeEmail(request.email());
     CompanyAccount account =
         companyAccountRepository
             .findByEmailIgnoreCase(normalizedEmail)
             .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
+    return authenticateCompanyAccount(account, request.password());
+  }
 
-    if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {
+  @Transactional
+  public AuthTokenResponse loginAdmin(LoginRequest request) {
+    String normalizedEmail = normalizeEmail(request.email());
+    SystemAdmin admin =
+        systemAdminRepository
+            .findByEmailIgnoreCase(normalizedEmail)
+            .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
+    return authenticateAdmin(admin, request.password());
+  }
+
+  private AuthTokenResponse authenticateCompanyAccount(CompanyAccount account, String rawPassword) {
+    if (!passwordEncoder.matches(rawPassword, account.getPasswordHash())) {
       throw new UnauthorizedException("Invalid email or password");
     }
 
@@ -55,15 +82,8 @@ public class AuthService {
     return issueTokens(toPrincipal(account));
   }
 
-  @Transactional
-  public AuthTokenResponse loginAdmin(LoginRequest request) {
-    String normalizedEmail = normalizeEmail(request.email());
-    SystemAdmin admin =
-        systemAdminRepository
-            .findByEmailIgnoreCase(normalizedEmail)
-            .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
-
-    if (!passwordEncoder.matches(request.password(), admin.getPasswordHash())) {
+  private AuthTokenResponse authenticateAdmin(SystemAdmin admin, String rawPassword) {
+    if (!passwordEncoder.matches(rawPassword, admin.getPasswordHash())) {
       throw new UnauthorizedException("Invalid email or password");
     }
 

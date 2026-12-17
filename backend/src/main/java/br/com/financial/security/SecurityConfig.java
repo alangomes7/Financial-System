@@ -25,6 +25,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
+  private final DesktopApiTokenFilter desktopApiTokenFilter;
   private final JwtAuthenticationFilter jwtAuthenticationFilter;
   private final RestAuthenticationEntryPoint authenticationEntryPoint;
   private final RestAccessDeniedHandler accessDeniedHandler;
@@ -40,7 +41,8 @@ public class SecurityConfig {
     CorsConfiguration configuration = new CorsConfiguration();
     configuration.setAllowedOrigins(corsProperties.getAllowedOrigins());
     configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-    configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+    configuration.setAllowedHeaders(
+        List.of("Authorization", "Content-Type", "Accept", DesktopApiTokenFilter.HEADER_NAME));
     configuration.setAllowCredentials(true);
     UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
     source.registerCorsConfiguration("/**", configuration);
@@ -67,6 +69,13 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/info")
                     .permitAll()
+                    .requestMatchers(HttpMethod.GET, "/api/desktop/status", "/api/desktop/setup/status")
+                    .permitAll()
+                    .requestMatchers(
+                        HttpMethod.POST, "/api/desktop/shutdown", "/api/desktop/setup/initialize")
+                    .permitAll()
+                    .requestMatchers("/api/desktop/backups/**")
+                    .hasRole("COMPANY_ACCOUNT")
                     .requestMatchers("/api/webhooks/whatsapp")
                     .permitAll()
                     .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
@@ -89,6 +98,7 @@ public class SecurityConfig {
                     .anyRequest()
                     .authenticated())
         .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+        .addFilterBefore(desktopApiTokenFilter, JwtAuthenticationFilter.class)
         .build();
   }
 }

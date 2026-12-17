@@ -335,4 +335,74 @@ class AuthAndCompanyIntegrationTest extends AbstractIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.id").value(companyA.id().toString()));
   }
+
+  @Test
+  void shouldAuthenticateAdminViaUnifiedLoginAndRejectCrossActorEmailCollision() throws Exception {
+    var enabledAdmin = seedSystemAdmin("unified-admin@financial.com", "AdminPass123!", true);
+    assertThat(enabledAdmin.getLastLoginAt()).isNull();
+    seedSystemAdmin("unified-disabled@financial.com", "AdminPass123!", false);
+
+    // Wrong password via unified /api/auth/login -> 401
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("unified-admin@financial.com", "WrongPass"))))
+        .andExpect(status().isUnauthorized());
+
+    // Disabled admin via unified /api/auth/login -> 403
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("unified-disabled@financial.com", "AdminPass123!"))))
+        .andExpect(status().isForbidden());
+
+    // Enabled admin via unified /api/auth/login -> 200 with SYSTEM_ADMIN & null companyId
+    MvcResult unifiedAdminResult =
+        mockMvc
+            .perform(
+                post("/api/auth/login")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        objectMapper.writeValueAsString(
+                            new LoginRequest("UNIFIED-ADMIN@financial.com", "AdminPass123!"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.accountType").value("SYSTEM_ADMIN"))
+            .andExpect(jsonPath("$.tokenType").value("Bearer"))
+            .andReturn();
+
+    AuthTokenResponse unifiedTokens =
+        objectMapper.readValue(
+            unifiedAdminResult.getResponse().getContentAsString(), AuthTokenResponse.class);
+    assertThat(unifiedTokens.companyId()).isNull();
+    assertThat(
+            systemAdminRepository
+                .findById(enabledAdmin.getId())
+                .orElseThrow()
+                .getLastLoginAt())
+        .isNotNull();
+
+    // Creating a company whose accountEmail matches an existing SystemAdmin email -> 409 Conflict
+    mockMvc
+        .perform(
+            post("/api/admin/companies")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + unifiedTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new CreateCompanyRequest(
+                            "52998224725",
+                            "Collision Co",
+                            "contact@collision.com",
+                            null,
+                            null,
+                            "UNIFIED-ADMIN@financial.com",
+                            "CompanyPass123!"))))
+        .andExpect(status().isConflict());
+  }
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans
+       https://www.springframework.org/schema/beans/spring-beans.xsd">
+
+    <!--
+        Adds SQLite JDBC error-code translation on top of Spring JDBC's built-in
+        sql-error-codes.xml so constraint violations (SQLITE_CONSTRAINT = 19)
+        map to DataIntegrityViolationException consistently with PostgreSQL.
+    -->
+    <bean id="SQLite" class="org.springframework.jdbc.support.SQLErrorCodes">
+        <property name="databaseProductName">
+            <value>SQLite</value>
+        </property>
+        <property name="badSqlGrammarCodes">
+            <value>1</value>
+        </property>
+        <property name="dataIntegrityViolationCodes">
+            <value>19</value>
+        </property>
+        <property name="cannotAcquireLockCodes">
+            <value>5,6</value>
+        </property>
+        <property name="dataAccessResourceFailureCodes">
+            <value>10,11,13,14</value>
+        </property>
+    </bean>
+</beans>

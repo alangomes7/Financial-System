@@ -1,0 +1,160 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create a draft GitHub Release from built installers"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Build (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_name: windows-x64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            tauri_args: "--bundles nsis"
+          - target_name: linux-x64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            tauri_args: "--bundles deb,appimage"
+          - target_name: macos-arm64
+            os: macos-14
+            rust_target: aarch64-apple-darwin
+            tauri_args: "--bundles dmg,app"
+          - target_name: macos-x64
+            os: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            tauri_args: "--bundles dmg,app"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            patchelf \
+            libssl-dev \
+            fuse
+
+      - name: Verify frontend unit tests and build static export
+        shell: bash
+        run: |
+          (cd frontend && npm ci && npm test)
+          ./scripts/build-frontend.sh
+
+      - name: Build Spring Boot JAR and bundled jlink Java 25 runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\scripts\build-backend.ps1
+
+      - name: Build Spring Boot JAR and bundled jlink Java 25 runtime (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./scripts/build-backend.sh
+
+      - name: Run desktop backend smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\scripts\smoke-test-desktop.ps1
+
+      - name: Run desktop backend smoke test (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./scripts/smoke-test-desktop.sh
+
+      - name: Install desktop npm dependencies and run Rust unit tests
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri installer
+        shell: bash
+        working-directory: desktop
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run tauri -- build --target ${{ matrix.rust_target }} ${{ matrix.tauri_args }}
+
+      - name: Stage artifacts and SHA-256 checksums
+        shell: bash
+        run: |
+          mkdir -p dist-artifacts
+          BUNDLE_DIR="desktop/src-tauri/target/${{ matrix.rust_target }}/release/bundle"
+          find "$BUNDLE_DIR" -type f \( -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' \) -exec cp {} dist-artifacts/ \;
+          if [[ -d "$BUNDLE_DIR/macos" ]]; then
+            (cd "$BUNDLE_DIR/macos" && tar -czf "$GITHUB_WORKSPACE/dist-artifacts/Financial-System-${{ matrix.target_name }}.app.tar.gz" *.app) || true
+          fi
+          (cd dist-artifacts && shasum -a 256 * > SHA256SUMS-${{ matrix.target_name }}.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target_name }}
+          path: dist-artifacts/*
+          if-no-files-found: error
+
+  publish-draft-release:
+    name: Create Draft GitHub Release
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Merge SHA256SUMS
+        run: |
+          cat release-assets/SHA256SUMS-*.txt > release-assets/SHA256SUMS.txt
+          rm -f release-assets/SHA256SUMS-*.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: Financial System Desktop ${{ github.ref_name }}
+          body_path: docs/RELEASE-NOTES-DESKTOP.md
+          files: release-assets/*

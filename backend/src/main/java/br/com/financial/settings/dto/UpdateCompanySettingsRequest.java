@@ -1,5 +1,6 @@
 package br.com.financial.settings.dto;
 
+import br.com.financial.notification.entity.NotificationChannel;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -15,4 +16,23 @@ public record UpdateCompanySettingsRequest(
         Integer maxRemindersPerInstallment,
     @NotNull @Min(value = 1, message = "minimumReminderIntervalDays must be at least 1")
         Integer minimumReminderIntervalDays,
-    @NotBlank(message = "Timezone is required") @Size(max = 64) String timezone) {}
+    @NotBlank(message = "Timezone is required") @Size(max = 64) String timezone,
+    NotificationChannel defaultReminderChannel) {
+
+  public UpdateCompanySettingsRequest(
+      Boolean automaticRemindersEnabled,
+      Integer reminderDaysBefore,
+      Integer reminderDaysAfter,
+      Integer maxRemindersPerInstallment,
+      Integer minimumReminderIntervalDays,
+      String timezone) {
+    this(
+        automaticRemindersEnabled,
+        reminderDaysBefore,
+        reminderDaysAfter,
+        maxRemindersPerInstallment,
+        minimumReminderIntervalDays,
+        timezone,
+        null);
+  }
+}

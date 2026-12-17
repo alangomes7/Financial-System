@@ -16,6 +16,7 @@ import br.com.financial.notification.entity.NotificationStatus;
 import br.com.financial.notification.service.NotificationService;
 import br.com.financial.payment.repository.PaymentRepository;
 import br.com.financial.reminder.dto.CreateReminderRequest;
+import br.com.financial.reminder.dto.MarkReminderSentRequest;
 import br.com.financial.reminder.dto.ReminderAttachmentRequest;
 import br.com.financial.reminder.dto.ReminderDeliveryResponse;
 import br.com.financial.reminder.dto.ReminderResponse;
@@ -87,6 +88,11 @@ public class ReminderService {
         transactionTemplate.execute(status -> createPendingReminder(companyId, request));
 
     if (request.sendImmediately()) {
+      NotificationChannel resolvedChannel =
+          request.channel() != null ? request.channel() : NotificationChannel.WHATSAPP;
+      if (resolvedChannel.isExternal()) {
+        return markReminderAsSent(createdId, null);
+      }
       notificationService.processReminder(companyId, createdId, true);
     }
 
@@ -98,7 +104,9 @@ public class ReminderService {
       NotificationStatus status,
       UUID customerId,
       UUID installmentId,
-      ReminderTriggerType triggerType) {
+      ReminderTriggerType triggerType,
+      NotificationChannel channel,
+      Boolean externalOnly) {
     UUID companyId = tenantAccessGuard.requireTenantId();
 
     Specification<Reminder> spec =
@@ -116,6 +124,16 @@ public class ReminderService {
           }
           if (triggerType != null) {
             predicates.add(cb.equal(root.get("triggerType"), triggerType));
+          }
+          if (channel != null) {
+            predicates.add(cb.equal(root.get("channel"), channel));
+          }
+          if (externalOnly != null) {
+            if (externalOnly) {
+              predicates.add(cb.notEqual(root.get("channel"), NotificationChannel.WHATSAPP));
+            } else {
+              predicates.add(cb.equal(root.get("channel"), NotificationChannel.WHATSAPP));
+            }
           }
           return cb.and(predicates.toArray(Predicate[]::new));
         };
@@ -170,6 +188,9 @@ public class ReminderService {
       throw new ConflictException("Only PENDING reminders can be updated");
     }
 
+    if (request.channel() != null) {
+      reminder.setChannel(request.channel());
+    }
     reminder.setMessage(request.message().trim());
     reminder.setScheduledAt(request.scheduledAt());
     reminder = reminderRepository.save(reminder);
@@ -208,6 +229,55 @@ public class ReminderService {
     UUID companyId = tenantAccessGuard.requireTenantId();
     notificationService.processReminder(companyId, id, true);
     return getReminder(id);
+  }
+
+  public ReminderResponse markReminderAsSent(UUID id, MarkReminderSentRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    return transactionTemplate.execute(
+        status -> markReminderAsSentInTransaction(companyId, id, request));
+  }
+
+  private ReminderResponse markReminderAsSentInTransaction(
+      UUID companyId, UUID id, MarkReminderSentRequest request) {
+    Reminder reminder =
+        reminderRepository
+            .findByIdAndCompanyIdForUpdate(id, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reminder not found"));
+
+    if (!reminder.getChannel().isExternal()) {
+      throw new BadRequestException("WhatsApp reminders must be dispatched via /send");
+    }
+
+    if (reminder.getStatus() != NotificationStatus.PENDING
+        && reminder.getStatus() != NotificationStatus.FAILED) {
+      throw new ConflictException("Only PENDING or FAILED reminders can be marked as sent");
+    }
+
+    Instant now = Instant.now(clock);
+    int attemptNumber = reminderDeliveryRepository.countByReminderId(reminder.getId()) + 1;
+    String notes =
+        request != null && StringUtils.hasText(request.notes())
+            ? request.notes().trim()
+            : "Marked as sent externally";
+
+    ReminderDelivery delivery = new ReminderDelivery();
+    delivery.setCompanyId(companyId);
+    delivery.setReminderId(reminder.getId());
+    delivery.setAttemptNumber(attemptNumber);
+    delivery.setProviderName("MANUAL_EXTERNAL");
+    delivery.setStatus(NotificationStatus.SENT);
+    delivery.setProviderResponse(notes);
+    delivery.setRetryable(false);
+    delivery.setAttemptedAt(now);
+    reminderDeliveryRepository.save(delivery);
+
+    reminder.setStatus(NotificationStatus.SENT);
+    reminder.setSentAt(now);
+    reminder.setErrorMessage(null);
+    reminder.setNextRetryAt(null);
+    reminder = reminderRepository.save(reminder);
+
+    return loadReminderResponse(companyId, reminder);
   }
 
   @Transactional(readOnly = true)
@@ -265,6 +335,11 @@ public class ReminderService {
         customerRepository.findAllByIdInAndCompanyId(customerIds, companyId).stream()
             .collect(Collectors.toMap(Customer::getId, c -> c));
 
+    NotificationChannel targetChannel =
+        settings.getDefaultReminderChannel() != null
+            ? settings.getDefaultReminderChannel()
+            : NotificationChannel.WHATSAPP;
+
     int generated = 0;
     for (Installment installment : installments) {
       InstallmentFinancialSummary summary =
@@ -284,9 +359,10 @@ public class ReminderService {
 
       UUID customerId = customerIdBySaleId.get(installment.getSaleId());
       Customer customer = customersById.get(customerId);
-      if (customer == null
-          || customer.getDeletedAt() != null
-          || !StringUtils.hasText(customer.getWhatsapp())) {
+      if (customer == null || customer.getDeletedAt() != null) {
+        continue;
+      }
+      if (targetChannel.isSystemWhatsApp() && !StringUtils.hasText(customer.getWhatsapp())) {
         continue;
       }
 
@@ -325,7 +401,7 @@ public class ReminderService {
       reminder.setCompanyId(companyId);
       reminder.setCustomerId(customerId);
       reminder.setInstallmentId(installment.getId());
-      reminder.setChannel(NotificationChannel.WHATSAPP);
+      reminder.setChannel(targetChannel);
       reminder.setTriggerType(ReminderTriggerType.AUTOMATIC);
       reminder.setStatus(NotificationStatus.PENDING);
       reminder.setMessage(buildAutomaticMessage(customer, installment, summary, today));

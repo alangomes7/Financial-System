@@ -1,6 +1,7 @@
 package br.com.financial.settings.service;
 
 import br.com.financial.common.exception.BadRequestException;
+import br.com.financial.notification.entity.NotificationChannel;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.settings.dto.CompanySettingsResponse;
 import br.com.financial.settings.dto.UpdateCompanySettingsRequest;
@@ -39,6 +40,11 @@ public class CompanySettingsService {
     settings.setMaxRemindersPerInstallment(request.maxRemindersPerInstallment());
     settings.setMinimumReminderIntervalDays(request.minimumReminderIntervalDays());
     settings.setTimezone(zoneId.getId());
+    if (request.defaultReminderChannel() != null) {
+      settings.setDefaultReminderChannel(request.defaultReminderChannel());
+    } else if (settings.getDefaultReminderChannel() == null) {
+      settings.setDefaultReminderChannel(NotificationChannel.WHATSAPP);
+    }
 
     settings = companySettingsRepository.save(settings);
     return toResponse(settings);
@@ -85,6 +91,9 @@ public class CompanySettingsService {
         settings.getMaxRemindersPerInstallment(),
         settings.getMinimumReminderIntervalDays(),
         settings.getTimezone(),
+        settings.getDefaultReminderChannel() != null
+            ? settings.getDefaultReminderChannel()
+            : NotificationChannel.WHATSAPP,
         settings.getCreatedAt(),
         settings.getUpdatedAt());
   }

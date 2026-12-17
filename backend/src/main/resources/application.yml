@@ -18,7 +18,7 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
-    locations: classpath:db/migration
+    locations: classpath:db/migration/postgresql
     validate-on-migrate: true
 
 management:
@@ -57,3 +57,12 @@ app:
     embedded-signup-app-id: ${APP_WHATSAPP_EMBEDDED_SIGNUP_APP_ID:}
     embedded-signup-config-id: ${APP_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID:}
     token-expiry-warning-days: ${APP_WHATSAPP_TOKEN_EXPIRY_WARNING_DAYS:7}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "!test"
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]

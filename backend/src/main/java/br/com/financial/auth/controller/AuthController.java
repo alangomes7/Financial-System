@@ -25,7 +25,7 @@ public class AuthController {
 
   @PostMapping("/login")
   public ResponseEntity<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request) {
-    return ResponseEntity.ok(authService.loginCompany(request));
+    return ResponseEntity.ok(authService.login(request));
   }
 
   @PostMapping("/refresh")

@@ -1,7 +1,10 @@
 package br.com.financial.settings.entity;
 
+import br.com.financial.notification.entity.NotificationChannel;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
@@ -43,6 +46,10 @@ public class CompanySettings {
 
   @Column(name = "timezone", nullable = false, length = 64)
   private String timezone = "America/Sao_Paulo";
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "default_reminder_channel", nullable = false, length = 20)
+  private NotificationChannel defaultReminderChannel = NotificationChannel.WHATSAPP;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;

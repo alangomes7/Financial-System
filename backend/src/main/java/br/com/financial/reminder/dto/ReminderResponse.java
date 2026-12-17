@@ -12,6 +12,7 @@ public record ReminderResponse(
     UUID customerId,
     UUID installmentId,
     NotificationChannel channel,
+    boolean external,
     ReminderTriggerType triggerType,
     NotificationStatus status,
     String message,

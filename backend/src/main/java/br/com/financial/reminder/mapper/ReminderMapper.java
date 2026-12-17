@@ -46,6 +46,7 @@ public class ReminderMapper {
         reminder.getCustomerId(),
         reminder.getInstallmentId(),
         reminder.getChannel(),
+        reminder.getChannel().isExternal(),
         reminder.getTriggerType(),
         reminder.getStatus(),
         reminder.getMessage(),

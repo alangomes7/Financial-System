@@ -1,5 +1,6 @@
 package br.com.financial.settings.dto;
 
+import br.com.financial.notification.entity.NotificationChannel;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -12,5 +13,6 @@ public record CompanySettingsResponse(
     Integer maxRemindersPerInstallment,
     Integer minimumReminderIntervalDays,
     String timezone,
+    NotificationChannel defaultReminderChannel,
     Instant createdAt,
     Instant updatedAt) {}

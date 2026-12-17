@@ -1,0 +1,7 @@
+app:
+  admin:
+    bootstrap:
+      enabled: ${APP_ADMIN_BOOTSTRAP_ENABLED:true}
+      name: ${APP_ADMIN_BOOTSTRAP_NAME:Developer Admin}
+      email: ${APP_ADMIN_BOOTSTRAP_EMAIL:dev@financial.com}
+      password: ${APP_ADMIN_BOOTSTRAP_PASSWORD:DevAdmin123!}

@@ -23,10 +23,10 @@ The backend is built as a **modular monolith** using **Java 25**, **Spring Boot*
 
 - **Mechanism:** Spring Security + JWT.
 - **Password storage:** Secure password hashing; plaintext passwords are never stored.
-- **Separate authentication flows:**
-  - Company Account login: `POST /api/auth/login`
-  - System Administrator login: `POST /api/admin/auth/login`
-- **Token lifecycle:** Token expiration and secure refresh strategy.
+- **Unified & role-aware authentication:**
+  - Unified login (Company Account or System Administrator): `POST /api/auth/login` (resolves account type and returns `accountType` so clients route automatically to `/admin/companies` or `/dashboard`)
+  - Dedicated System Administrator login (backward-compatible): `POST /api/admin/auth/login`
+- **Token lifecycle:** Token expiration and secure role-scoped refresh strategy (`/api/auth/refresh` for `COMPANY_ACCOUNT`, `/api/admin/auth/refresh` for `SYSTEM_ADMIN`).
 - **Account status enforcement:** Login and access must respect both `company_accounts.enabled` and `companies.status` (`ACTIVE` / `INACTIVE`).
 
 ### 2.2 Authorization & Tenant Context
@@ -54,8 +54,8 @@ The backend is built as a **modular monolith** using **Java 25**, **Spring Boot*
 
 | Domain | Endpoint | Operation |
 |---|---|---|
-| Authentication | `POST /api/auth/login` | Company login |
-| Authentication | `POST /api/admin/auth/login` | Administrator login |
+| Authentication | `POST /api/auth/login` | Unified login (Company Account & System Administrator) |
+| Authentication | `POST /api/admin/auth/login` | Administrator-only login |
 | Companies | `/api/admin/companies` | Company management |
 | Customers | `/api/customers` | Customer CRUD |
 | Products | `/api/products` | Product CRUD |
@@ -92,8 +92,8 @@ GET /api/dashboard/financial-summary
 ## 5. Domain API Breakdown
 
 ### 5.1 Authentication (`/api/auth/login`, `/api/admin/auth/login`)
-- **Actors:** Company Account (`POST /api/auth/login`) and System Administrator (`POST /api/admin/auth/login`).
-- **Behavior:** Authenticates credentials, enforces account/company activation status, and issues JWT credentials with token expiration and refresh support.
+- **Actors:** Both Company Accounts and System Administrators via unified `POST /api/auth/login` (with `POST /api/admin/auth/login` retained for admin-only clients).
+- **Behavior:** Authenticates credentials, enforces account/company activation status, returns `accountType` (`SYSTEM_ADMIN` or `COMPANY_ACCOUNT`) for client routing, and issues JWT credentials with token expiration and role-scoped refresh support (`/api/auth/refresh` and `/api/admin/auth/refresh`).
 
 ### 5.2 Companies (`/api/admin/companies`)
 - **Actor:** System Administrator only.
@@ -129,7 +129,10 @@ GET /api/dashboard/financial-summary
 
 ### 5.9 Reminders (`/api/reminders`) & WhatsApp Integration
 - **Actor:** Company Account (and WhatsApp Cloud API webhooks).
-- **Operations:** Create reminder drafts (`POST /api/reminders`), attach PDF/image files (stored in external object storage), send manual WhatsApp reminders (`POST /api/reminders/{id}/send`), and view reminder history and status (`SCHEDULED`, `PENDING`, `PROCESSING`, `SENT`, `FAILED`, `CANCELLED`).
+- **System WhatsApp vs. Non-WhatsApp / External Reminders:**
+  - `WHATSAPP` reminders are managed by the system's WhatsApp module, dispatched via `POST /api/reminders/{id}/send` or the background scheduler, and retried automatically on transient failures.
+  - Non-WhatsApp / external reminders (`EXTERNAL`, `EMAIL`, `SMS`) operate outside the WhatsApp module: the scheduler never auto-dispatches them, `/send` rejects them, and manual delivery is recorded via `POST /api/reminders/{id}/mark-sent` (`MANUAL_EXTERNAL` delivery entry with optional notes).
+- **Operations:** Create reminder drafts (`POST /api/reminders`), filter reminders by `status`, `customerId`, `installmentId`, `triggerType`, `channel`, or `externalOnly` (`GET /api/reminders`), attach PDF/image files (stored in external object storage), dispatch WhatsApp reminders (`POST /api/reminders/{id}/send`), mark external reminders as sent (`POST /api/reminders/{id}/mark-sent`), and view reminder history and status (`PENDING`, `PROCESSING`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`).
 - **Webhooks:** WhatsApp Cloud API webhook events update delivery statuses asynchronously when available.
 
 ### 5.10 Dashboard (`/api/dashboard`)
@@ -138,7 +141,7 @@ GET /api/dashboard/financial-summary
 
 ### 5.11 Settings (`/api/settings`)
 - **Actor:** Company Account.
-- **Operations:** View and update company preferences in `company_settings`: `automatic_reminders_enabled`, `reminder_days_before`, `reminder_days_after`, `max_reminders_per_installment`, and `minimum_reminder_interval_days`.
+- **Operations:** View and update company preferences in `company_settings`: `automatic_reminders_enabled`, `reminder_days_before`, `reminder_days_after`, `max_reminders_per_installment`, `minimum_reminder_interval_days`, `timezone`, and `default_reminder_channel` (`WHATSAPP`, `EXTERNAL`, `EMAIL`, `SMS`).
 
 ---
 
@@ -208,6 +211,7 @@ Integration tests use **JUnit + PostgreSQL Testcontainers** and cover:
 ## Related Documentation
 
 - [Project Overview & Architecture (README.md)](../README.md)
+- [Local Development & Developer Login](./DEVELOPMENT.md)
 - [Database Architecture](./DATABASE.md)
 - [Business Rules](./BUSINESS_RULES.md)
 - [Development Roadmap](./ROADMAP.md)

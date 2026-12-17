@@ -888,12 +888,18 @@ module/
 
 ---
 
+### Local Development & Developer Login
+
+For local environment setup, default developer login credentials (`dev@financial.com` / `DevAdmin123!`), and details on the unified login redirect flow, see [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md).
+
+---
+
 # 9. REST API Scope
 
 | Domain | Endpoint | Operation |
 |---|---|---|
-| Authentication | POST /api/auth/login | Company login |
-| Authentication | POST /api/admin/auth/login | Administrator login |
+| Authentication | POST /api/auth/login | Unified login (Company Account & System Administrator) |
+| Authentication | POST /api/admin/auth/login | Administrator-only login |
 | Companies | /api/admin/companies | Company management |
 | Customers | /api/customers | Customer CRUD |
 | Products | /api/products | Product CRUD |

@@ -1,0 +1,123 @@
+export type DesktopBackendLifecycleStatus =
+  | "starting"
+  | "ready"
+  | "error"
+  | "already_running";
+
+export interface DesktopBackendStatus {
+  status: DesktopBackendLifecycleStatus;
+  apiBaseUrl: string | null;
+  apiToken: string | null;
+  errorMessage: string | null;
+  diagnostics: string | null;
+  dataDir: string;
+  version: string;
+}
+
+interface TauriWindow extends Window {
+  __TAURI__?: {
+    core?: {
+      invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+    };
+  };
+  __TAURI_INTERNALS__?: {
+    invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+}
+
+const DEFAULT_API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080"
+).replace(/\/$/, "");
+
+let runtimeApiBaseUrl = DEFAULT_API_BASE_URL;
+let runtimeDesktopApiToken: string | null = null;
+let desktopModeActive = false;
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as TauriWindow;
+  return Boolean(w.__TAURI__?.core?.invoke || w.__TAURI_INTERNALS__?.invoke);
+}
+
+export async function invokeTauri<T>(
+  cmd: string,
+  args?: Record<string, unknown>
+): Promise<T> {
+  if (typeof window === "undefined") {
+    throw new Error("Tauri IPC is unavailable outside the browser window.");
+  }
+  const w = window as TauriWindow;
+  const invokeFn = w.__TAURI__?.core?.invoke ?? w.__TAURI_INTERNALS__?.invoke;
+  if (!invokeFn) {
+    throw new Error("Tauri IPC bridge is unavailable.");
+  }
+  return invokeFn<T>(cmd, args);
+}
+
+export function setDesktopRuntimeConfig(
+  apiBaseUrl: string | null,
+  apiToken: string | null
+): void {
+  if (apiBaseUrl) {
+    runtimeApiBaseUrl = apiBaseUrl.replace(/\/$/, "");
+    desktopModeActive = true;
+  } else {
+    runtimeApiBaseUrl = DEFAULT_API_BASE_URL;
+    desktopModeActive = false;
+  }
+  runtimeDesktopApiToken = apiToken || null;
+}
+
+export function getApiBaseUrl(): string {
+  return runtimeApiBaseUrl;
+}
+
+export function getDesktopApiToken(): string | null {
+  return runtimeDesktopApiToken;
+}
+
+export function isDesktopMode(): boolean {
+  return desktopModeActive || isTauriRuntime();
+}
+
+export interface DesktopEnvironmentInfo {
+  productName: string;
+  version: string;
+  os: string;
+  arch: string;
+  dataDir: string;
+  databaseDir: string;
+  backupsDir: string;
+  logsDir: string;
+  configDir: string;
+}
+
+export function getDesktopBackendStatus(): Promise<DesktopBackendStatus> {
+  return invokeTauri<DesktopBackendStatus>("get_backend_status");
+}
+
+export function getDesktopEnvironmentInfo(): Promise<DesktopEnvironmentInfo> {
+  return invokeTauri<DesktopEnvironmentInfo>("get_desktop_environment");
+}
+
+export function retryDesktopBackend(): Promise<void> {
+  return invokeTauri<void>("retry_backend_start");
+}
+
+export function quitDesktopApp(): Promise<void> {
+  return invokeTauri<void>("quit_desktop_app");
+}
+
+export function pickBackupSavePath(defaultName?: string): Promise<string | null> {
+  return invokeTauri<string | null>("pick_backup_save_path", {
+    defaultName: defaultName ?? null,
+  });
+}
+
+export function pickBackupOpenPath(): Promise<string | null> {
+  return invokeTauri<string | null>("pick_backup_open_path");
+}
+
+export function applyStagedDesktopRestore(): Promise<DesktopBackendStatus> {
+  return invokeTauri<DesktopBackendStatus>("apply_staged_restore");
+}

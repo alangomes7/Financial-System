@@ -1,5 +1,6 @@
 package br.com.financial.company.service;
 
+import br.com.financial.admin.repository.SystemAdminRepository;
 import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ResourceNotFoundException;
 import br.com.financial.common.validation.TaxIdentifierValidator;
@@ -31,6 +32,7 @@ public class CompanyService {
 
   private final CompanyRepository companyRepository;
   private final CompanyAccountRepository companyAccountRepository;
+  private final SystemAdminRepository systemAdminRepository;
   private final CompanyMapper companyMapper;
   private final PasswordEncoder passwordEncoder;
   private final TenantAccessGuard tenantAccessGuard;
@@ -44,8 +46,9 @@ public class CompanyService {
     if (companyRepository.existsByTaxIdentifier(taxIdentifier)) {
       throw new ConflictException("A company with this tax identifier already exists");
     }
-    if (companyAccountRepository.existsByEmailIgnoreCase(accountEmail)) {
-      throw new ConflictException("A company account with this email already exists");
+    if (companyAccountRepository.existsByEmailIgnoreCase(accountEmail)
+        || systemAdminRepository.existsByEmailIgnoreCase(accountEmail)) {
+      throw new ConflictException("An account with this email already exists");
     }
 
     Company company = new Company();

@@ -8,6 +8,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
@@ -45,15 +47,22 @@ public interface ReminderRepository
       NotificationStatus excludedStatus);
 
   @Query(
-      value =
-          """
-          SELECT id FROM reminders
-          WHERE (status = 'PENDING' AND (scheduled_at IS NULL OR scheduled_at <= :now))
-             OR (status = 'FAILED' AND next_retry_at IS NOT NULL AND next_retry_at <= :now AND retry_count < max_retries)
-          ORDER BY COALESCE(scheduled_at, created_at) ASC
-          LIMIT :batchSize
-          """,
-      nativeQuery = true)
-  List<UUID> findDueOrRetryableReminderIds(
-      @Param("now") Instant now, @Param("batchSize") int batchSize);
+      """
+      SELECT r.id FROM Reminder r
+      WHERE r.channel = br.com.financial.notification.entity.NotificationChannel.WHATSAPP
+        AND (
+          (r.status = br.com.financial.notification.entity.NotificationStatus.PENDING
+            AND (r.scheduledAt IS NULL OR r.scheduledAt <= :now))
+          OR (r.status = br.com.financial.notification.entity.NotificationStatus.FAILED
+            AND r.nextRetryAt IS NOT NULL
+            AND r.nextRetryAt <= :now
+            AND r.retryCount < r.maxRetries)
+        )
+      ORDER BY COALESCE(r.scheduledAt, r.createdAt) ASC
+      """)
+  List<UUID> findDueOrRetryableReminderIds(@Param("now") Instant now, Pageable pageable);
+
+  default List<UUID> findDueOrRetryableReminderIds(Instant now, int batchSize) {
+    return findDueOrRetryableReminderIds(now, PageRequest.of(0, batchSize));
+  }
 }

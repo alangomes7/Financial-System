@@ -1,0 +1,29 @@
+spring:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+app:
+  auth:
+    jwt-secret: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    issuer: financial-system-desktop-test
+    access-token-expiration-seconds: 3600
+    refresh-token-expiration-seconds: 604800
+  admin:
+    bootstrap:
+      enabled: false
+  notifications:
+    provider: MOCK
+    max-retries: 3
+    retry-delay-seconds: 60
+    scheduler-enabled: false
+  whatsapp:
+    api-base-url: http://localhost:9999
+    api-version: v21.0
+    webhook-verify-token: test-verify-token
+    app-secret: test-app-secret
+    encryption-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    embedded-signup-app-id: test-app-id
+    embedded-signup-config-id: test-config-id
+    token-expiry-warning-days: 7
