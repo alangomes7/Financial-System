@@ -101,8 +101,8 @@ GET /api/dashboard/financial-summary
 
 ### 5.3 Customers (`/api/customers`)
 - **Actor:** Company Account.
-- **Operations:** Register, update, search, and soft-delete customers; retrieve customer purchase history, financial information, outstanding balances, and payment history (`GET /api/customers/{id}/financial-history`).
-- **Constraints:** CPF is mandatory, validated, and unique within the company; soft deletion preserves financial history.
+- **Operations:** Register, update, search, and soft-delete customers; upload (`POST /api/customers/{id}/photo`), retrieve (`GET /api/customers/{id}/photo`), and delete (`DELETE /api/customers/{id}/photo`) customer profile photos (`JPG`, `JPEG`, `PNG`, `WEBP`, up to 500 KB); retrieve customer purchase history, financial information, outstanding balances, and payment history (`GET /api/customers/{id}/financial-history`).
+- **Constraints:** CPF is mandatory, validated, and unique within the company; soft deletion preserves financial history; uploaded profile photos are validated by MIME type, extension, and magic bytes, and stored via `FileStorageService` (`app.storage.provider`).
 
 ### 5.4 Products (`/api/products`)
 - **Actor:** Company Account.
@@ -114,8 +114,8 @@ GET /api/dashboard/financial-summary
 
 ### 5.6 Sales (`/api/sales`)
 - **Actor:** Company Account.
-- **Operations:** Create sales with customer, products, discounts, and installment conditions (`POST /api/sales`), confirm sales with transactional stock validation & deduction (`POST /api/sales/{id}/confirm`), cancel sales with stock restoration (`POST /api/sales/{id}/cancel`), and view sales history.
-- **Constraints:** Totals and subtotals are computed server-side; `sale_items` capture historical `product_name` and `unit_price` snapshots.
+- **Operations:** Create sales with customer, products, discounts, and installment conditions (`POST /api/sales`), confirm sales with transactional stock validation & deduction (`POST /api/sales/{id}/confirm`), cancel sales with stock restoration (`POST /api/sales/{id}/cancel`), view sales history, and export Brazilian-formatted Sales Summary PDF reports for a single sale (`GET /api/sales/{id}/summary-pdf`) or filtered sales (`GET /api/sales/summary-pdf?customerId=&status=`).
+- **Constraints:** Totals and subtotals are computed server-side; `sale_items` capture historical `product_name` and `unit_price` snapshots; PDF exports dynamically load the authenticated company header, customer details, items, installments/payments, and status breakdown strictly within the tenant scope.
 
 ### 5.7 Installments (`/api/installments`)
 - **Actor:** Company Account.
@@ -132,7 +132,7 @@ GET /api/dashboard/financial-summary
 - **System WhatsApp vs. Non-WhatsApp / External Reminders:**
   - `WHATSAPP` reminders are managed by the system's WhatsApp module, dispatched via `POST /api/reminders/{id}/send` or the background scheduler, and retried automatically on transient failures.
   - Non-WhatsApp / external reminders (`EXTERNAL`, `EMAIL`, `SMS`) operate outside the WhatsApp module: the scheduler never auto-dispatches them, `/send` rejects them, and manual delivery is recorded via `POST /api/reminders/{id}/mark-sent` (`MANUAL_EXTERNAL` delivery entry with optional notes).
-- **Operations:** Create reminder drafts (`POST /api/reminders`), filter reminders by `status`, `customerId`, `installmentId`, `triggerType`, `channel`, or `externalOnly` (`GET /api/reminders`), attach PDF/image files (stored in external object storage), dispatch WhatsApp reminders (`POST /api/reminders/{id}/send`), mark external reminders as sent (`POST /api/reminders/{id}/mark-sent`), and view reminder history and status (`PENDING`, `PROCESSING`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`).
+- **Operations:** Create reminder drafts via JSON or multipart upload (`POST /api/reminders`), filter reminders by `status`, `customerId`, `installmentId`, `triggerType`, `channel`, or `externalOnly` (`GET /api/reminders`), upload (`POST /api/reminders/{id}/attachments`), download/view (`GET /api/reminders/{id}/attachments/{attachmentId}/content?download=`), and remove (`DELETE /api/reminders/{id}/attachments/{attachmentId}`) PDF/image attachments (`PDF`, `JPG`, `JPEG`, `PNG`, `WEBP`, up to 500 KB per file, max 5 files per reminder), dispatch WhatsApp reminders (`POST /api/reminders/{id}/send`), mark external reminders as sent (`POST /api/reminders/{id}/mark-sent`), and view reminder history and status (`PENDING`, `PROCESSING`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`).
 - **Webhooks:** WhatsApp Cloud API webhook events update delivery statuses asynchronously when available.
 
 ### 5.10 Dashboard (`/api/dashboard`)
@@ -160,6 +160,7 @@ br.com.financial/
 ├── installment/
 ├── payment/
 ├── reminder/
+├── storage/
 ├── whatsapp/
 ├── dashboard/
 │

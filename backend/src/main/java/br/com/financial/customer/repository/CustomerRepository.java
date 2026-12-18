@@ -4,6 +4,7 @@ import br.com.financial.customer.entity.Customer;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -38,4 +39,7 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
       @Param("companyId") UUID companyId,
       @Param("search") String search,
       @Param("digits") String digits);
+
+  @Query("SELECT c.photoStorageKey FROM Customer c WHERE c.photoStorageKey IS NOT NULL")
+  Set<String> findAllPhotoStorageKeys();
 }

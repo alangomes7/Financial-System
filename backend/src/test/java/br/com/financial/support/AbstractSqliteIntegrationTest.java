@@ -43,12 +43,14 @@ public abstract class AbstractSqliteIntegrationTest {
   private static final Path SQLITE_ROOT_DIR;
   protected static final Path sqliteDbPath;
   protected static final Path sqliteBackupsDir;
+  protected static final Path sqliteStorageDir;
 
   static {
     try {
       SQLITE_ROOT_DIR = Files.createTempDirectory("financial-sqlite-test-");
       sqliteDbPath = SQLITE_ROOT_DIR.resolve("nested/data/financial.db");
       sqliteBackupsDir = SQLITE_ROOT_DIR.resolve("nested/backups");
+      sqliteStorageDir = SQLITE_ROOT_DIR.resolve("nested/storage");
       Runtime.getRuntime()
           .addShutdownHook(
               new Thread(
@@ -76,6 +78,7 @@ public abstract class AbstractSqliteIntegrationTest {
   static void configureSqliteProperties(DynamicPropertyRegistry registry) {
     registry.add("APP_DESKTOP_DB_PATH", () -> sqliteDbPath.toAbsolutePath().toString());
     registry.add("APP_DESKTOP_BACKUPS_DIR", () -> sqliteBackupsDir.toAbsolutePath().toString());
+    registry.add("APP_STORAGE_LOCAL_BASE_DIR", () -> sqliteStorageDir.toAbsolutePath().toString());
   }
 
   @Autowired protected MockMvc mockMvc;
@@ -102,6 +105,22 @@ public abstract class AbstractSqliteIntegrationTest {
 
   @BeforeEach
   void cleanDatabase() {
+    if (Files.exists(sqliteStorageDir)) {
+      try (Stream<Path> walk = Files.walk(sqliteStorageDir)) {
+        walk.filter(p -> !p.equals(sqliteStorageDir))
+            .sorted(Comparator.reverseOrder())
+            .forEach(
+                p -> {
+                  try {
+                    Files.deleteIfExists(p);
+                  } catch (IOException ignored) {
+                    // ignore
+                  }
+                });
+      } catch (IOException ignored) {
+        // ignore
+      }
+    }
     mockNotificationProvider.reset();
     webhookEventRepository.deleteAllInBatch();
     whatsAppIntegrationRepository.deleteAllInBatch();

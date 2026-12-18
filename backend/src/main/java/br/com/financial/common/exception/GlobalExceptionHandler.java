@@ -15,6 +15,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 
 @Slf4j
 @RestControllerAdvice
@@ -76,6 +78,32 @@ public class GlobalExceptionHandler {
                 status.value(),
                 status.getReasonPhrase(),
                 "Malformed request payload or parameter",
+                request.getRequestURI()));
+  }
+
+  @ExceptionHandler(MaxUploadSizeExceededException.class)
+  public ResponseEntity<ApiErrorResponse> handleMaxUploadSizeExceeded(
+      MaxUploadSizeExceededException ex, HttpServletRequest request) {
+    HttpStatus status = HttpStatus.CONTENT_TOO_LARGE;
+    return ResponseEntity.status(status)
+        .body(
+            ApiErrorResponse.of(
+                status.value(),
+                status.getReasonPhrase(),
+                "Uploaded file exceeds the maximum allowed size of 500 KB",
+                request.getRequestURI()));
+  }
+
+  @ExceptionHandler(MultipartException.class)
+  public ResponseEntity<ApiErrorResponse> handleMultipartException(
+      MultipartException ex, HttpServletRequest request) {
+    HttpStatus status = HttpStatus.BAD_REQUEST;
+    return ResponseEntity.status(status)
+        .body(
+            ApiErrorResponse.of(
+                status.value(),
+                status.getReasonPhrase(),
+                "Invalid multipart file upload request",
                 request.getRequestURI()));
   }
 

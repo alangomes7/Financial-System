@@ -35,8 +35,8 @@ This document records the Phase 1 architectural audit, platform targets, lifecyc
    - Under Hibernate 7 `SQLiteDialect`, `LockModeType.PESSIMISTIC_WRITE` is a no-op (SQLite locks at the database level rather than row level).
    - Desktop SQLite runs with `journal_mode=WAL`, `busy_timeout=10000`, `PRAGMA foreign_keys = ON`, and a bounded Hikari pool (`maximum-pool-size: 4`) so nested `Propagation.REQUIRES_NEW` transactions (such as `NotificationService.processReminder`) do not deadlock on single-connection pools.
 4. **DDL & Migrations**:
-   - PostgreSQL migrations remain untouched under `classpath:db/migration/postgresql` (`V1` through `V13`).
-   - SQLite uses dedicated Flyway migrations under `classpath:db/migration/sqlite` (`V1__initial_sqlite_schema.sql`):
+   - PostgreSQL migrations remain untouched under `classpath:db/migration/postgresql` (`V1` through `V14`).
+   - SQLite uses dedicated Flyway migrations under `classpath:db/migration/sqlite` (`V1__initial_sqlite_schema.sql`, `V2__add_file_storage_metadata.sql`):
      - `UUID` -> `VARCHAR(36)` (paired with `hibernate.type.preferred_uuid_jdbc_type: VARCHAR`)
      - `TIMESTAMPTZ` -> `TIMESTAMP`, `DEFAULT NOW()` -> `DEFAULT CURRENT_TIMESTAMP`
      - `char_length(...)` -> `length(...)`
@@ -81,11 +81,12 @@ Subdirectories:
 - `backups/` --- timestamped SQLite-safe backups and safety snapshots
 - `logs/` --- rotated desktop & backend diagnostic logs (redacting passwords, tokens, and secrets)
 - `config/` --- local installation metadata/config
+- `storage/` --- persistent local file storage (`APP_STORAGE_LOCAL_BASE_DIR`) partitioned by `{companyId}/{category}/` for customer profile photos and reminder attachments
 
 ### First-Launch, Normal Launch & Shutdown Behavior
 
 1. **First launch**:
-   - Tauri resolves the local data directory and creates `database/`, `backups/`, `logs/`, and `config/`.
+   - Tauri resolves the local data directory and creates `database/`, `backups/`, `logs/`, `config/`, and `storage/`.
    - Tauri selects a free loopback port on `127.0.0.1` and starts the bundled Spring Boot backend with `--spring.profiles.active=desktop`.
    - Spring Boot creates the database directory if absent, opens SQLite in WAL mode, and applies Flyway migrations (`classpath:db/migration/sqlite`).
    - Once `/actuator/health` reports `UP`, the desktop window opens. If no company is initialized yet, the UI guides the user through company and account setup without asking for ports, DB URLs, or Java paths.

@@ -29,6 +29,7 @@ pub struct DesktopPaths {
     pub backups_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub config_dir: PathBuf,
+    pub storage_dir: PathBuf,
     pub db_file: PathBuf,
     pub log_file: PathBuf,
     pub lock_file: PathBuf,
@@ -41,8 +42,9 @@ impl DesktopPaths {
         let backups_dir = base.join("backups");
         let logs_dir = base.join("logs");
         let config_dir = base.join("config");
+        let storage_dir = base.join("storage");
 
-        for dir in [&base, &database_dir, &backups_dir, &logs_dir, &config_dir] {
+        for dir in [&base, &database_dir, &backups_dir, &logs_dir, &config_dir, &storage_dir] {
             fs::create_dir_all(dir)
                 .map_err(|err| format!("Unable to create directory '{}': {err}", dir.display()))?;
             restrict_dir_permissions(dir);
@@ -58,6 +60,7 @@ impl DesktopPaths {
             backups_dir,
             logs_dir,
             config_dir,
+            storage_dir,
         })
     }
 }
@@ -429,6 +432,10 @@ impl BackendManager {
             .env(
                 "APP_DESKTOP_BACKUPS_DIR",
                 self.paths.backups_dir.to_string_lossy().as_ref(),
+            )
+            .env(
+                "APP_STORAGE_LOCAL_BASE_DIR",
+                self.paths.storage_dir.to_string_lossy().as_ref(),
             )
             .env("APP_DESKTOP_VERSION", &self.version)
             .env("APP_DESKTOP_API_TOKEN", api_token)

@@ -18,6 +18,11 @@ import br.com.financial.sale.repository.SaleRepository;
 import br.com.financial.settings.repository.CompanySettingsRepository;
 import br.com.financial.whatsapp.repository.WebhookEventRepository;
 import br.com.financial.whatsapp.repository.WhatsAppIntegrationRepository;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,8 +47,18 @@ public abstract class AbstractIntegrationTest {
           .withUsername("finance_test")
           .withPassword("finance_test");
 
+  protected static final Path STORAGE_TEST_DIR;
+
   static {
     POSTGRES.start();
+    try {
+      STORAGE_TEST_DIR = Files.createTempDirectory("financial-pg-storage-test-");
+      Runtime.getRuntime()
+          .addShutdownHook(
+              new Thread(() -> deleteDirectoryRecursively(STORAGE_TEST_DIR)));
+    } catch (IOException ex) {
+      throw new IllegalStateException("Failed to allocate temp storage directory", ex);
+    }
   }
 
   @DynamicPropertySource
@@ -51,6 +66,7 @@ public abstract class AbstractIntegrationTest {
     registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
+    registry.add("app.storage.local-base-dir", () -> STORAGE_TEST_DIR.toAbsolutePath().toString());
   }
 
   @Autowired protected MockMvc mockMvc;
@@ -77,6 +93,7 @@ public abstract class AbstractIntegrationTest {
 
   @BeforeEach
   void cleanDatabase() {
+    deleteDirectoryContents(STORAGE_TEST_DIR);
     mockNotificationProvider.reset();
     webhookEventRepository.deleteAllInBatch();
     whatsAppIntegrationRepository.deleteAllInBatch();
@@ -103,5 +120,34 @@ public abstract class AbstractIntegrationTest {
     admin.setPasswordHash(passwordEncoder.encode(rawPassword));
     admin.setEnabled(enabled);
     return systemAdminRepository.save(admin);
+  }
+
+  protected static void deleteDirectoryContents(Path root) {
+    if (root == null || !Files.exists(root)) {
+      return;
+    }
+    try (Stream<Path> walk = Files.walk(root)) {
+      walk.filter(p -> !p.equals(root))
+          .sorted(Comparator.reverseOrder())
+          .forEach(
+              p -> {
+                try {
+                  Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                  // best-effort cleanup
+                }
+              });
+    } catch (IOException ignored) {
+      // ignore
+    }
+  }
+
+  private static void deleteDirectoryRecursively(Path root) {
+    deleteDirectoryContents(root);
+    try {
+      Files.deleteIfExists(root);
+    } catch (IOException ignored) {
+      // ignore
+    }
   }
 }

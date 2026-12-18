@@ -8,15 +8,24 @@ import br.com.financial.reminder.entity.ReminderAttachment;
 import br.com.financial.reminder.entity.ReminderDelivery;
 import java.util.List;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 @Component
 public class ReminderMapper {
 
   public ReminderAttachmentResponse toAttachmentResponse(ReminderAttachment attachment) {
+    String resolvedUrl =
+        StringUtils.hasText(attachment.getStorageKey())
+            ? "/api/reminders/"
+                + attachment.getReminderId()
+                + "/attachments/"
+                + attachment.getId()
+                + "/content"
+            : attachment.getFileUrl();
     return new ReminderAttachmentResponse(
         attachment.getId(),
         attachment.getFileName(),
-        attachment.getFileUrl(),
+        resolvedUrl,
         attachment.getFileType(),
         attachment.getFileSize(),
         attachment.getCreatedAt());

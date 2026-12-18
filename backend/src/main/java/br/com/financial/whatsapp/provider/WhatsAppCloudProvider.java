@@ -5,6 +5,7 @@ import br.com.financial.notification.dto.NotificationRequest;
 import br.com.financial.notification.dto.NotificationResult;
 import br.com.financial.notification.entity.NotificationChannel;
 import br.com.financial.notification.provider.NotificationProvider;
+import br.com.financial.storage.FileStorageService;
 import br.com.financial.whatsapp.client.WhatsAppClient;
 import br.com.financial.whatsapp.entity.WhatsAppIntegration;
 import br.com.financial.whatsapp.entity.WhatsAppIntegrationStatus;
@@ -28,6 +29,7 @@ public class WhatsAppCloudProvider implements NotificationProvider {
   private final WhatsAppIntegrationRepository whatsAppIntegrationRepository;
   private final CredentialEncryptionService credentialEncryptionService;
   private final WhatsAppClient whatsAppClient;
+  private final FileStorageService fileStorageService;
   private final Clock clock;
 
   @Override
@@ -110,6 +112,27 @@ public class WhatsAppCloudProvider implements NotificationProvider {
         attachment.fileType() == null
             ? ""
             : attachment.fileType().trim().toLowerCase(Locale.ROOT);
+    if (StringUtils.hasText(attachment.storageKey())) {
+      byte[] bytes = fileStorageService.loadAsBytes(attachment.storageKey());
+      String mediaId =
+          whatsAppClient.uploadMedia(
+              phoneNumberId,
+              accessToken,
+              attachment.fileName(),
+              mime.isEmpty() ? "application/octet-stream" : mime,
+              bytes);
+      if (mime.startsWith("image/")) {
+        return whatsAppClient.sendImageMessageByMediaId(
+            phoneNumberId, accessToken, recipientPhone, mediaId, caption);
+      }
+      return whatsAppClient.sendDocumentMessageByMediaId(
+          phoneNumberId,
+          accessToken,
+          recipientPhone,
+          mediaId,
+          attachment.fileName(),
+          caption);
+    }
     if (mime.startsWith("image/")) {
       return whatsAppClient.sendImageMessage(
           phoneNumberId, accessToken, recipientPhone, attachment.fileUrl(), caption);

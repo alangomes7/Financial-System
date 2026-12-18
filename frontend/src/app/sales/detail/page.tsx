@@ -17,13 +17,14 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { EnumBadge, StatusBadge } from "@/components/ui/StatusBadge";
 import {
   RegisterPaymentModal,
   type PayableInstallmentTarget,
 } from "@/components/payments/RegisterPaymentModal";
 import { customersApi, salesApi } from "@/lib/api";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
 import { formatCpf, formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
@@ -42,6 +43,7 @@ function SaleDetailContent() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [payTarget, setPayTarget] = useState<PayableInstallmentTarget | null>(null);
 
   const loadSale = useCallback(async () => {
@@ -100,42 +102,18 @@ function SaleDetailContent() {
     }
   };
 
-  const handleDownloadReceipt = () => {
+  const handleDownloadPdf = async () => {
     if (!sale) return;
-    const lines = [
-      `${t.brand.name} - ${t.sales.saleDetailTitle}`,
-      `Sale ID: ${sale.id}`,
-      `${t.sales.saleDate}: ${formatDateTime(sale.saleDate, locale)}`,
-      customer ? `${t.sales.customer}: ${customer.name} (${formatCpf(customer.cpf)})` : "",
-      `${t.sales.saleStatus}: ${sale.status} | ${t.sales.financialStatus}: ${sale.financialStatus}`,
-      "",
-      `${t.sales.itemsTitle}:`,
-      ...sale.items.map(
-        (item) =>
-          ` - ${item.productName} x${item.quantity} @ ${formatCurrency(item.unitPrice)} = ${formatCurrency(item.subtotal)}`
-      ),
-      "",
-      `${t.sales.discount}: ${formatCurrency(sale.discountAmount)}`,
-      `${t.sales.totalAmount}: ${formatCurrency(sale.totalAmount)}`,
-      `${t.sales.paidAmount}: ${formatCurrency(sale.paidAmount)}`,
-      `${t.sales.outstanding}: ${formatCurrency(sale.outstandingBalance)}`,
-      "",
-      `${t.sales.installmentsTitle}:`,
-      ...sale.installments.map(
-        (inst) =>
-          ` #${inst.installmentNumber} | ${formatDate(inst.dueDate, locale)} | ${inst.status} | ${formatCurrency(inst.amount)} (${t.sales.outstanding}: ${formatCurrency(inst.outstandingBalance)})`
-      ),
-    ].filter((line) => line !== undefined);
-
-    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `sale-${sale.id.slice(0, 8)}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    setDownloadingPdf(true);
+    try {
+      const { blob, fileName } = await salesApi.downloadSalePdf(sale.id);
+      triggerBrowserDownload(blob, fileName || `resumo-venda-${sale.id.slice(0, 8)}.pdf`);
+      toast.success(t.sales.pdfDownloadedToast);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   return (
@@ -177,11 +155,12 @@ function SaleDetailContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadReceipt}
-                  className="no-print inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  onClick={() => void handleDownloadPdf()}
+                  disabled={downloadingPdf}
+                  className="no-print inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                 >
                   <Download className="h-4 w-4" />
-                  <span>{t.sales.downloadReceipt}</span>
+                  <span>{downloadingPdf ? t.sales.exportingPdf : t.sales.downloadPdf}</span>
                 </button>
                 {sale.status === "DRAFT" && (
                   <button
@@ -206,6 +185,27 @@ function SaleDetailContent() {
               </>
             }
           />
+
+          {customer && (
+            <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 text-sm">
+              <CustomerAvatar
+                customerId={customer.id}
+                name={customer.name}
+                photo={customer.photo}
+                updatedAt={customer.updatedAt}
+                size="md"
+              />
+              <div>
+                <Link
+                  href={`/customers/detail?id=${customer.id}`}
+                  className="font-semibold text-slate-900 hover:text-indigo-600"
+                >
+                  {customer.name}
+                </Link>
+                <p className="text-xs text-slate-500">CPF: {formatCpf(customer.cpf)}</p>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <KpiCard

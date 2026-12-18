@@ -173,6 +173,8 @@ desktop/src-tauri/resources/jre/
 *.db
 *.db-wal
 *.db-shm
+data/
+backend/data/
 
 # ------------------------------------------
 # Miscellaneous

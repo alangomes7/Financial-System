@@ -36,6 +36,12 @@ public class Customer {
   @Column(name = "photo", length = 500)
   private String photo;
 
+  @Column(name = "photo_storage_key", length = 500)
+  private String photoStorageKey;
+
+  @Column(name = "photo_content_type", length = 100)
+  private String photoContentType;
+
   @Column(name = "whatsapp", length = 20)
   private String whatsapp;
 

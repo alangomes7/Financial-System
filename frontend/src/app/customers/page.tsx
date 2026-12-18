@@ -20,6 +20,8 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { FormField, inputClassName } from "@/components/ui/FormField";
 import { AddressFields } from "@/components/ui/AddressFields";
+import { CustomerAvatar, invalidateCustomerAvatarCache } from "@/components/ui/CustomerAvatar";
+import { ProfilePhotoUpload } from "@/components/ui/ProfilePhotoUpload";
 import { customersApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -58,7 +60,9 @@ function CustomersContent() {
   const [cpf, setCpf] = useState("");
   const [name, setName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
-  const [photo, setPhoto] = useState("");
+  const [selectedPhotoFile, setSelectedPhotoFile] = useState<File | null>(null);
+  const [removeExistingPhoto, setRemoveExistingPhoto] = useState(false);
+  const [photoUploadProgress, setPhotoUploadProgress] = useState<number | null>(null);
   const [address, setAddress] = useState<AddressDto>(EMPTY_ADDRESS);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -93,7 +97,9 @@ function CustomersContent() {
     setCpf("");
     setName("");
     setWhatsapp("");
-    setPhoto("");
+    setSelectedPhotoFile(null);
+    setRemoveExistingPhoto(false);
+    setPhotoUploadProgress(null);
     setAddress(EMPTY_ADDRESS);
     setFieldErrors({});
     setModalOpen(true);
@@ -110,7 +116,9 @@ function CustomersContent() {
     setCpf(c.cpf);
     setName(c.name);
     setWhatsapp(c.whatsapp || "");
-    setPhoto(c.photo || "");
+    setSelectedPhotoFile(null);
+    setRemoveExistingPhoto(false);
+    setPhotoUploadProgress(null);
     setAddress(c.address || EMPTY_ADDRESS);
     setFieldErrors({});
     setModalOpen(true);
@@ -118,6 +126,9 @@ function CustomersContent() {
 
   const closeModal = () => {
     setModalOpen(false);
+    setSelectedPhotoFile(null);
+    setRemoveExistingPhoto(false);
+    setPhotoUploadProgress(null);
     if (searchParams.get("action") === "new") {
       router.replace("/customers");
     }
@@ -131,17 +142,42 @@ function CustomersContent() {
       cpf: cpf.trim(),
       name: name.trim(),
       whatsapp: whatsapp.trim() || null,
-      photo: photo.trim() || null,
+      photo: editing && !removeExistingPhoto ? editing.photo : null,
       address: cleanAddressDto(address),
     };
     try {
+      let savedCustomer: CustomerResponse;
       if (editing) {
-        await customersApi.update(editing.id, payload);
-        toast.success(t.customers.updatedToast);
+        savedCustomer = await customersApi.update(editing.id, payload);
       } else {
-        await customersApi.create(payload);
-        toast.success(t.customers.createdToast);
+        savedCustomer = await customersApi.create(payload);
       }
+
+      if (selectedPhotoFile) {
+        try {
+          setPhotoUploadProgress(0);
+          await customersApi.uploadPhoto(
+            savedCustomer.id,
+            selectedPhotoFile,
+            setPhotoUploadProgress
+          );
+          invalidateCustomerAvatarCache(savedCustomer.id);
+        } catch (uploadErr) {
+          toast.error(
+            uploadErr instanceof ApiError
+              ? `${t.customers.photoUploadFailed} (${uploadErr.message})`
+              : t.customers.photoUploadFailed
+          );
+          closeModal();
+          await fetchCustomers(search);
+          return;
+        }
+      } else if (editing && removeExistingPhoto && editing.photo) {
+        await customersApi.deletePhoto(savedCustomer.id);
+        invalidateCustomerAvatarCache(savedCustomer.id);
+      }
+
+      toast.success(editing ? t.customers.updatedToast : t.customers.createdToast);
       closeModal();
       await fetchCustomers(search);
     } catch (err) {
@@ -153,6 +189,7 @@ function CustomersContent() {
       }
     } finally {
       setSubmitting(false);
+      setPhotoUploadProgress(null);
     }
   };
 
@@ -241,9 +278,16 @@ function CustomersContent() {
                       <td className="px-5 py-3.5">
                         <Link
                           href={`/customers/detail?id=${c.id}`}
-                          className="font-semibold text-slate-900 hover:text-indigo-600"
+                          className="flex items-center gap-3 font-semibold text-slate-900 hover:text-indigo-600"
                         >
-                          {c.name}
+                          <CustomerAvatar
+                            customerId={c.id}
+                            name={c.name}
+                            photo={c.photo}
+                            updatedAt={c.updatedAt}
+                            size="sm"
+                          />
+                          <span>{c.name}</span>
                         </Link>
                       </td>
                       <td className="tabular-nums px-4 py-3.5 text-slate-600">
@@ -301,16 +345,25 @@ function CustomersContent() {
                 className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <Link
-                      href={`/customers/detail?id=${c.id}`}
-                      className="text-base font-semibold text-slate-900 hover:text-indigo-600"
-                    >
-                      {c.name}
-                    </Link>
-                    <p className="tabular-nums text-xs text-slate-500">
-                      CPF: {formatCpf(c.cpf)}
-                    </p>
+                  <div className="flex items-center gap-3">
+                    <CustomerAvatar
+                      customerId={c.id}
+                      name={c.name}
+                      photo={c.photo}
+                      updatedAt={c.updatedAt}
+                      size="md"
+                    />
+                    <div>
+                      <Link
+                        href={`/customers/detail?id=${c.id}`}
+                        className="text-base font-semibold text-slate-900 hover:text-indigo-600"
+                      >
+                        {c.name}
+                      </Link>
+                      <p className="tabular-nums text-xs text-slate-500">
+                        CPF: {formatCpf(c.cpf)}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex items-center gap-1">
                     <button
@@ -402,35 +455,39 @@ function CustomersContent() {
             </FormField>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <FormField
-              label={t.customers.whatsapp}
-              error={fieldErrors.whatsapp}
-              hint={t.common.optional}
-            >
-              <input
-                type="text"
-                maxLength={20}
-                placeholder="5511999998888"
-                value={whatsapp}
-                onChange={(e) => setWhatsapp(e.target.value)}
-                className={inputClassName}
-              />
-            </FormField>
-            <FormField
-              label={t.customers.photoUrl}
-              error={fieldErrors.photo}
-              hint={t.common.optional}
-            >
-              <input
-                type="url"
-                maxLength={500}
-                value={photo}
-                onChange={(e) => setPhoto(e.target.value)}
-                className={inputClassName}
-              />
-            </FormField>
-          </div>
+          <ProfilePhotoUpload
+            customerId={editing?.id}
+            customerName={name}
+            existingPhoto={editing?.photo}
+            existingUpdatedAt={editing?.updatedAt}
+            selectedFile={selectedPhotoFile}
+            removeExisting={removeExistingPhoto}
+            onSelectFile={(file) => {
+              setSelectedPhotoFile(file);
+              if (file) setRemoveExistingPhoto(false);
+            }}
+            onRemovePhoto={() => {
+              setSelectedPhotoFile(null);
+              if (editing?.photo) setRemoveExistingPhoto(true);
+            }}
+            uploadProgress={photoUploadProgress}
+            disabled={submitting}
+          />
+
+          <FormField
+            label={t.customers.whatsapp}
+            error={fieldErrors.whatsapp}
+            hint={t.common.optional}
+          >
+            <input
+              type="text"
+              maxLength={20}
+              placeholder="5511999998888"
+              value={whatsapp}
+              onChange={(e) => setWhatsapp(e.target.value)}
+              className={inputClassName}
+            />
+          </FormField>
 
           <AddressFields
             value={address}

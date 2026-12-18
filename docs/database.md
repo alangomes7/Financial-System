@@ -127,7 +127,9 @@ Each company maintains its own customer database.
 | `company_id` | `UUID` | Owner company |
 | `cpf` | `VARCHAR(11)` | Customer CPF |
 | `name` | `VARCHAR(150)` | Customer name |
-| `photo` | `jpg` | Customer photo |
+| `photo` | `VARCHAR(500)` | Customer photo URL or `/api/customers/{id}/photo` path |
+| `photo_storage_key` | `VARCHAR(500)` | Storage key for uploaded customer profile photo |
+| `photo_content_type` | `VARCHAR(100)` | MIME type of uploaded profile photo (`image/jpeg`, `image/png`, `image/webp`) |
 | `whatsapp` | `VARCHAR(20)` | WhatsApp number |
 | `postal_code` | `VARCHAR(8)` | CEP |
 | `street` | `VARCHAR(150)` | Street |
@@ -312,12 +314,13 @@ Stores metadata for files attached to reminders.
 | `id` | `UUID` | Primary key |
 | `reminder_id` | `UUID` | Associated reminder |
 | `file_name` | `VARCHAR(255)` | Original file name |
-| `file_url` | `TEXT` | External object storage URL |
+| `file_url` | `TEXT` | Relative API download path or external object URL |
+| `storage_key` | `VARCHAR(500)` | Storage key for uploaded attachment file |
 | `file_type` | `VARCHAR(100)` | MIME / file type |
 | `file_size` | `BIGINT` | File size in bytes |
 | `created_at` | `TIMESTAMPTZ` | Creation date |
 
-**Storage rule:** Binary files (PDF documents or images) must be stored in external object storage rather than directly inside PostgreSQL.
+**Storage rule:** Binary files (PDF documents or images) must be stored via the `FileStorageService` abstraction (persistent local filesystem or future cloud object storage) rather than directly inside PostgreSQL.
 
 ### 4.13 `company_settings`
 
@@ -395,7 +398,9 @@ Flyway manages schema evolution via incremental, versioned SQL scripts in `src/m
 | `V9` | `V9__create_reminders.sql` | Reminders |
 | `V10` | `V10__create_reminder_attachments.sql` | Reminder attachments |
 | `V11` | `V11__create_company_settings.sql` | Company settings |
-| `V12` | `V12__add_indexes_and_constraints.sql` | Additional indexes and constraints |
+| `V12` | `V12__create_whatsapp_integrations_and_webhooks.sql` | WhatsApp integration and webhook events |
+| `V13` | `V13__support_external_reminders.sql` | External reminder channels |
+| `V14` | `V14__add_file_storage_metadata.sql` | Storage keys & content types for customer photos and reminder attachments |
 
 **Migration rule:** Migrations must be incremental and must never silently modify historical financial data.
 

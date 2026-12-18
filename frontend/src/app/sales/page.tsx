@@ -3,15 +3,16 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Check, Eye, Plus, ShoppingCart, XCircle } from "lucide-react";
+import { Check, Download, Eye, FileDown, Plus, ShoppingCart, XCircle } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EnumBadge } from "@/components/ui/StatusBadge";
+import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { customersApi, salesApi } from "@/lib/api";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
@@ -35,6 +36,8 @@ function SalesContent() {
   const [confirmTarget, setConfirmTarget] = useState<SaleResponse | null>(null);
   const [cancelTarget, setCancelTarget] = useState<SaleResponse | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [exportingSummaryPdf, setExportingSummaryPdf] = useState(false);
+  const [downloadingSaleId, setDownloadingSaleId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -103,19 +106,61 @@ function SalesContent() {
     }
   };
 
+  const handleExportSummaryPdf = async () => {
+    setExportingSummaryPdf(true);
+    try {
+      const { blob, fileName } = await salesApi.downloadSummaryPdf({
+        customerId: customerParam || undefined,
+        status: statusParam || undefined,
+      });
+      triggerBrowserDownload(blob, fileName || "resumo-vendas.pdf");
+      toast.success(t.sales.pdfDownloadedToast);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setExportingSummaryPdf(false);
+    }
+  };
+
+  const handleDownloadSalePdf = async (saleId: string) => {
+    setDownloadingSaleId(saleId);
+    try {
+      const { blob, fileName } = await salesApi.downloadSalePdf(saleId);
+      triggerBrowserDownload(blob, fileName || `resumo-venda-${saleId.slice(0, 8)}.pdf`);
+      toast.success(t.sales.pdfDownloadedToast);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setDownloadingSaleId(null);
+    }
+  };
+
   return (
     <AppShell requiredRole="COMPANY_ACCOUNT">
       <PageHeader
         title={t.sales.title}
         subtitle={t.sales.subtitle}
         actions={
-          <Link
-            href="/sales/new"
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t.sales.newSale}</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleExportSummaryPdf()}
+              disabled={exportingSummaryPdf}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
+            >
+              <FileDown className="h-4 w-4" />
+              <span>
+                {exportingSummaryPdf ? t.sales.exportingPdf : t.sales.exportSummaryPdf}
+              </span>
+            </button>
+            <Link
+              href="/sales/new"
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t.sales.newSale}</span>
+            </Link>
+          </div>
         }
       />
 
@@ -188,17 +233,34 @@ function SalesContent() {
                   {sales.map((sale) => (
                     <tr key={sale.id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-3.5">
-                        <Link
-                          href={`/sales/detail?id=${sale.id}`}
-                          className="font-semibold text-slate-900 hover:text-indigo-600"
-                        >
-                          {customerMap.get(sale.customerId)?.name ||
-                            sale.customerId.slice(0, 8)}
-                        </Link>
-                        <p className="text-xs text-slate-400">
-                          {sale.items.length} {t.sales.itemsCount} · {sale.installments.length}{" "}
-                          {t.installments.title}
-                        </p>
+                        <div className="flex items-center gap-3">
+                          {(() => {
+                            const cust = customerMap.get(sale.customerId);
+                            const custName = cust?.name || sale.customerId.slice(0, 8);
+                            return (
+                              <CustomerAvatar
+                                customerId={sale.customerId}
+                                name={custName}
+                                photo={cust?.photo}
+                                updatedAt={cust?.updatedAt}
+                                size="sm"
+                              />
+                            );
+                          })()}
+                          <div>
+                            <Link
+                              href={`/sales/detail?id=${sale.id}`}
+                              className="font-semibold text-slate-900 hover:text-indigo-600"
+                            >
+                              {customerMap.get(sale.customerId)?.name ||
+                                sale.customerId.slice(0, 8)}
+                            </Link>
+                            <p className="text-xs text-slate-400">
+                              {sale.items.length} {t.sales.itemsCount} · {sale.installments.length}{" "}
+                              {t.installments.title}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-slate-600">
                         {formatDate(sale.saleDate, locale)}
@@ -241,6 +303,15 @@ function SalesContent() {
                               <XCircle className="h-4 w-4" />
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadSalePdf(sale.id)}
+                            disabled={downloadingSaleId === sale.id}
+                            title={t.sales.downloadPdf}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-40"
+                          >
+                            <Download className="h-4 w-4" />
+                          </button>
                           <Link
                             href={`/sales/detail?id=${sale.id}`}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -287,6 +358,15 @@ function SalesContent() {
                   </span>
                 </div>
                 <div className="mt-3 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadSalePdf(sale.id)}
+                    disabled={downloadingSaleId === sale.id}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>PDF</span>
+                  </button>
                   {sale.status === "DRAFT" && (
                     <button
                       type="button"

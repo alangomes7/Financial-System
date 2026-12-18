@@ -40,11 +40,15 @@ public class CustomerMapper {
               address.getCity(),
               address.getState());
     }
+    String resolvedPhoto =
+        StringUtils.hasText(customer.getPhotoStorageKey())
+            ? "/api/customers/" + customer.getId() + "/photo"
+            : customer.getPhoto();
     return new CustomerResponse(
         customer.getId(),
         customer.getCpf(),
         customer.getName(),
-        customer.getPhoto(),
+        resolvedPhoto,
         customer.getWhatsapp(),
         addressDto,
         customer.getCreatedAt(),

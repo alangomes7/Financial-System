@@ -7,9 +7,13 @@ import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -103,6 +107,110 @@ public class WhatsAppClient {
     payload.put("image", image);
 
     return dispatchMessagePayload(phoneNumberId, accessToken, payload);
+  }
+
+  public NotificationResult sendDocumentMessageByMediaId(
+      String phoneNumberId,
+      String accessToken,
+      String recipientPhone,
+      String mediaId,
+      String fileName,
+      String caption) {
+    String normalizedPhone = normalizeAndValidatePhone(recipientPhone);
+    if (normalizedPhone == null) {
+      return NotificationResult.failedPermanent(
+          PROVIDER_NAME, "Invalid WhatsApp recipient phone number", null);
+    }
+
+    Map<String, Object> document = new LinkedHashMap<>();
+    document.put("id", mediaId);
+    if (StringUtils.hasText(fileName)) {
+      document.put("filename", fileName);
+    }
+    if (StringUtils.hasText(caption)) {
+      document.put("caption", caption);
+    }
+
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("messaging_product", "whatsapp");
+    payload.put("recipient_type", "individual");
+    payload.put("to", normalizedPhone);
+    payload.put("type", "document");
+    payload.put("document", document);
+
+    return dispatchMessagePayload(phoneNumberId, accessToken, payload);
+  }
+
+  public NotificationResult sendImageMessageByMediaId(
+      String phoneNumberId,
+      String accessToken,
+      String recipientPhone,
+      String mediaId,
+      String caption) {
+    String normalizedPhone = normalizeAndValidatePhone(recipientPhone);
+    if (normalizedPhone == null) {
+      return NotificationResult.failedPermanent(
+          PROVIDER_NAME, "Invalid WhatsApp recipient phone number", null);
+    }
+
+    Map<String, Object> image = new LinkedHashMap<>();
+    image.put("id", mediaId);
+    if (StringUtils.hasText(caption)) {
+      image.put("caption", caption);
+    }
+
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("messaging_product", "whatsapp");
+    payload.put("recipient_type", "individual");
+    payload.put("to", normalizedPhone);
+    payload.put("type", "image");
+    payload.put("image", image);
+
+    return dispatchMessagePayload(phoneNumberId, accessToken, payload);
+  }
+
+  public String uploadMedia(
+      String phoneNumberId,
+      String accessToken,
+      String fileName,
+      String contentType,
+      byte[] bytes) {
+    String uri = "/" + whatsAppProperties.getApiVersion() + "/" + phoneNumberId + "/media";
+    MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+    body.add("messaging_product", "whatsapp");
+
+    HttpHeaders fileHeaders = new HttpHeaders();
+    fileHeaders.setContentType(MediaType.parseMediaType(contentType));
+    ByteArrayResource resource =
+        new ByteArrayResource(bytes) {
+          @Override
+          public String getFilename() {
+            return StringUtils.hasText(fileName) ? fileName : "attachment";
+          }
+        };
+    body.add("file", new HttpEntity<>(resource, fileHeaders));
+
+    RestClient client = RestClient.builder().baseUrl(whatsAppProperties.getApiBaseUrl()).build();
+    String responseBody =
+        client
+            .post()
+            .uri(uri)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+            .contentType(MediaType.MULTIPART_FORM_DATA)
+            .body(body)
+            .retrieve()
+            .body(String.class);
+
+    try {
+      JsonNode root = objectMapper.readTree(responseBody);
+      JsonNode idNode = root.path("id");
+      if (idNode.isString() && StringUtils.hasText(idNode.asString())) {
+        return idNode.asString();
+      }
+      throw new IllegalStateException("WhatsApp media upload response missing media id");
+    } catch (RuntimeException ex) {
+      throw new IllegalStateException("Failed to parse WhatsApp media upload response", ex);
+    }
   }
 
   public NotificationResult sendTemplateMessage(

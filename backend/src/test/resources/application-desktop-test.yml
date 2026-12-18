@@ -27,3 +27,5 @@ app:
     embedded-signup-app-id: test-app-id
     embedded-signup-config-id: test-config-id
     token-expiry-warning-days: 7
+  storage:
+    orphan-cleanup-enabled: false

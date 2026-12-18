@@ -45,3 +45,7 @@ app:
   notifications:
     provider: ${APP_NOTIFICATIONS_PROVIDER:MOCK}
     scheduler-enabled: ${APP_NOTIFICATIONS_SCHEDULER_ENABLED:true}
+  storage:
+    provider: local
+    local-base-dir: ${APP_STORAGE_LOCAL_BASE_DIR:${user.home}/.financial-system/storage}
+    orphan-cleanup-enabled: ${APP_STORAGE_ORPHAN_CLEANUP_ENABLED:true}

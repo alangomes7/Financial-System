@@ -40,6 +40,9 @@ public class ReminderAttachment {
   @Column(name = "file_size", nullable = false, updatable = false)
   private Long fileSize;
 
+  @Column(name = "storage_key", updatable = false, length = 500)
+  private String storageKey;
+
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 

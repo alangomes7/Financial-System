@@ -201,7 +201,11 @@ public class NotificationService {
             .map(
                 a ->
                     new NotificationAttachmentDto(
-                        a.getFileName(), a.getFileUrl(), a.getFileType(), a.getFileSize()))
+                        a.getFileName(),
+                        a.getFileUrl(),
+                        a.getFileType(),
+                        a.getFileSize(),
+                        a.getStorageKey()))
             .toList();
 
     NotificationRequest request =

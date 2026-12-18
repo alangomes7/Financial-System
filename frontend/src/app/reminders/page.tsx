@@ -6,14 +6,14 @@ import {
   BellRing,
   CheckCircle2,
   Copy,
+  Download,
   Edit2,
   ExternalLink,
   Eye,
-  Paperclip,
+  FileText,
   Plus,
   Send,
   Sparkles,
-  Trash2,
   XCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -24,8 +24,10 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { FormField, inputClassName } from "@/components/ui/FormField";
+import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
+import { FileUploadDropzone } from "@/components/ui/FileUploadDropzone";
 import { customersApi, installmentsApi, remindersApi } from "@/lib/api";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
 import {
   formatCurrency,
   formatDate,
@@ -41,7 +43,7 @@ import type {
   InstallmentResponse,
   NotificationChannel,
   NotificationStatus,
-  ReminderAttachmentRequest,
+  ReminderAttachmentResponse,
   ReminderDeliveryResponse,
   ReminderResponse,
   ReminderTriggerType,
@@ -58,7 +60,6 @@ const STATUS_OPTIONS: Array<NotificationStatus | ""> = [
   "CANCELLED",
 ];
 const CHANNELS: NotificationChannel[] = ["WHATSAPP", "EXTERNAL", "EMAIL", "SMS"];
-const MIME_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 const PAGE_SIZE = 10;
 
 function buildExternalWhatsAppUrl(
@@ -101,7 +102,12 @@ function RemindersContent() {
   const [message, setMessage] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
   const [sendImmediately, setSendImmediately] = useState(false);
-  const [attachments, setAttachments] = useState<ReminderAttachmentRequest[]>([]);
+  const [existingAttachments, setExistingAttachments] = useState<ReminderAttachmentResponse[]>(
+    []
+  );
+  const [removedAttachmentIds, setRemovedAttachmentIds] = useState<string[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -109,6 +115,13 @@ function RemindersContent() {
   const [detailTarget, setDetailTarget] = useState<ReminderResponse | null>(null);
   const [deliveries, setDeliveries] = useState<ReminderDeliveryResponse[]>([]);
   const [loadingDeliveries, setLoadingDeliveries] = useState(false);
+  const [attachmentActionId, setAttachmentActionId] = useState<string | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<{
+    fileName: string;
+    contentType: string;
+    url: string;
+    blob: Blob;
+  } | null>(null);
 
   // Mark-sent & cancel modals
   const [markSentTarget, setMarkSentTarget] = useState<ReminderResponse | null>(null);
@@ -174,7 +187,10 @@ function RemindersContent() {
       setMessage("");
       setScheduledAt("");
       setSendImmediately(false);
-      setAttachments([]);
+      setExistingAttachments([]);
+      setRemovedAttachmentIds([]);
+      setPendingFiles([]);
+      setUploadProgress(null);
       setFieldErrors({});
       setModalOpen(true);
     },
@@ -195,20 +211,19 @@ function RemindersContent() {
     setMessage(r.message);
     setScheduledAt(toLocalDateTimeInputValue(r.scheduledAt));
     setSendImmediately(false);
-    setAttachments(
-      r.attachments.map((a) => ({
-        fileName: a.fileName,
-        fileUrl: a.fileUrl,
-        fileType: a.fileType,
-        fileSize: a.fileSize,
-      }))
-    );
+    setExistingAttachments(r.attachments || []);
+    setRemovedAttachmentIds([]);
+    setPendingFiles([]);
+    setUploadProgress(null);
     setFieldErrors({});
     setModalOpen(true);
   };
 
   const closeModal = () => {
     setModalOpen(false);
+    setPendingFiles([]);
+    setRemovedAttachmentIds([]);
+    setUploadProgress(null);
     if (actionParam === "new") {
       router.replace("/reminders");
     }
@@ -240,58 +255,112 @@ function RemindersContent() {
     }
   };
 
-  const addAttachment = () => {
-    setAttachments((prev) => [
-      ...prev,
-      { fileName: "", fileUrl: "", fileType: "application/pdf", fileSize: 1024 },
-    ]);
+  const handleAddFiles = (files: File[]) => {
+    setPendingFiles((prev) => [...prev, ...files]);
   };
 
-  const updateAttachment = (
-    idx: number,
-    patch: Partial<ReminderAttachmentRequest>
+  const handleRemovePendingFile = (idx: number) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleReplacePendingFile = (idx: number, file: File) => {
+    setPendingFiles((prev) => prev.map((existing, i) => (i === idx ? file : existing)));
+  };
+
+  const handleRemoveExistingAttachment = (attachmentId: string) => {
+    setExistingAttachments((prev) => prev.filter((a) => a.id !== attachmentId));
+    setRemovedAttachmentIds((prev) => [...prev, attachmentId]);
+  };
+
+  const handleViewAttachment = async (
+    reminderId: string,
+    att: ReminderAttachmentResponse
   ) => {
-    setAttachments((prev) =>
-      prev.map((a, i) => (i === idx ? { ...a, ...patch } : a))
-    );
+    setAttachmentActionId(att.id);
+    try {
+      const { blob, contentType } = await remindersApi.fetchAttachmentBlob(
+        reminderId,
+        att.id,
+        false
+      );
+      const url = URL.createObjectURL(blob);
+      setPreviewAttachment((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return {
+          fileName: att.fileName,
+          contentType: contentType || att.fileType,
+          url,
+          blob,
+        };
+      });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setAttachmentActionId(null);
+    }
   };
 
-  const removeAttachment = (idx: number) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== idx));
+  const handleDownloadAttachment = async (
+    reminderId: string,
+    att: ReminderAttachmentResponse
+  ) => {
+    setAttachmentActionId(att.id);
+    try {
+      const { blob, fileName } = await remindersApi.fetchAttachmentBlob(
+        reminderId,
+        att.id,
+        true
+      );
+      triggerBrowserDownload(blob, fileName || att.fileName);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setAttachmentActionId(null);
+    }
+  };
+
+  const closePreviewModal = () => {
+    setPreviewAttachment((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setFieldErrors({});
-    const cleanAttachments = attachments
-      .filter((a) => a.fileName.trim() && a.fileUrl.trim())
-      .map((a) => ({
-        fileName: a.fileName.trim(),
-        fileUrl: a.fileUrl.trim(),
-        fileType: a.fileType,
-        fileSize: Math.max(1, Number(a.fileSize) || 1),
-      }));
 
     try {
       if (editing) {
         await remindersApi.update(editing.id, {
           message: message.trim(),
           scheduledAt: toIsoInstantFromLocalInput(scheduledAt),
-          attachments: cleanAttachments,
           channel,
         });
+        for (const attachmentId of removedAttachmentIds) {
+          await remindersApi.deleteAttachment(editing.id, attachmentId);
+        }
+        if (pendingFiles.length > 0) {
+          setUploadProgress(0);
+          await remindersApi.uploadAttachments(editing.id, pendingFiles, setUploadProgress);
+        }
         toast.success(t.reminders.updatedToast);
       } else {
-        await remindersApi.create({
+        const payload = {
           customerId,
           installmentId: installmentId || null,
           channel,
           message: message.trim(),
           scheduledAt: toIsoInstantFromLocalInput(scheduledAt),
-          attachments: cleanAttachments,
           sendImmediately,
-        });
+        };
+        if (pendingFiles.length > 0) {
+          setUploadProgress(0);
+          await remindersApi.createWithFiles(payload, pendingFiles, setUploadProgress);
+        } else {
+          await remindersApi.create(payload);
+        }
         toast.success(
           channel === "WHATSAPP" || !sendImmediately
             ? t.reminders.createdToast
@@ -309,6 +378,7 @@ function RemindersContent() {
       }
     } finally {
       setSubmitting(false);
+      setUploadProgress(null);
     }
   };
 
@@ -528,7 +598,24 @@ function RemindersContent() {
                   {pagedReminders.map((r) => (
                     <tr key={r.id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-3.5 font-semibold text-slate-900">
-                        {customerMap.get(r.customerId)?.name || r.customerId.slice(0, 8)}
+                        <div className="flex items-center gap-2.5">
+                          {(() => {
+                            const cust = customerMap.get(r.customerId);
+                            const custName = cust?.name || r.customerId.slice(0, 8);
+                            return (
+                              <>
+                                <CustomerAvatar
+                                  customerId={r.customerId}
+                                  name={custName}
+                                  photo={cust?.photo}
+                                  updatedAt={cust?.updatedAt}
+                                  size="sm"
+                                />
+                                <span>{custName}</span>
+                              </>
+                            );
+                          })()}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <EnumBadge category="notificationChannel" value={r.channel} />
@@ -840,71 +927,26 @@ function RemindersContent() {
           )}
 
           {/* Attachments */}
-          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                <Paperclip className="h-3.5 w-3.5" />
-                <span>{t.reminders.attachments}</span>
-              </span>
-              <button
-                type="button"
-                onClick={addAttachment}
-                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-              >
-                + {t.reminders.addAttachment}
-              </button>
-            </div>
-
-            {attachments.map((att, idx) => (
-              <div
-                key={idx}
-                className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:grid-cols-12"
-              >
-                <input
-                  type="text"
-                  placeholder={t.reminders.fileName}
-                  value={att.fileName}
-                  onChange={(e) => updateAttachment(idx, { fileName: e.target.value })}
-                  className={`${inputClassName} sm:col-span-3`}
-                />
-                <input
-                  type="url"
-                  placeholder={t.reminders.fileUrl}
-                  value={att.fileUrl}
-                  onChange={(e) => updateAttachment(idx, { fileUrl: e.target.value })}
-                  className={`${inputClassName} sm:col-span-4`}
-                />
-                <select
-                  value={att.fileType}
-                  onChange={(e) => updateAttachment(idx, { fileType: e.target.value })}
-                  className={`${inputClassName} sm:col-span-2`}
-                >
-                  {MIME_TYPES.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={1}
-                  placeholder={t.reminders.fileSize}
-                  value={att.fileSize}
-                  onChange={(e) =>
-                    updateAttachment(idx, { fileSize: Number(e.target.value) || 1 })
-                  }
-                  className={`${inputClassName} tabular-nums sm:col-span-2`}
-                />
-                <button
-                  type="button"
-                  onClick={() => removeAttachment(idx)}
-                  className="flex items-center justify-center rounded-lg p-2 text-rose-500 hover:bg-rose-50 sm:col-span-1"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
+          <FileUploadDropzone
+            existingAttachments={existingAttachments}
+            pendingFiles={pendingFiles}
+            onAddFiles={handleAddFiles}
+            onRemovePendingFile={handleRemovePendingFile}
+            onReplacePendingFile={handleReplacePendingFile}
+            onRemoveExistingAttachment={editing ? handleRemoveExistingAttachment : undefined}
+            onViewExisting={
+              editing
+                ? (att) => void handleViewAttachment(editing.id, att)
+                : undefined
+            }
+            onDownloadExisting={
+              editing
+                ? (att) => void handleDownloadAttachment(editing.id, att)
+                : undefined
+            }
+            uploadProgress={uploadProgress}
+            disabled={submitting}
+          />
         </form>
       </Modal>
 
@@ -1014,18 +1056,42 @@ function RemindersContent() {
                 </h4>
                 <div className="space-y-1.5">
                   {detailTarget.attachments.map((att) => (
-                    <a
+                    <div
                       key={att.id}
-                      href={att.fileUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs hover:bg-slate-50"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs"
                     >
-                      <span className="font-semibold text-indigo-600">{att.fileName}</span>
-                      <span className="text-slate-500">
-                        {att.fileType} · {formatFileSize(att.fileSize)}
-                      </span>
-                    </a>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <FileText className="h-4 w-4 shrink-0 text-indigo-600" />
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-900">
+                            {att.fileName}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {att.fileType} · {formatFileSize(att.fileSize)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={attachmentActionId === att.id}
+                          onClick={() => void handleViewAttachment(detailTarget.id, att)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>{t.reminders.viewAttachment}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={attachmentActionId === att.id}
+                          onClick={() => void handleDownloadAttachment(detailTarget.id, att)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>{t.reminders.downloadAttachment}</span>
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -1160,6 +1226,58 @@ function RemindersContent() {
         confirmLabel={t.reminders.cancelReminder}
         loading={acting}
       />
+
+      {/* Attachment Preview Modal */}
+      <Modal
+        open={Boolean(previewAttachment)}
+        onClose={closePreviewModal}
+        title={previewAttachment?.fileName || t.reminders.attachmentPreviewTitle}
+        size="lg"
+        footer={
+          previewAttachment && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerBrowserDownload(
+                    previewAttachment.blob,
+                    previewAttachment.fileName
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                <Download className="h-4 w-4" />
+                <span>{t.reminders.downloadAttachment}</span>
+              </button>
+              <button
+                type="button"
+                onClick={closePreviewModal}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {t.common.close}
+              </button>
+            </>
+          )
+        }
+      >
+        {previewAttachment &&
+          (previewAttachment.contentType.startsWith("image/") ? (
+            <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-xl bg-slate-50 p-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewAttachment.url}
+                alt={previewAttachment.fileName}
+                className="max-h-[64vh] max-w-full rounded-lg object-contain"
+              />
+            </div>
+          ) : (
+            <iframe
+              src={previewAttachment.url}
+              title={previewAttachment.fileName}
+              className="h-[68vh] w-full rounded-xl border border-slate-200"
+            />
+          ))}
+      </Modal>
     </AppShell>
   );
 }

@@ -1,4 +1,4 @@
-import { apiRequest } from "./api-client";
+import { apiFetchBlob, apiRequest, apiUpload } from "./api-client";
 import type {
   AuthTokenResponse,
   AutomaticReminderGenerationResponse,
@@ -140,6 +140,18 @@ export const customersApi = {
       method: "PUT",
       body: data,
     }),
+  uploadPhoto: (id: string, file: File, onProgress?: (percent: number) => void) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiUpload<CustomerResponse>(`/api/customers/${id}/photo`, formData, {
+      onProgress,
+    });
+  },
+  deletePhoto: (id: string) =>
+    apiRequest<CustomerResponse>(`/api/customers/${id}/photo`, {
+      method: "DELETE",
+    }),
+  fetchPhotoBlob: (id: string) => apiFetchBlob(`/api/customers/${id}/photo`),
   delete: (id: string) =>
     apiRequest<void>(`/api/customers/${id}`, {
       method: "DELETE",
@@ -204,6 +216,9 @@ export const salesApi = {
     apiRequest<SaleResponse>(`/api/sales/${id}/cancel`, {
       method: "POST",
     }),
+  downloadSummaryPdf: (params?: { customerId?: string; status?: SaleStatus }) =>
+    apiFetchBlob("/api/sales/summary-pdf", { query: params }),
+  downloadSalePdf: (id: string) => apiFetchBlob(`/api/sales/${id}/summary-pdf`),
 };
 
 export const installmentsApi = {
@@ -263,6 +278,39 @@ export const remindersApi = {
     apiRequest<ReminderResponse>("/api/reminders", {
       method: "POST",
       body: data,
+    }),
+  createWithFiles: (
+    data: CreateReminderRequest,
+    files: File[],
+    onProgress?: (percent: number) => void
+  ) => {
+    const formData = new FormData();
+    formData.append("request", new Blob([JSON.stringify(data)], { type: "application/json" }));
+    for (const file of files) {
+      formData.append("files", file);
+    }
+    return apiUpload<ReminderResponse>("/api/reminders", formData, { onProgress });
+  },
+  uploadAttachments: (
+    id: string,
+    files: File[],
+    onProgress?: (percent: number) => void
+  ) => {
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append("files", file);
+    }
+    return apiUpload<ReminderResponse>(`/api/reminders/${id}/attachments`, formData, {
+      onProgress,
+    });
+  },
+  deleteAttachment: (reminderId: string, attachmentId: string) =>
+    apiRequest<ReminderResponse>(`/api/reminders/${reminderId}/attachments/${attachmentId}`, {
+      method: "DELETE",
+    }),
+  fetchAttachmentBlob: (reminderId: string, attachmentId: string, download = false) =>
+    apiFetchBlob(`/api/reminders/${reminderId}/attachments/${attachmentId}/content`, {
+      query: { download },
     }),
   update: (id: string, data: UpdateReminderRequest) =>
     apiRequest<ReminderResponse>(`/api/reminders/${id}`, {

@@ -9,6 +9,7 @@ import {
   BellRing,
   CreditCard,
   DollarSign,
+  FileDown,
   ShoppingCart,
   Wallet,
 } from "lucide-react";
@@ -17,8 +18,9 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { EnumBadge, StatusBadge } from "@/components/ui/StatusBadge";
-import { customersApi } from "@/lib/api";
-import { ApiError } from "@/lib/api-client";
+import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
+import { customersApi, salesApi } from "@/lib/api";
+import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
 import {
   formatAddressLine,
   formatCpf,
@@ -41,6 +43,7 @@ function CustomerDetailContent() {
   const [history, setHistory] = useState<CustomerFinancialHistoryResponse | null>(null);
   const [activeTab, setActiveTab] = useState<"sales" | "payments">("sales");
   const [loading, setLoading] = useState(true);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!customerId) {
@@ -68,6 +71,25 @@ function CustomerDetailContent() {
     void loadData();
   }, [loadData]);
 
+  const handleExportCustomerPdf = async () => {
+    if (!history) return;
+    setExportingPdf(true);
+    try {
+      const { blob, fileName } = await salesApi.downloadSummaryPdf({
+        customerId: history.customerId,
+      });
+      triggerBrowserDownload(
+        blob,
+        fileName || `resumo-vendas-${history.customerId.slice(0, 8)}.pdf`
+      );
+      toast.success(t.sales.pdfDownloadedToast);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <AppShell requiredRole="COMPANY_ACCOUNT">
       <div className="no-print mb-4">
@@ -92,49 +114,73 @@ function CustomerDetailContent() {
             title={history.customerName}
             subtitle={`CPF: ${formatCpf(history.customerCpf)} · ${t.customers.historySubtitle}`}
             actions={
-              !history.deleted ? (
-                <>
-                  <Link
-                    href={`/sales/new?customerId=${history.customerId}`}
-                    className="no-print inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-                  >
-                    <ShoppingCart className="h-4 w-4" />
-                    <span>{t.customers.newSaleForCustomer}</span>
-                  </Link>
-                  <Link
-                    href={`/reminders?action=new&customerId=${history.customerId}`}
-                    className="no-print inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <BellRing className="h-4 w-4" />
-                    <span>{t.customers.sendReminderForCustomer}</span>
-                  </Link>
-                </>
-              ) : (
-                <StatusBadge label={t.customers.deletedBadge} tone="neutral" />
-              )
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleExportCustomerPdf()}
+                  disabled={exportingPdf}
+                  className="no-print inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <FileDown className="h-4 w-4" />
+                  <span>
+                    {exportingPdf ? t.sales.exportingPdf : t.customers.exportSalesPdf}
+                  </span>
+                </button>
+                {!history.deleted ? (
+                  <>
+                    <Link
+                      href={`/sales/new?customerId=${history.customerId}`}
+                      className="no-print inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                    >
+                      <ShoppingCart className="h-4 w-4" />
+                      <span>{t.customers.newSaleForCustomer}</span>
+                    </Link>
+                    <Link
+                      href={`/reminders?action=new&customerId=${history.customerId}`}
+                      className="no-print inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <BellRing className="h-4 w-4" />
+                      <span>{t.customers.sendReminderForCustomer}</span>
+                    </Link>
+                  </>
+                ) : (
+                  <StatusBadge label={t.customers.deletedBadge} tone="neutral" />
+                )}
+              </div>
             }
           />
 
-          {customer && (
-            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-3">
-              <div>
-                <p className="text-xs font-semibold uppercase text-slate-400">
-                  {t.customers.whatsapp}
-                </p>
-                <p className="mt-0.5 font-medium text-slate-800">
-                  {formatPhone(customer.whatsapp)}
-                </p>
+          <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-sm sm:flex-row sm:items-center">
+            <CustomerAvatar
+              customerId={history.customerId}
+              name={history.customerName}
+              photo={customer?.photo}
+              updatedAt={customer?.updatedAt}
+              size="xl"
+            />
+            {customer ? (
+              <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase text-slate-400">
+                    {t.customers.whatsapp}
+                  </p>
+                  <p className="mt-0.5 font-medium text-slate-800">
+                    {formatPhone(customer.whatsapp)}
+                  </p>
+                </div>
+                <div className="sm:col-span-2">
+                  <p className="text-xs font-semibold uppercase text-slate-400">
+                    {t.customers.address}
+                  </p>
+                  <p className="mt-0.5 font-medium text-slate-800">
+                    {formatAddressLine(customer.address)}
+                  </p>
+                </div>
               </div>
-              <div className="sm:col-span-2">
-                <p className="text-xs font-semibold uppercase text-slate-400">
-                  {t.customers.address}
-                </p>
-                <p className="mt-0.5 font-medium text-slate-800">
-                  {formatAddressLine(customer.address)}
-                </p>
-              </div>
-            </div>
-          )}
+            ) : (
+              <p className="text-sm font-medium text-slate-600">{history.customerName}</p>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <KpiCard

@@ -35,6 +35,13 @@ import br.com.financial.sale.repository.SaleRepository;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.settings.entity.CompanySettings;
 import br.com.financial.settings.service.CompanySettingsService;
+import br.com.financial.storage.FileStorageService;
+import br.com.financial.storage.FileValidationService;
+import br.com.financial.storage.FileValidationService.ValidatedUpload;
+import br.com.financial.storage.StorageCategory;
+import br.com.financial.storage.StorageProperties;
+import br.com.financial.storage.StoredFile;
+import br.com.financial.storage.TransactionalStorageCleaner;
 import jakarta.persistence.criteria.Predicate;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -51,12 +58,14 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @RequiredArgsConstructor
@@ -79,13 +88,33 @@ public class ReminderService {
   private final ReminderMapper reminderMapper;
   private final TenantAccessGuard tenantAccessGuard;
   private final TransactionTemplate transactionTemplate;
+  private final FileStorageService fileStorageService;
+  private final FileValidationService fileValidationService;
+  private final StorageProperties storageProperties;
+  private final TransactionalStorageCleaner transactionalStorageCleaner;
   private final Clock clock;
 
+  public record AttachmentContentDownload(
+      Resource resource, String fileName, String contentType, long fileSize) {}
+
   public ReminderResponse createReminder(CreateReminderRequest request) {
+    return createReminderWithFiles(request, List.of());
+  }
+
+  public ReminderResponse createReminderWithFiles(
+      CreateReminderRequest request, List<MultipartFile> files) {
     UUID companyId = tenantAccessGuard.requireTenantId();
+    List<MultipartFile> nonNullFiles = filterNonEmptyFiles(files);
+    validateAttachmentCount(0, nonNullFiles.size());
+    List<ValidatedUpload> validatedUploads = validateFiles(nonNullFiles);
 
     UUID createdId =
-        transactionTemplate.execute(status -> createPendingReminder(companyId, request));
+        transactionTemplate.execute(
+            status -> {
+              UUID reminderId = createPendingReminder(companyId, request);
+              storeValidatedAttachments(companyId, reminderId, validatedUploads);
+              return reminderId;
+            });
 
     if (request.sendImmediately()) {
       NotificationChannel resolvedChannel =
@@ -196,12 +225,90 @@ public class ReminderService {
     reminder = reminderRepository.save(reminder);
 
     if (request.attachments() != null) {
+      List<ReminderAttachment> existing =
+          reminderAttachmentRepository.findAllByCompanyIdAndReminderIdOrderByCreatedAtAsc(
+              companyId, id);
+      for (ReminderAttachment old : existing) {
+        transactionalStorageCleaner.deleteAfterCommit(old.getStorageKey());
+      }
       reminderAttachmentRepository.deleteAllByCompanyIdAndReminderId(companyId, id);
       reminderAttachmentRepository.flush();
       saveAttachments(companyId, id, request.attachments());
     }
 
     return loadReminderResponse(companyId, reminder);
+  }
+
+  @Transactional
+  public ReminderResponse uploadAttachments(UUID reminderId, List<MultipartFile> files) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    List<MultipartFile> nonNullFiles = filterNonEmptyFiles(files);
+    if (nonNullFiles.isEmpty()) {
+      throw new BadRequestException("At least one file must be provided");
+    }
+
+    Reminder reminder =
+        reminderRepository
+            .findByIdAndCompanyIdForUpdate(reminderId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reminder not found"));
+
+    if (reminder.getStatus() != NotificationStatus.PENDING) {
+      throw new ConflictException("Attachments can only be added to PENDING reminders");
+    }
+
+    List<ReminderAttachment> existing =
+        reminderAttachmentRepository.findAllByCompanyIdAndReminderIdOrderByCreatedAtAsc(
+            companyId, reminderId);
+    validateAttachmentCount(existing.size(), nonNullFiles.size());
+    List<ValidatedUpload> validatedUploads = validateFiles(nonNullFiles);
+
+    storeValidatedAttachments(companyId, reminderId, validatedUploads);
+    return loadReminderResponse(companyId, reminder);
+  }
+
+  @Transactional
+  public ReminderResponse deleteAttachment(UUID reminderId, UUID attachmentId) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    Reminder reminder =
+        reminderRepository
+            .findByIdAndCompanyIdForUpdate(reminderId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reminder not found"));
+
+    if (reminder.getStatus() != NotificationStatus.PENDING) {
+      throw new ConflictException("Attachments can only be removed from PENDING reminders");
+    }
+
+    ReminderAttachment attachment =
+        reminderAttachmentRepository
+            .findByIdAndCompanyIdAndReminderId(attachmentId, companyId, reminderId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reminder attachment not found"));
+
+    String storageKey = attachment.getStorageKey();
+    reminderAttachmentRepository.delete(attachment);
+    reminderAttachmentRepository.flush();
+    transactionalStorageCleaner.deleteAfterCommit(storageKey);
+
+    return loadReminderResponse(companyId, reminder);
+  }
+
+  @Transactional(readOnly = true)
+  public AttachmentContentDownload loadAttachmentContent(UUID reminderId, UUID attachmentId) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    ReminderAttachment attachment =
+        reminderAttachmentRepository
+            .findByIdAndCompanyIdAndReminderId(attachmentId, companyId, reminderId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reminder attachment not found"));
+
+    if (!StringUtils.hasText(attachment.getStorageKey())) {
+      throw new ResourceNotFoundException("Attachment content is not stored in file storage");
+    }
+
+    Resource resource = fileStorageService.loadAsResource(attachment.getStorageKey());
+    return new AttachmentContentDownload(
+        resource,
+        attachment.getFileName(),
+        attachment.getFileType(),
+        attachment.getFileSize());
   }
 
   @Transactional
@@ -472,6 +579,61 @@ public class ReminderService {
       entities.add(attachment);
     }
     return reminderAttachmentRepository.saveAll(entities);
+  }
+
+  private static List<MultipartFile> filterNonEmptyFiles(List<MultipartFile> files) {
+    if (files == null || files.isEmpty()) {
+      return List.of();
+    }
+    return files.stream().filter(f -> f != null && !f.isEmpty()).toList();
+  }
+
+  private void validateAttachmentCount(int existingCount, int incomingCount) {
+    int maxAttachments = Math.max(1, storageProperties.getMaxReminderAttachments());
+    if (existingCount + incomingCount > maxAttachments) {
+      throw new BadRequestException(
+          "A reminder can have at most " + maxAttachments + " attachments");
+    }
+  }
+
+  private List<ValidatedUpload> validateFiles(List<MultipartFile> files) {
+    List<ValidatedUpload> validated = new ArrayList<>(files.size());
+    for (MultipartFile file : files) {
+      validated.add(fileValidationService.validateReminderAttachment(file));
+    }
+    return validated;
+  }
+
+  private void storeValidatedAttachments(
+      UUID companyId, UUID reminderId, List<ValidatedUpload> uploads) {
+    if (uploads.isEmpty()) {
+      return;
+    }
+    List<ReminderAttachment> entities = new ArrayList<>(uploads.size());
+    for (ValidatedUpload upload : uploads) {
+      StoredFile stored =
+          fileStorageService.store(
+              companyId,
+              StorageCategory.REMINDER_ATTACHMENTS,
+              upload.sanitizedFileName(),
+              upload.detectedContentType(),
+              upload.bytes());
+      transactionalStorageCleaner.deleteOnRollback(stored.storageKey());
+
+      UUID attachmentId = UUID.randomUUID();
+      ReminderAttachment attachment = new ReminderAttachment();
+      attachment.setId(attachmentId);
+      attachment.setCompanyId(companyId);
+      attachment.setReminderId(reminderId);
+      attachment.setFileName(upload.sanitizedFileName());
+      attachment.setFileType(upload.detectedContentType());
+      attachment.setFileSize(upload.size());
+      attachment.setStorageKey(stored.storageKey());
+      attachment.setFileUrl(
+          "/api/reminders/" + reminderId + "/attachments/" + attachmentId + "/content");
+      entities.add(attachment);
+    }
+    reminderAttachmentRepository.saveAll(entities);
   }
 
   private ReminderResponse loadReminderResponse(UUID companyId, Reminder reminder) {
