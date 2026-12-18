@@ -35,8 +35,8 @@ This document records the Phase 1 architectural audit, platform targets, lifecyc
    - Under Hibernate 7 `SQLiteDialect`, `LockModeType.PESSIMISTIC_WRITE` is a no-op (SQLite locks at the database level rather than row level).
    - Desktop SQLite runs with `journal_mode=WAL`, `busy_timeout=10000`, `PRAGMA foreign_keys = ON`, and a bounded Hikari pool (`maximum-pool-size: 4`) so nested `Propagation.REQUIRES_NEW` transactions (such as `NotificationService.processReminder`) do not deadlock on single-connection pools.
 4. **DDL & Migrations**:
-   - PostgreSQL migrations remain untouched under `classpath:db/migration/postgresql` (`V1` through `V14`).
-   - SQLite uses dedicated Flyway migrations under `classpath:db/migration/sqlite` (`V1__initial_sqlite_schema.sql`, `V2__add_file_storage_metadata.sql`):
+   - PostgreSQL migrations remain untouched under `classpath:db/migration/postgresql` (`V1` through `V15`).
+   - SQLite uses dedicated Flyway migrations under `classpath:db/migration/sqlite` (`V1__initial_sqlite_schema.sql`, `V2__add_file_storage_metadata.sql`, `V3__create_reservations.sql`):
      - `UUID` -> `VARCHAR(36)` (paired with `hibernate.type.preferred_uuid_jdbc_type: VARCHAR`)
      - `TIMESTAMPTZ` -> `TIMESTAMP`, `DEFAULT NOW()` -> `DEFAULT CURRENT_TIMESTAMP`
      - `char_length(...)` -> `length(...)`
@@ -80,8 +80,19 @@ Subdirectories:
 - `database/` --- `financial.db` (+ `-wal` / `-shm` when open)
 - `backups/` --- timestamped SQLite-safe backups and safety snapshots
 - `logs/` --- rotated desktop & backend diagnostic logs (redacting passwords, tokens, and secrets)
-- `config/` --- local installation metadata/config
+- `config/` --- local installation metadata/config (`secrets.json`, `preferences.json` storing `lastSaveDir`)
 - `storage/` --- persistent local file storage (`APP_STORAGE_LOCAL_BASE_DIR`) partitioned by `{companyId}/{category}/` for customer profile photos and reminder attachments
+
+### Native File Save As & Browser Download Behavior
+
+1. **Desktop (Tauri 2 — Windows, Linux, macOS)**:
+   - All downloads and exports invoke `saveDownloadedFile` (`frontend/src/lib/file-saver.ts`), which opens the OS native Save As dialog via `pick_save_file_path` (`tauri_plugin_dialog`) before fetching or generating binary payloads.
+   - Initial directory defaults to `lastSaveDir` from `config/preferences.json` when available, falling back to the OS Downloads/Documents/Home folder.
+   - File type filters and extensions (`.pdf`, `.csv`, `.xlsx`, `.jpg`, `.png`, etc.) are applied automatically; if the user omits an extension and an implicit extension is appended onto an existing path, it disambiguates with `name (1).ext` to prevent unprompted overwrites.
+   - Cancelling the dialog aborts immediately without fetching or writing a file.
+   - Confirmed files are written atomically via `write_saved_file` (temp sibling write + `sync_all` + rename) and update `lastSaveDir`.
+2. **Web Browser**:
+   - Uses `window.showSaveFilePicker` in supported secure contexts (cancelling via `AbortError` before fetching) and falls back cleanly to standard `<a download>` anchor downloads elsewhere.
 
 ### First-Launch, Normal Launch & Shutdown Behavior
 

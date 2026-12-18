@@ -118,6 +118,47 @@ export function pickBackupOpenPath(): Promise<string | null> {
   return invokeTauri<string | null>("pick_backup_open_path");
 }
 
+export interface TauriSaveFileFilter {
+  name: string;
+  extensions: string[];
+}
+
+export interface TauriSaveDialogRequest {
+  title?: string | null;
+  defaultFileName: string;
+  defaultExtension?: string | null;
+  filters?: TauriSaveFileFilter[];
+}
+
+export interface TauriSavedFileInfo {
+  path: string;
+  fileName: string;
+  bytesWritten: number;
+}
+
+export function pickSaveFilePath(
+  request: TauriSaveDialogRequest
+): Promise<string | null> {
+  return invokeTauri<string | null>("pick_save_file_path", {
+    request: {
+      title: request.title ?? null,
+      defaultFileName: request.defaultFileName,
+      defaultExtension: request.defaultExtension ?? null,
+      filters: request.filters ?? [],
+    },
+  });
+}
+
+export function writeSavedFile(
+  path: string,
+  dataBase64: string
+): Promise<TauriSavedFileInfo> {
+  return invokeTauri<TauriSavedFileInfo>("write_saved_file", {
+    path,
+    dataBase64,
+  });
+}
+
 export function applyStagedDesktopRestore(): Promise<DesktopBackendStatus> {
   return invokeTauri<DesktopBackendStatus>("apply_staged_restore");
 }

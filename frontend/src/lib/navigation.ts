@@ -6,6 +6,7 @@ export type NavIconName =
   | "Briefcase"
   | "Users"
   | "ShoppingCart"
+  | "BookmarkCheck"
   | "Package"
   | "Boxes"
   | "Wallet"
@@ -67,6 +68,19 @@ export const COMPANY_NAV_ITEMS: NavItem[] = [
           { id: "sales-draft", labelKey: "draftSales", href: "/sales?status=DRAFT" },
           { id: "sales-confirmed", labelKey: "confirmedSales", href: "/sales?status=CONFIRMED" },
           { id: "sales-cancelled", labelKey: "cancelledSales", href: "/sales?status=CANCELLED" },
+        ],
+      },
+      {
+        id: "commercial-reservations",
+        labelKey: "reservations",
+        icon: "BookmarkCheck",
+        href: "/reservations",
+        children: [
+          { id: "reservations-all", labelKey: "allReservations", href: "/reservations" },
+          { id: "reservations-pending", labelKey: "pendingReservations", href: "/reservations?status=PENDING" },
+          { id: "reservations-partial", labelKey: "partiallyPaidReservations", href: "/reservations?status=PARTIALLY_PAID" },
+          { id: "reservations-paid", labelKey: "fullyPaidReservations", href: "/reservations?status=FULLY_PAID" },
+          { id: "reservations-delivered", labelKey: "deliveredReservations", href: "/reservations?status=DELIVERED" },
         ],
       },
     ],

@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BellRing,
+  BookmarkCheck,
   CreditCard,
   DollarSign,
   FileDown,
@@ -19,8 +20,9 @@ import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { EnumBadge, StatusBadge } from "@/components/ui/StatusBadge";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
-import { customersApi, salesApi } from "@/lib/api";
-import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
+import { customersApi, reservationsApi, salesApi } from "@/lib/api";
+import { ApiError } from "@/lib/api-client";
+import { buildDatedFileName, saveDownloadedFile } from "@/lib/file-saver";
 import {
   formatAddressLine,
   formatCpf,
@@ -31,7 +33,11 @@ import {
 } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
-import type { CustomerFinancialHistoryResponse, CustomerResponse } from "@/types/api";
+import type {
+  CustomerFinancialHistoryResponse,
+  CustomerResponse,
+  ReservationResponse,
+} from "@/types/api";
 
 function CustomerDetailContent() {
   const searchParams = useSearchParams();
@@ -41,7 +47,8 @@ function CustomerDetailContent() {
 
   const [customer, setCustomer] = useState<CustomerResponse | null>(null);
   const [history, setHistory] = useState<CustomerFinancialHistoryResponse | null>(null);
-  const [activeTab, setActiveTab] = useState<"sales" | "payments">("sales");
+  const [reservations, setReservations] = useState<ReservationResponse[]>([]);
+  const [activeTab, setActiveTab] = useState<"sales" | "reservations" | "payments">("sales");
   const [loading, setLoading] = useState(true);
   const [exportingPdf, setExportingPdf] = useState(false);
 
@@ -52,8 +59,12 @@ function CustomerDetailContent() {
     }
     setLoading(true);
     try {
-      const hist = await customersApi.financialHistory(customerId);
+      const [hist, resList] = await Promise.all([
+        customersApi.financialHistory(customerId),
+        reservationsApi.list({ customerId }).catch(() => [] as ReservationResponse[]),
+      ]);
       setHistory(hist);
+      setReservations(resList);
       try {
         const cust = await customersApi.get(customerId);
         setCustomer(cust);
@@ -75,14 +86,19 @@ function CustomerDetailContent() {
     if (!history) return;
     setExportingPdf(true);
     try {
-      const { blob, fileName } = await salesApi.downloadSummaryPdf({
-        customerId: history.customerId,
+      const customerSlug = history.customerName.trim().toLowerCase().replace(/\s+/g, "-") || history.customerId.slice(0, 8);
+      const result = await saveDownloadedFile({
+        title: t.customers.exportSalesPdf,
+        defaultFileName: buildDatedFileName(`resumo-vendas-${customerSlug}`, "pdf"),
+        mimeType: "application/pdf",
+        fetchFile: () =>
+          salesApi.downloadSummaryPdf({
+            customerId: history.customerId,
+          }),
       });
-      triggerBrowserDownload(
-        blob,
-        fileName || `resumo-vendas-${history.customerId.slice(0, 8)}.pdf`
-      );
-      toast.success(t.sales.pdfDownloadedToast);
+      if (result.status === "saved") {
+        toast.success(t.sales.pdfDownloadedToast);
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {
@@ -134,6 +150,13 @@ function CustomerDetailContent() {
                     >
                       <ShoppingCart className="h-4 w-4" />
                       <span>{t.customers.newSaleForCustomer}</span>
+                    </Link>
+                    <Link
+                      href={`/reservations?new=1&customerId=${history.customerId}`}
+                      className="no-print inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      <BookmarkCheck className="h-4 w-4" />
+                      <span>{t.customers.newReservationForCustomer}</span>
                     </Link>
                     <Link
                       href={`/reminders?action=new&customerId=${history.customerId}`}
@@ -229,6 +252,20 @@ function CustomerDetailContent() {
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab("reservations")}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
+                  activeTab === "reservations"
+                    ? "bg-indigo-50 text-indigo-700"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <BookmarkCheck className="h-4 w-4" />
+                <span>
+                  {t.customers.reservationsTab} ({reservations.length})
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab("payments")}
                 className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
                   activeTab === "payments"
@@ -287,6 +324,54 @@ function CustomerDetailContent() {
                           <td className="no-print py-3 pl-3 text-right">
                             <Link
                               href={`/sales/detail?id=${sale.id}`}
+                              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                            >
+                              {t.common.details}
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : activeTab === "reservations" ? (
+              reservations.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500">{t.common.noData}</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] text-left text-sm">
+                    <thead className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="py-2.5 pr-3">{t.reservations.reservationDate}</th>
+                        <th className="px-3 py-2.5">{t.reservations.status}</th>
+                        <th className="px-3 py-2.5 text-right">{t.reservations.agreedTotal}</th>
+                        <th className="px-3 py-2.5 text-right">{t.reservations.paidAmount}</th>
+                        <th className="px-3 py-2.5 text-right">{t.reservations.outstandingBalance}</th>
+                        <th className="no-print py-2.5 pl-3 text-right">{t.common.actions}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {reservations.map((res) => (
+                        <tr key={res.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 pr-3 font-medium text-slate-800">
+                            {formatDate(res.reservationDate, locale)}
+                          </td>
+                          <td className="px-3 py-3">
+                            <EnumBadge category="reservationStatus" value={res.status} />
+                          </td>
+                          <td className="tabular-nums px-3 py-3 text-right font-semibold text-slate-900">
+                            {formatCurrency(res.totalAmount)}
+                          </td>
+                          <td className="tabular-nums px-3 py-3 text-right text-emerald-700">
+                            {formatCurrency(res.paidAmount)}
+                          </td>
+                          <td className="tabular-nums px-3 py-3 text-right text-amber-700">
+                            {formatCurrency(res.outstandingBalance)}
+                          </td>
+                          <td className="no-print py-3 pl-3 text-right">
+                            <Link
+                              href={`/reservations/detail?id=${res.id}`}
                               className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
                             >
                               {t.common.details}

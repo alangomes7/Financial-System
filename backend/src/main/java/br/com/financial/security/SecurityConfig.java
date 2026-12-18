@@ -89,6 +89,7 @@ public class SecurityConfig {
                         "/api/products/**",
                         "/api/inventory/**",
                         "/api/sales/**",
+                        "/api/reservations/**",
                         "/api/installments/**",
                         "/api/payments/**",
                         "/api/dashboard/**",

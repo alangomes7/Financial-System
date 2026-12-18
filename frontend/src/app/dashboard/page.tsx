@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BellRing,
+  BookmarkCheck,
   Boxes,
   CheckCircle2,
   CreditCard,
@@ -22,7 +23,7 @@ import {
   RegisterPaymentModal,
   type PayableInstallmentTarget,
 } from "@/components/payments/RegisterPaymentModal";
-import { dashboardApi } from "@/lib/api";
+import { dashboardApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { formatCurrency, formatDate, getMonthShortName } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
@@ -32,6 +33,7 @@ import type {
   InventoryReportResponse,
   MonthlyFinancialReportResponse,
   OverdueInstallmentResponse,
+  ReservationSummaryResponse,
 } from "@/types/api";
 
 export default function DashboardPage() {
@@ -48,22 +50,26 @@ export default function DashboardPage() {
   const [monthly, setMonthly] = useState<MonthlyFinancialReportResponse | null>(null);
   const [overdue, setOverdue] = useState<OverdueInstallmentResponse[]>([]);
   const [inventory, setInventory] = useState<InventoryReportResponse | null>(null);
+  const [reservationSummary, setReservationSummary] =
+    useState<ReservationSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [payTarget, setPayTarget] = useState<PayableInstallmentTarget | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [sumRes, monRes, ovRes, invRes] = await Promise.all([
+      const [sumRes, monRes, ovRes, invRes, resSum] = await Promise.all([
         dashboardApi.financialSummary(),
         dashboardApi.monthlyReport(year),
         dashboardApi.overdueInstallments(),
         dashboardApi.inventoryReport(threshold),
+        reservationsApi.summary().catch(() => null),
       ]);
       setSummary(sumRes);
       setMonthly(monRes);
       setOverdue(ovRes);
       setInventory(invRes);
+      setReservationSummary(resSum);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {
@@ -141,6 +147,33 @@ export default function DashboardPage() {
               accent="rose"
             />
           </div>
+
+          {reservationSummary && (
+            <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <BookmarkCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {t.dashboard.reservationsTitle}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {reservationSummary.activeReservationsCount} {t.dashboard.activeReservations.toLowerCase()} ·{" "}
+                    {t.reservations.summaryReceived}: {formatCurrency(reservationSummary.totalReceivedAmount)} ·{" "}
+                    {t.dashboard.openReservationBalance}: {formatCurrency(reservationSummary.totalOutstandingAmount)}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/reservations"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+              >
+                <span>{t.dashboard.viewReservations}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </section>
+          )}
 
           {/* Monthly Financial Report */}
           <section

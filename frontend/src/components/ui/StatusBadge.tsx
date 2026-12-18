@@ -53,6 +53,7 @@ export function getStatusTone(status: string): BadgeTone {
     case "ACTIVE":
     case "CONFIRMED":
     case "PAID":
+    case "FULLY_PAID":
     case "CONNECTED":
     case "DELIVERED":
     case "READ":
@@ -100,6 +101,7 @@ export function EnumBadge({
     | "companyStatus"
     | "saleStatus"
     | "saleFinancialStatus"
+    | "reservationStatus"
     | "installmentStatus"
     | "paymentMethod"
     | "paymentStatus"

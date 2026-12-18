@@ -23,9 +23,9 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
 
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2', '3')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(2);
+    assertThat(appliedCount).isEqualTo(3);
   }
 
   @Test

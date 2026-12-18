@@ -12,7 +12,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { customersApi, salesApi } from "@/lib/api";
-import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
+import { buildDatedFileName, saveDownloadedFile } from "@/lib/file-saver";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
@@ -109,12 +110,23 @@ function SalesContent() {
   const handleExportSummaryPdf = async () => {
     setExportingSummaryPdf(true);
     try {
-      const { blob, fileName } = await salesApi.downloadSummaryPdf({
-        customerId: customerParam || undefined,
-        status: statusParam || undefined,
+      const selectedCustomer = customerParam ? customerMap.get(customerParam) : undefined;
+      const prefix = selectedCustomer
+        ? `resumo-vendas-${selectedCustomer.name.toLowerCase().replace(/\s+/g, "-")}`
+        : "resumo-vendas";
+      const result = await saveDownloadedFile({
+        title: t.sales.exportSummaryPdf,
+        defaultFileName: buildDatedFileName(prefix, "pdf"),
+        mimeType: "application/pdf",
+        fetchFile: () =>
+          salesApi.downloadSummaryPdf({
+            customerId: customerParam || undefined,
+            status: statusParam || undefined,
+          }),
       });
-      triggerBrowserDownload(blob, fileName || "resumo-vendas.pdf");
-      toast.success(t.sales.pdfDownloadedToast);
+      if (result.status === "saved") {
+        toast.success(t.sales.pdfDownloadedToast);
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {
@@ -125,9 +137,15 @@ function SalesContent() {
   const handleDownloadSalePdf = async (saleId: string) => {
     setDownloadingSaleId(saleId);
     try {
-      const { blob, fileName } = await salesApi.downloadSalePdf(saleId);
-      triggerBrowserDownload(blob, fileName || `resumo-venda-${saleId.slice(0, 8)}.pdf`);
-      toast.success(t.sales.pdfDownloadedToast);
+      const result = await saveDownloadedFile({
+        title: t.sales.downloadPdf,
+        defaultFileName: buildDatedFileName(`resumo-venda-${saleId.slice(0, 8)}`, "pdf"),
+        mimeType: "application/pdf",
+        fetchFile: () => salesApi.downloadSalePdf(saleId),
+      });
+      if (result.status === "saved") {
+        toast.success(t.sales.pdfDownloadedToast);
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {

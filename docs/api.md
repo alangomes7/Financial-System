@@ -143,6 +143,21 @@ GET /api/dashboard/financial-summary
 - **Actor:** Company Account.
 - **Operations:** View and update company preferences in `company_settings`: `automatic_reminders_enabled`, `reminder_days_before`, `reminder_days_after`, `max_reminders_per_installment`, `minimum_reminder_interval_days`, `timezone`, and `default_reminder_channel` (`WHATSAPP`, `EXTERNAL`, `EMAIL`, `SMS`).
 
+### 5.12 Bird Reservations (`/api/reservations`)
+- **Actor:** Company Account (`COMPANY_ACCOUNT`).
+- **Operations:**
+  - `POST /api/reservations` — Create a reservation for a customer with 1+ products, agreed `totalAmount`, `reservationDate`, optional `expectedDeliveryDate`, and `notes`; allocates product stock.
+  - `GET /api/reservations?customerId=&status=` — List reservations filtered by optional customer and/or `ReservationStatus` (`PENDING`, `PARTIALLY_PAID`, `FULLY_PAID`, `DELIVERED`, `CANCELLED`).
+  - `GET /api/reservations/summary` — Aggregate counts by status and agreed/received/outstanding totals for the tenant.
+  - `GET /api/reservations/{id}` — Retrieve full reservation details including items and payment history.
+  - `PUT /api/reservations/{id}` — Update `expectedDeliveryDate`, `totalAmount` (cannot go below paid amount), or `notes` while not delivered or cancelled.
+  - `POST /api/reservations/{id}/deliver` — Mark a `FULLY_PAID` reservation as `DELIVERED`.
+  - `POST /api/reservations/{id}/cancel` — Cancel an undelivered reservation and restore allocated stock.
+  - `POST /api/reservations/{id}/payments` — Record a flexible partial payment (`amount > 0` up to `outstandingBalance`) with variable date and `PaymentMethod`. Uses pessimistic locking to prevent concurrent overpayment.
+  - `POST /api/reservations/{id}/payments/{paymentId}/cancel` — Cancel a confirmed payment and recompute status/balance.
+  - `POST /api/reservations/{id}/payments/{paymentId}/refund` — Refund a confirmed payment and recompute status/balance.
+  - `GET /api/reservations/{id}/pdf` — Export individual reservation report PDF with company identification, customer details, reserved items, payment history, and Brazilian formatting (`R$`, `dd/MM/yyyy`).
+
 ---
 
 ## 6. Backend Module & Package Architecture
@@ -159,6 +174,7 @@ br.com.financial/
 ├── sale/
 ├── installment/
 ├── payment/
+├── reservation/
 ├── reminder/
 ├── storage/
 ├── whatsapp/

@@ -17,6 +17,7 @@ import {
   Settings,
   Building2,
   Shield,
+  BookmarkCheck,
 } from "lucide-react";
 import type { NavIconName } from "@/lib/navigation";
 
@@ -25,6 +26,7 @@ const ICON_MAP: Record<NavIconName, React.ComponentType<{ className?: string }>>
   Briefcase,
   Users,
   ShoppingCart,
+  BookmarkCheck,
   Package,
   Boxes,
   Wallet,

@@ -1,0 +1,30 @@
+package br.com.financial.reservation.dto;
+
+import br.com.financial.reservation.entity.ReservationStatus;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+public record ReservationResponse(
+    UUID id,
+    UUID customerId,
+    String customerName,
+    String customerCpf,
+    String customerPhoto,
+    Instant reservationDate,
+    LocalDate expectedDeliveryDate,
+    BigDecimal totalAmount,
+    BigDecimal paidAmount,
+    BigDecimal outstandingBalance,
+    BigDecimal paymentCompletionPercentage,
+    int confirmedPaymentsCount,
+    ReservationStatus status,
+    String notes,
+    Instant deliveredAt,
+    Instant cancelledAt,
+    Instant createdAt,
+    Instant updatedAt,
+    List<ReservationItemResponse> items,
+    List<ReservationPaymentResponse> payments) {}

@@ -169,7 +169,7 @@ public class InventoryService {
   @Transactional
   public void deductStockForSale(
       UUID companyId, UUID saleId, Map<UUID, Integer> quantitiesByProductId) {
-    applySaleBatchStockChange(
+    applyBatchStockChange(
         companyId,
         saleId,
         quantitiesByProductId,
@@ -182,7 +182,7 @@ public class InventoryService {
   @Transactional
   public void restoreStockForSale(
       UUID companyId, UUID saleId, Map<UUID, Integer> quantitiesByProductId) {
-    applySaleBatchStockChange(
+    applyBatchStockChange(
         companyId,
         saleId,
         quantitiesByProductId,
@@ -192,7 +192,35 @@ public class InventoryService {
         true);
   }
 
-  private void applySaleBatchStockChange(
+  @Transactional
+  public void allocateStockForReservation(
+      UUID companyId, UUID reservationId, Map<UUID, Integer> quantitiesByProductId) {
+    String shortId = reservationId.toString().substring(0, 8).toUpperCase();
+    applyBatchStockChange(
+        companyId,
+        null,
+        quantitiesByProductId,
+        StockMovementType.ADJUSTMENT,
+        -1,
+        "Reservation #" + shortId + " allocation",
+        false);
+  }
+
+  @Transactional
+  public void releaseStockForReservation(
+      UUID companyId, UUID reservationId, Map<UUID, Integer> quantitiesByProductId) {
+    String shortId = reservationId.toString().substring(0, 8).toUpperCase();
+    applyBatchStockChange(
+        companyId,
+        null,
+        quantitiesByProductId,
+        StockMovementType.CANCELLATION,
+        1,
+        "Reservation #" + shortId + " cancellation",
+        true);
+  }
+
+  private void applyBatchStockChange(
       UUID companyId,
       UUID saleId,
       Map<UUID, Integer> quantitiesByProductId,

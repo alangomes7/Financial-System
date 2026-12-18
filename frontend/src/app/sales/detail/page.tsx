@@ -24,7 +24,8 @@ import {
   type PayableInstallmentTarget,
 } from "@/components/payments/RegisterPaymentModal";
 import { customersApi, salesApi } from "@/lib/api";
-import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
+import { buildDatedFileName, saveDownloadedFile } from "@/lib/file-saver";
 import { formatCpf, formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
@@ -106,9 +107,15 @@ function SaleDetailContent() {
     if (!sale) return;
     setDownloadingPdf(true);
     try {
-      const { blob, fileName } = await salesApi.downloadSalePdf(sale.id);
-      triggerBrowserDownload(blob, fileName || `resumo-venda-${sale.id.slice(0, 8)}.pdf`);
-      toast.success(t.sales.pdfDownloadedToast);
+      const result = await saveDownloadedFile({
+        title: t.sales.downloadPdf,
+        defaultFileName: buildDatedFileName(`resumo-venda-${sale.id.slice(0, 8)}`, "pdf"),
+        mimeType: "application/pdf",
+        fetchFile: () => salesApi.downloadSalePdf(sale.id),
+      });
+      if (result.status === "saved") {
+        toast.success(t.sales.pdfDownloadedToast);
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {

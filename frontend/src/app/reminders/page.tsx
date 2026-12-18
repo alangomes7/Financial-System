@@ -27,7 +27,8 @@ import { FormField, inputClassName } from "@/components/ui/FormField";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { FileUploadDropzone } from "@/components/ui/FileUploadDropzone";
 import { customersApi, installmentsApi, remindersApi } from "@/lib/api";
-import { ApiError, triggerBrowserDownload } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
+import { saveBlobFile, saveDownloadedFile } from "@/lib/file-saver";
 import {
   formatCurrency,
   formatDate,
@@ -306,12 +307,15 @@ function RemindersContent() {
   ) => {
     setAttachmentActionId(att.id);
     try {
-      const { blob, fileName } = await remindersApi.fetchAttachmentBlob(
-        reminderId,
-        att.id,
-        true
-      );
-      triggerBrowserDownload(blob, fileName || att.fileName);
+      const result = await saveDownloadedFile({
+        title: t.reminders.downloadAttachment,
+        defaultFileName: att.fileName,
+        mimeType: att.fileType,
+        fetchFile: () => remindersApi.fetchAttachmentBlob(reminderId, att.id, true),
+      });
+      if (result.status === "saved") {
+        toast.success(t.reminders.attachmentSavedToast);
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {
@@ -1238,12 +1242,24 @@ function RemindersContent() {
             <>
               <button
                 type="button"
-                onClick={() =>
-                  triggerBrowserDownload(
-                    previewAttachment.blob,
-                    previewAttachment.fileName
-                  )
-                }
+                onClick={() => {
+                  void saveBlobFile({
+                    blob: previewAttachment.blob,
+                    defaultFileName: previewAttachment.fileName,
+                    mimeType: previewAttachment.contentType,
+                    title: t.reminders.downloadAttachment,
+                  })
+                    .then((res) => {
+                      if (res.status === "saved") {
+                        toast.success(t.reminders.attachmentSavedToast);
+                      }
+                    })
+                    .catch((err) => {
+                      toast.error(
+                        err instanceof ApiError ? err.message : t.common.unexpectedError
+                      );
+                    });
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
               >
                 <Download className="h-4 w-4" />

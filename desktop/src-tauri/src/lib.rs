@@ -1,7 +1,16 @@
 mod backend;
+mod file_save;
 
 use backend::{BackendManager, BackendStatusPayload, DesktopPaths};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use file_save::{
+    ensure_default_extension, resolve_initial_directory, resolve_save_target_path,
+    sanitize_file_name, save_last_save_dir, write_bytes_atomically, SaveDialogRequest,
+    SavedFileInfo,
+};
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
@@ -125,6 +134,87 @@ async fn apply_staged_restore(
         .map_err(|err| format!("Restore worker failed: {err}"))?
 }
 
+#[tauri::command]
+async fn pick_save_file_path(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, Arc<BackendManager>>,
+    request: SaveDialogRequest,
+) -> Result<Option<String>, String> {
+    let os_fallback = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .or_else(|_| app.path().home_dir())
+        .ok();
+    let initial_dir = resolve_initial_directory(&manager.paths().config_dir, os_fallback);
+    let sanitized = sanitize_file_name(&request.default_file_name, "download");
+    let default_name = ensure_default_extension(&sanitized, request.default_extension.as_deref());
+    let title = request
+        .title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "Save File".to_string());
+    let default_ext = request.default_extension.clone();
+    let filters = request.filters;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title(&title)
+            .set_file_name(&default_name);
+
+        if let Some(dir) = initial_dir {
+            dialog = dialog.set_directory(&dir);
+        }
+
+        for filter in &filters {
+            let exts: Vec<&str> = filter
+                .extensions
+                .iter()
+                .map(|e| e.trim().trim_start_matches('.'))
+                .filter(|e| !e.is_empty())
+                .collect();
+            if !exts.is_empty() {
+                dialog = dialog.add_filter(&filter.name, &exts);
+            }
+        }
+
+        let picked = dialog.blocking_save_file();
+        Ok(picked.map(|p| {
+            let raw_path = PathBuf::from(p.to_string());
+            resolve_save_target_path(&raw_path, default_ext.as_deref())
+                .to_string_lossy()
+                .into_owned()
+        }))
+    })
+    .await
+    .map_err(|err| format!("Save dialog failed: {err}"))?
+}
+
+#[tauri::command]
+async fn write_saved_file(
+    manager: tauri::State<'_, Arc<BackendManager>>,
+    path: String,
+    data_base64: String,
+) -> Result<SavedFileInfo, String> {
+    let target = PathBuf::from(path.trim());
+    if path.trim().is_empty() {
+        return Err("Destination path is required".to_string());
+    }
+    let bytes = BASE64
+        .decode(data_base64.trim())
+        .map_err(|err| format!("Invalid file payload: {err}"))?;
+    let config_dir = manager.paths().config_dir.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = write_bytes_atomically(&target, &bytes)?;
+        let _ = save_last_save_dir(&config_dir, &target);
+        Ok(info)
+    })
+    .await
+    .map_err(|err| format!("File write worker failed: {err}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -145,6 +235,8 @@ pub fn run() {
             quit_desktop_app,
             pick_backup_save_path,
             pick_backup_open_path,
+            pick_save_file_path,
+            write_saved_file,
             apply_staged_restore
         ])
         .build(tauri::generate_context!())

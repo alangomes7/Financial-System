@@ -12,6 +12,8 @@ import type {
   CreatePaymentRequest,
   CreateProductRequest,
   CreateReminderRequest,
+  CreateReservationPaymentRequest,
+  CreateReservationRequest,
   CreateSaleRequest,
   CreateStockMovementRequest,
   CurrentUserResponse,
@@ -38,6 +40,11 @@ import type {
   ReminderDeliveryResponse,
   ReminderResponse,
   ReminderTriggerType,
+  ReservationPaymentActionRequest,
+  ReservationPaymentResponse,
+  ReservationResponse,
+  ReservationStatus,
+  ReservationSummaryResponse,
   RotateWhatsAppTokenRequest,
   SaleResponse,
   SaleStatus,
@@ -51,6 +58,7 @@ import type {
   UpdateCustomerRequest,
   UpdateProductRequest,
   UpdateReminderRequest,
+  UpdateReservationRequest,
   WhatsAppIntegrationResponse,
   WhatsAppSetupInstructionsResponse,
 } from "@/types/api";
@@ -402,4 +410,67 @@ export const desktopBackupApi = {
       method: "POST",
       body: { filePath },
     }),
+};
+
+export const reservationsApi = {
+  list: (params?: { customerId?: string; status?: ReservationStatus }) =>
+    apiRequest<ReservationResponse[]>("/api/reservations", {
+      query: {
+        customerId: params?.customerId,
+        status: params?.status,
+      },
+    }),
+  summary: () =>
+    apiRequest<ReservationSummaryResponse>("/api/reservations/summary"),
+  getById: (id: string) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}`),
+  create: (data: CreateReservationRequest) =>
+    apiRequest<ReservationResponse>("/api/reservations", {
+      method: "POST",
+      body: data,
+    }),
+  update: (id: string, data: UpdateReservationRequest) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}`, {
+      method: "PUT",
+      body: data,
+    }),
+  deliver: (id: string) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/deliver`, {
+      method: "POST",
+    }),
+  cancel: (id: string) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/cancel`, {
+      method: "POST",
+    }),
+  recordPayment: (id: string, data: CreateReservationPaymentRequest) =>
+    apiRequest<ReservationPaymentResponse>(`/api/reservations/${id}/payments`, {
+      method: "POST",
+      body: data,
+    }),
+  cancelPayment: (
+    reservationId: string,
+    paymentId: string,
+    data?: ReservationPaymentActionRequest
+  ) =>
+    apiRequest<ReservationPaymentResponse>(
+      `/api/reservations/${reservationId}/payments/${paymentId}/cancel`,
+      {
+        method: "POST",
+        body: data ?? {},
+      }
+    ),
+  refundPayment: (
+    reservationId: string,
+    paymentId: string,
+    data?: ReservationPaymentActionRequest
+  ) =>
+    apiRequest<ReservationPaymentResponse>(
+      `/api/reservations/${reservationId}/payments/${paymentId}/refund`,
+      {
+        method: "POST",
+        body: data ?? {},
+      }
+    ),
+  downloadPdf: (id: string) =>
+    apiFetchBlob(`/api/reservations/${id}/pdf`),
 };

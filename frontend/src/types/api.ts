@@ -30,6 +30,13 @@ export type PaymentMethod =
 
 export type PaymentStatus = "CONFIRMED" | "CANCELLED" | "REFUNDED";
 
+export type ReservationStatus =
+  | "PENDING"
+  | "PARTIALLY_PAID"
+  | "FULLY_PAID"
+  | "DELIVERED"
+  | "CANCELLED";
+
 export type NotificationChannel = "WHATSAPP" | "EXTERNAL" | "EMAIL" | "SMS";
 
 export type NotificationStatus =
@@ -558,4 +565,92 @@ export interface StageRestoreResponse {
   safetyBackupPath: string;
   stagedFileName: string;
   backup: BackupInfoResponse;
+}
+
+export interface ReservationItemResponse {
+  id: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface ReservationPaymentResponse {
+  id: string;
+  reservationId: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  paymentDate: string;
+  status: PaymentStatus;
+  transactionReference: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface ReservationResponse {
+  id: string;
+  customerId: string;
+  customerName: string;
+  customerCpf: string | null;
+  customerPhoto: string | null;
+  reservationDate: string;
+  expectedDeliveryDate: string | null;
+  totalAmount: number;
+  paidAmount: number;
+  outstandingBalance: number;
+  paymentCompletionPercentage: number;
+  confirmedPaymentsCount: number;
+  status: ReservationStatus;
+  notes: string | null;
+  deliveredAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: ReservationItemResponse[];
+  payments: ReservationPaymentResponse[];
+}
+
+export interface ReservationSummaryResponse {
+  totalReservationsCount: number;
+  activeReservationsCount: number;
+  pendingCount: number;
+  partiallyPaidCount: number;
+  fullyPaidCount: number;
+  deliveredCount: number;
+  cancelledCount: number;
+  totalAgreedAmount: number;
+  totalReceivedAmount: number;
+  totalOutstandingAmount: number;
+}
+
+export interface CreateReservationItemRequest {
+  productId: string;
+  quantity: number;
+}
+
+export interface CreateReservationRequest {
+  customerId: string;
+  items: CreateReservationItemRequest[];
+  reservationDate?: string | null;
+  expectedDeliveryDate?: string | null;
+  totalAmount: number;
+  notes?: string | null;
+}
+
+export interface UpdateReservationRequest {
+  expectedDeliveryDate?: string | null;
+  totalAmount?: number | null;
+  notes?: string | null;
+}
+
+export interface CreateReservationPaymentRequest {
+  amount: number;
+  paymentMethod: PaymentMethod;
+  paymentDate?: string | null;
+  transactionReference?: string | null;
+  notes?: string | null;
+}
+
+export interface ReservationPaymentActionRequest {
+  notes?: string | null;
 }
