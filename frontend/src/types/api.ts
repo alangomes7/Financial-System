@@ -241,6 +241,7 @@ export interface CreateSaleRequest {
   firstDueDate: string;
   installmentIntervalDays?: number | null;
   confirm: boolean;
+  paymentDay?: number | null;
 }
 
 export interface SaleItemResponse {
@@ -272,6 +273,7 @@ export interface SaleResponse {
   saleDate: string;
   totalAmount: number;
   discountAmount: number;
+  paymentDay?: number | null;
   paidAmount: number;
   outstandingBalance: number;
   financialStatus: SaleFinancialStatus;
@@ -282,6 +284,15 @@ export interface SaleResponse {
   updatedAt: string;
   items: SaleItemResponse[];
   installments: InstallmentResponse[];
+}
+
+export interface UpdateInstallmentDueDateRequest {
+  dueDate: string;
+}
+
+export interface UpdateInstallmentScheduleRequest {
+  firstDueDate: string;
+  paymentDay: number;
 }
 
 export interface CreatePaymentRequest {

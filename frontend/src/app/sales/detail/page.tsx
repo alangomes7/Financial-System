@@ -6,9 +6,11 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   BellRing,
+  CalendarClock,
   Check,
   CreditCard,
   Download,
+  Edit3,
   Printer,
   XCircle,
 } from "lucide-react";
@@ -17,19 +19,34 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
+import { FormField, inputClassName } from "@/components/ui/FormField";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { EnumBadge, StatusBadge } from "@/components/ui/StatusBadge";
 import {
   RegisterPaymentModal,
   type PayableInstallmentTarget,
 } from "@/components/payments/RegisterPaymentModal";
-import { customersApi, salesApi } from "@/lib/api";
+import { customersApi, installmentsApi, salesApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { buildDatedFileName, saveDownloadedFile } from "@/lib/file-saver";
 import { formatCpf, formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import {
+  applyPaymentDayToDateString,
+  calculateMonthlyDueDate,
+  extractDayOfMonth,
+  isValidPaymentDay,
+  MAX_PAYMENT_DAY,
+  MIN_PAYMENT_DAY,
+} from "@/lib/installment-schedule";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
-import type { CustomerResponse, SaleResponse } from "@/types/api";
+import type { CustomerResponse, InstallmentResponse, SaleResponse } from "@/types/api";
+
+const PAYMENT_DAY_OPTIONS = Array.from(
+  { length: MAX_PAYMENT_DAY - MIN_PAYMENT_DAY + 1 },
+  (_, idx) => MIN_PAYMENT_DAY + idx
+);
 
 function SaleDetailContent() {
   const searchParams = useSearchParams();
@@ -46,6 +63,15 @@ function SaleDetailContent() {
   const [actionLoading, setActionLoading] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [payTarget, setPayTarget] = useState<PayableInstallmentTarget | null>(null);
+
+  const [editInstTarget, setEditInstTarget] = useState<InstallmentResponse | null>(null);
+  const [editDueDateValue, setEditDueDateValue] = useState("");
+  const [savingDueDate, setSavingDueDate] = useState(false);
+
+  const [recalcOpen, setRecalcOpen] = useState(false);
+  const [recalcFirstDueDate, setRecalcFirstDueDate] = useState("");
+  const [recalcPaymentDay, setRecalcPaymentDay] = useState(15);
+  const [savingRecalc, setSavingRecalc] = useState(false);
 
   const loadSale = useCallback(async () => {
     if (!saleId) {
@@ -120,6 +146,83 @@ function SaleDetailContent() {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {
       setDownloadingPdf(false);
+    }
+  };
+
+  const openInstallmentEditModal = (inst: InstallmentResponse) => {
+    setEditInstTarget(inst);
+    setEditDueDateValue(inst.dueDate);
+  };
+
+  const handleSaveSingleDueDate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editInstTarget || !editDueDateValue) return;
+    setSavingDueDate(true);
+    try {
+      await installmentsApi.updateDueDate(editInstTarget.id, {
+        dueDate: editDueDateValue,
+      });
+      toast.success(t.installments.dueDateUpdatedToast);
+      setEditInstTarget(null);
+      await loadSale();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setSavingDueDate(false);
+    }
+  };
+
+  const openInstallments =
+    sale?.installments.filter((inst) => Number(inst.outstandingBalance) > 0) || [];
+
+  const openRecalculateModal = () => {
+    if (!sale || openInstallments.length === 0) return;
+    const firstOpen = openInstallments[0];
+    const detectedDay =
+      sale.paymentDay ?? extractDayOfMonth(firstOpen.dueDate) ?? 15;
+    const safeDay = isValidPaymentDay(detectedDay) ? detectedDay : 15;
+    setRecalcPaymentDay(safeDay);
+    setRecalcFirstDueDate(applyPaymentDayToDateString(firstOpen.dueDate, safeDay));
+    setRecalcOpen(true);
+  };
+
+  const handleRecalcFirstDateChange = (nextDate: string) => {
+    setRecalcFirstDueDate(nextDate);
+    const day = extractDayOfMonth(nextDate);
+    if (day !== null && isValidPaymentDay(day)) {
+      setRecalcPaymentDay(day);
+    }
+  };
+
+  const handleRecalcPaymentDayChange = (nextDay: number) => {
+    if (!isValidPaymentDay(nextDay)) return;
+    setRecalcPaymentDay(nextDay);
+    setRecalcFirstDueDate((prev) => applyPaymentDayToDateString(prev, nextDay));
+  };
+
+  const recalcFirstDay = extractDayOfMonth(recalcFirstDueDate);
+  const hasInvalidRecalcDay =
+    recalcFirstDay !== null && !isValidPaymentDay(recalcFirstDay);
+
+  const handleSaveRecalculatedSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sale || hasInvalidRecalcDay || !isValidPaymentDay(recalcPaymentDay)) {
+      toast.error(t.sales.paymentDayInvalid);
+      return;
+    }
+    setSavingRecalc(true);
+    try {
+      await salesApi.recalculateSchedule(sale.id, {
+        firstDueDate: recalcFirstDueDate,
+        paymentDay: recalcPaymentDay,
+      });
+      toast.success(t.installments.scheduleRecalculatedToast);
+      setRecalcOpen(false);
+      await loadSale();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setSavingRecalc(false);
     }
   };
 
@@ -285,9 +388,31 @@ function SaleDetailContent() {
 
           {/* Installments */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-4 text-base font-bold text-slate-900">
-              {t.sales.installmentsTitle} ({sale.installments.length})
-            </h2>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-base font-bold text-slate-900">
+                  {t.sales.installmentsTitle} ({sale.installments.length})
+                </h2>
+                {sale.paymentDay != null && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    <span>
+                      {t.sales.paymentDayLabel} {String(sale.paymentDay).padStart(2, "0")}
+                    </span>
+                  </span>
+                )}
+              </div>
+              {sale.status !== "CANCELLED" && openInstallments.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openRecalculateModal}
+                  className="no-print inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <CalendarClock className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>{t.installments.recalculateSchedule}</span>
+                </button>
+              )}
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
@@ -335,6 +460,16 @@ function SaleDetailContent() {
                       </td>
                       <td className="no-print py-3 pl-3">
                         <div className="flex items-center justify-end gap-1.5">
+                          {sale.status !== "CANCELLED" && (
+                            <button
+                              type="button"
+                              onClick={() => openInstallmentEditModal(inst)}
+                              title={t.installments.editDueDate}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           {sale.status !== "CANCELLED" &&
                             Number(inst.outstandingBalance) > 0 && (
                               <>
@@ -399,6 +534,140 @@ function SaleDetailContent() {
         onClose={() => setPayTarget(null)}
         onSuccess={loadSale}
       />
+
+      {/* Single Installment Due Date Edit Modal */}
+      <Modal
+        open={editInstTarget !== null}
+        onClose={() => setEditInstTarget(null)}
+        title={t.installments.editDueDateTitle}
+        subtitle={
+          editInstTarget
+            ? `${t.installments.installmentNumber} #${editInstTarget.installmentNumber}`
+            : undefined
+        }
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setEditInstTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {t.common.cancel}
+            </button>
+            <button
+              type="submit"
+              form="edit-single-due-date-form"
+              disabled={savingDueDate}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {savingDueDate ? t.common.saving : t.common.save}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="edit-single-due-date-form"
+          onSubmit={(e) => void handleSaveSingleDueDate(e)}
+          className="space-y-3"
+        >
+          <p className="text-xs text-slate-500">{t.installments.editDueDateHint}</p>
+          <FormField label={t.installments.dueDate} required>
+            <input
+              type="date"
+              required
+              value={editDueDateValue}
+              onChange={(e) => setEditDueDateValue(e.target.value)}
+              className={inputClassName}
+            />
+          </FormField>
+        </form>
+      </Modal>
+
+      {/* Explicit Schedule Recalculation Modal */}
+      <Modal
+        open={recalcOpen}
+        onClose={() => setRecalcOpen(false)}
+        title={t.installments.recalculateScheduleTitle}
+        subtitle={t.installments.recalculateScheduleSubtitle}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setRecalcOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {t.common.cancel}
+            </button>
+            <button
+              type="submit"
+              form="recalculate-schedule-form"
+              disabled={savingRecalc || hasInvalidRecalcDay}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {savingRecalc ? t.common.saving : t.common.save}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="recalculate-schedule-form"
+          onSubmit={(e) => void handleSaveRecalculatedSchedule(e)}
+          className="space-y-4"
+        >
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField
+              label={t.installments.firstOpenDueDate}
+              error={hasInvalidRecalcDay ? t.sales.paymentDayInvalid : undefined}
+              required
+            >
+              <input
+                type="date"
+                required
+                value={recalcFirstDueDate}
+                onChange={(e) => handleRecalcFirstDateChange(e.target.value)}
+                className={inputClassName}
+              />
+            </FormField>
+            <FormField label={t.sales.paymentDay} required>
+              <select
+                value={recalcPaymentDay}
+                onChange={(e) => handleRecalcPaymentDayChange(Number(e.target.value))}
+                className={inputClassName}
+              >
+                {PAYMENT_DAY_OPTIONS.map((day) => (
+                  <option key={day} value={day}>
+                    {t.sales.paymentDayOption} {String(day).padStart(2, "0")}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          </div>
+
+          <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
+            {openInstallments.map((inst, idx) => (
+              <div
+                key={inst.id}
+                className="flex items-center justify-between rounded-lg bg-white px-3 py-1.5 text-xs"
+              >
+                <span className="font-semibold text-slate-700">
+                  #{inst.installmentNumber}
+                </span>
+                <span className="text-slate-600">
+                  {formatDate(
+                    calculateMonthlyDueDate(recalcFirstDueDate, idx, recalcPaymentDay),
+                    locale
+                  )}
+                </span>
+                <span className="tabular-nums font-semibold text-slate-900">
+                  {formatCurrency(inst.outstandingBalance)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </form>
+      </Modal>
     </AppShell>
   );
 }

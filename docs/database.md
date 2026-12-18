@@ -402,6 +402,7 @@ Flyway manages schema evolution via incremental, versioned SQL scripts in `src/m
 | `V13` | `V13__support_external_reminders.sql` | External reminder channels |
 | `V14` | `V14__add_file_storage_metadata.sql` | Storage keys & content types for customer photos and reminder attachments |
 | `V15` | `V15__create_reservations.sql` | Bird reservations (`reservations`, `reservation_items`, `reservation_payments`) |
+| `V16` | `V16__add_sale_payment_day.sql` | Persist configurable monthly `payment_day` (1–28) on `sales` |
 
 **Migration rule:** Migrations must be incremental and must never silently modify historical financial data.
 

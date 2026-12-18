@@ -1,8 +1,10 @@
 package br.com.financial.installment.controller;
 
 import br.com.financial.installment.dto.InstallmentResponse;
+import br.com.financial.installment.dto.UpdateInstallmentDueDateRequest;
 import br.com.financial.installment.entity.InstallmentStatus;
 import br.com.financial.installment.service.InstallmentService;
+import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +12,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,5 +37,11 @@ public class InstallmentController {
   @GetMapping("/{id}")
   public ResponseEntity<InstallmentResponse> getInstallment(@PathVariable UUID id) {
     return ResponseEntity.ok(installmentService.getInstallment(id));
+  }
+
+  @PutMapping("/{id}/due-date")
+  public ResponseEntity<InstallmentResponse> updateInstallmentDueDate(
+      @PathVariable UUID id, @Valid @RequestBody UpdateInstallmentDueDateRequest request) {
+    return ResponseEntity.ok(installmentService.updateInstallmentDueDate(id, request));
   }
 }

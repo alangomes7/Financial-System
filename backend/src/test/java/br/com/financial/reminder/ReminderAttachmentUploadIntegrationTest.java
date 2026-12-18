@@ -136,10 +136,21 @@ class ReminderAttachmentUploadIntegrationTest extends AbstractIntegrationTest {
             .andReturn();
     assertThat(downloadRes.getResponse().getContentAsByteArray()).isEqualTo(pngContent);
 
-    // Oversized file (> 500 KB) rejected -> 400
+    // File larger than 500 KB (e.g., 1 MB) is accepted for reminder attachments (limit is 10 MB)
+    MockMultipartFile oneMbPdf =
+        new MockMultipartFile(
+            "files", "invoice-1mb.pdf", "application/pdf", TestFileFixtures.pdfBytes(1_048_576));
+    mockMvc
+        .perform(
+            multipart("/api/reminders/{id}/attachments", created.id())
+                .file(oneMbPdf)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
+        .andExpect(status().isOk());
+
+    // Oversized file (> 10 MB) rejected -> 400
     MockMultipartFile oversized =
         new MockMultipartFile(
-            "files", "too-big.pdf", "application/pdf", TestFileFixtures.pdfBytes(512_001));
+            "files", "too-big.pdf", "application/pdf", TestFileFixtures.pdfBytes(10_485_761));
     mockMvc
         .perform(
             multipart("/api/reminders/{id}/attachments", created.id())

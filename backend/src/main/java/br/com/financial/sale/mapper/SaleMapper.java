@@ -46,6 +46,7 @@ public class SaleMapper {
         sale.getSaleDate(),
         sale.getTotalAmount(),
         sale.getDiscountAmount(),
+        sale.getPaymentDay(),
         saleFinancialSummary.paidAmount(),
         saleFinancialSummary.outstandingBalance(),
         saleFinancialSummary.financialStatus(),

@@ -19,11 +19,12 @@ class FileValidationServiceTest {
   void setUp() {
     StorageProperties props = new StorageProperties();
     props.setMaxFileSizeBytes(512_000L);
+    props.setMaxReminderAttachmentSizeBytes(10_485_760L);
     validationService = new FileValidationService(props);
   }
 
   @Test
-  void shouldAcceptValidImagesAndPdfsUpTo500KbLimit() {
+  void shouldAcceptValidImagesAndPdfsWithinConfiguredLimits() {
     MockMultipartFile jpeg =
         new MockMultipartFile(
             "file", "avatar.jpg", "image/jpeg", TestFileFixtures.jpegBytes(512_000));
@@ -43,10 +44,11 @@ class FileValidationServiceTest {
 
     MockMultipartFile pdf =
         new MockMultipartFile(
-            "files", "../../folder/boleto.pdf", "application/pdf", TestFileFixtures.pdfBytes(512_000));
+            "files", "../../folder/boleto.pdf", "application/pdf", TestFileFixtures.pdfBytes(10_485_760));
     ValidatedUpload pdfRes = validationService.validateReminderAttachment(pdf);
     assertThat(pdfRes.detectedContentType()).isEqualTo("application/pdf");
     assertThat(pdfRes.sanitizedFileName()).isEqualTo("boleto.pdf");
+    assertThat(pdfRes.size()).isEqualTo(10_485_760L);
   }
 
   @Test
@@ -60,10 +62,10 @@ class FileValidationServiceTest {
 
     MockMultipartFile oversizedPdf =
         new MockMultipartFile(
-            "files", "huge.pdf", "application/pdf", TestFileFixtures.pdfBytes(512_001));
+            "files", "huge.pdf", "application/pdf", TestFileFixtures.pdfBytes(10_485_761));
     assertThatThrownBy(() -> validationService.validateReminderAttachment(oversizedPdf))
         .isInstanceOf(BadRequestException.class)
-        .hasMessageContaining("500 KB");
+        .hasMessageContaining("10 MB");
 
     MockMultipartFile empty =
         new MockMultipartFile("file", "empty.png", "image/png", new byte[0]);

@@ -33,4 +33,31 @@ public record CreateSaleRequest(
     @NotNull(message = "First due date is required") LocalDate firstDueDate,
     @Min(value = 1, message = "Installment interval days must be at least 1")
         Integer installmentIntervalDays,
-    boolean confirm) {}
+    boolean confirm,
+    @Min(value = 1, message = "Payment day must be between 1 and 28")
+        @Max(value = 28, message = "Payment day must be between 1 and 28")
+        Integer paymentDay) {
+
+  public CreateSaleRequest(
+      UUID customerId,
+      Instant saleDate,
+      BigDecimal discountAmount,
+      String notes,
+      List<CreateSaleItemRequest> items,
+      Integer installmentCount,
+      LocalDate firstDueDate,
+      Integer installmentIntervalDays,
+      boolean confirm) {
+    this(
+        customerId,
+        saleDate,
+        discountAmount,
+        notes,
+        items,
+        installmentCount,
+        firstDueDate,
+        installmentIntervalDays,
+        confirm,
+        null);
+  }
+}

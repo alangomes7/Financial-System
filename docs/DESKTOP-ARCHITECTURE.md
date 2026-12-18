@@ -35,8 +35,8 @@ This document records the Phase 1 architectural audit, platform targets, lifecyc
    - Under Hibernate 7 `SQLiteDialect`, `LockModeType.PESSIMISTIC_WRITE` is a no-op (SQLite locks at the database level rather than row level).
    - Desktop SQLite runs with `journal_mode=WAL`, `busy_timeout=10000`, `PRAGMA foreign_keys = ON`, and a bounded Hikari pool (`maximum-pool-size: 4`) so nested `Propagation.REQUIRES_NEW` transactions (such as `NotificationService.processReminder`) do not deadlock on single-connection pools.
 4. **DDL & Migrations**:
-   - PostgreSQL migrations remain untouched under `classpath:db/migration/postgresql` (`V1` through `V15`).
-   - SQLite uses dedicated Flyway migrations under `classpath:db/migration/sqlite` (`V1__initial_sqlite_schema.sql`, `V2__add_file_storage_metadata.sql`, `V3__create_reservations.sql`):
+   - PostgreSQL migrations remain untouched under `classpath:db/migration/postgresql` (`V1` through `V16`).
+   - SQLite uses dedicated Flyway migrations under `classpath:db/migration/sqlite` (`V1__initial_sqlite_schema.sql`, `V2__add_file_storage_metadata.sql`, `V3__create_reservations.sql`, `V4__add_sale_payment_day.sql`):
      - `UUID` -> `VARCHAR(36)` (paired with `hibernate.type.preferred_uuid_jdbc_type: VARCHAR`)
      - `TIMESTAMPTZ` -> `TIMESTAMP`, `DEFAULT NOW()` -> `DEFAULT CURRENT_TIMESTAMP`
      - `char_length(...)` -> `length(...)`

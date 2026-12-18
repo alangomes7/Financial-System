@@ -30,27 +30,36 @@ public class FileValidationService {
       String sanitizedFileName, String detectedContentType, byte[] bytes, long size) {}
 
   public ValidatedUpload validateCustomerPhoto(MultipartFile file) {
-    return validate(file, PHOTO_MIME_TYPES, PHOTO_EXTENSIONS, "JPG, JPEG, PNG, or WEBP");
+    return validate(
+        file,
+        PHOTO_MIME_TYPES,
+        PHOTO_EXTENSIONS,
+        "JPG, JPEG, PNG, or WEBP",
+        storageProperties.getMaxFileSizeBytes());
   }
 
   public ValidatedUpload validateReminderAttachment(MultipartFile file) {
     return validate(
-        file, ATTACHMENT_MIME_TYPES, ATTACHMENT_EXTENSIONS, "PDF, JPG, JPEG, PNG, or WEBP");
+        file,
+        ATTACHMENT_MIME_TYPES,
+        ATTACHMENT_EXTENSIONS,
+        "PDF, JPG, JPEG, PNG, or WEBP",
+        storageProperties.getMaxReminderAttachmentSizeBytes());
   }
 
   private ValidatedUpload validate(
       MultipartFile file,
       Set<String> allowedMimeTypes,
       Set<String> allowedExtensions,
-      String allowedTypesLabel) {
+      String allowedTypesLabel,
+      long maxBytes) {
     if (file == null || file.isEmpty()) {
       throw new BadRequestException("File is required and cannot be empty");
     }
 
-    long maxBytes = storageProperties.getMaxFileSizeBytes();
     if (file.getSize() > maxBytes) {
       throw new BadRequestException(
-          "File size exceeds the maximum allowed limit of " + formatLimitKb(maxBytes));
+          "File size exceeds the maximum allowed limit of " + formatLimit(maxBytes));
     }
 
     byte[] bytes;
@@ -65,7 +74,7 @@ public class FileValidationService {
     }
     if (bytes.length > maxBytes) {
       throw new BadRequestException(
-          "File size exceeds the maximum allowed limit of " + formatLimitKb(maxBytes));
+          "File size exceeds the maximum allowed limit of " + formatLimit(maxBytes));
     }
 
     String sanitizedName = sanitizeFileName(file.getOriginalFilename());
@@ -209,7 +218,10 @@ public class FileValidationService {
     };
   }
 
-  private static String formatLimitKb(long maxBytes) {
+  private static String formatLimit(long maxBytes) {
+    if (maxBytes >= 1_048_576L && maxBytes % 1_048_576L == 0) {
+      return (maxBytes / 1_048_576L) + " MB";
+    }
     return (maxBytes / 1024) + " KB";
   }
 }

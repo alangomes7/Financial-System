@@ -114,12 +114,12 @@ GET /api/dashboard/financial-summary
 
 ### 5.6 Sales (`/api/sales`)
 - **Actor:** Company Account.
-- **Operations:** Create sales with customer, products, discounts, and installment conditions (`POST /api/sales`), confirm sales with transactional stock validation & deduction (`POST /api/sales/{id}/confirm`), cancel sales with stock restoration (`POST /api/sales/{id}/cancel`), view sales history, and export Brazilian-formatted Sales Summary PDF reports for a single sale (`GET /api/sales/{id}/summary-pdf`) or filtered sales (`GET /api/sales/summary-pdf?customerId=&status=`).
+- **Operations:** Create sales with customer, products, discounts, and installment conditions (`POST /api/sales`, including optional fixed monthly `paymentDay` 1–28), confirm sales with transactional stock validation & deduction (`POST /api/sales/{id}/confirm`), cancel sales with stock restoration (`POST /api/sales/{id}/cancel`), explicitly recalculate open installment schedules (`PUT /api/sales/{id}/installment-schedule`), view sales history, and export Brazilian-formatted Sales Summary PDF reports for a single sale (`GET /api/sales/{id}/summary-pdf`) or filtered sales (`GET /api/sales/summary-pdf?customerId=&status=`).
 - **Constraints:** Totals and subtotals are computed server-side; `sale_items` capture historical `product_name` and `unit_price` snapshots; PDF exports dynamically load the authenticated company header, customer details, items, installments/payments, and status breakdown strictly within the tenant scope.
 
 ### 5.7 Installments (`/api/installments`)
 - **Actor:** Company Account.
-- **Operations:** Query installments and filter upcoming, overdue, unpaid, or partially paid obligations.
+- **Operations:** Query installments, filter upcoming, overdue, unpaid, or partially paid obligations, and update an individual installment's due date (`PUT /api/installments/{id}/due-date`) without altering sibling installments or payment history.
 - **Derived state:** Exposes calculated `PENDING`, `PARTIALLY_PAID`, `PAID`, and `OVERDUE` status (including whether a `PARTIALLY_PAID` installment is also overdue) and outstanding balance (`amount - confirmed payments`).
 
 ### 5.8 Payments (`/api/payments` & `/api/installments/{id}/payments`)
@@ -132,7 +132,7 @@ GET /api/dashboard/financial-summary
 - **System WhatsApp vs. Non-WhatsApp / External Reminders:**
   - `WHATSAPP` reminders are managed by the system's WhatsApp module, dispatched via `POST /api/reminders/{id}/send` or the background scheduler, and retried automatically on transient failures.
   - Non-WhatsApp / external reminders (`EXTERNAL`, `EMAIL`, `SMS`) operate outside the WhatsApp module: the scheduler never auto-dispatches them, `/send` rejects them, and manual delivery is recorded via `POST /api/reminders/{id}/mark-sent` (`MANUAL_EXTERNAL` delivery entry with optional notes).
-- **Operations:** Create reminder drafts via JSON or multipart upload (`POST /api/reminders`), filter reminders by `status`, `customerId`, `installmentId`, `triggerType`, `channel`, or `externalOnly` (`GET /api/reminders`), upload (`POST /api/reminders/{id}/attachments`), download/view (`GET /api/reminders/{id}/attachments/{attachmentId}/content?download=`), and remove (`DELETE /api/reminders/{id}/attachments/{attachmentId}`) PDF/image attachments (`PDF`, `JPG`, `JPEG`, `PNG`, `WEBP`, up to 500 KB per file, max 5 files per reminder), dispatch WhatsApp reminders (`POST /api/reminders/{id}/send`), mark external reminders as sent (`POST /api/reminders/{id}/mark-sent`), and view reminder history and status (`PENDING`, `PROCESSING`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`).
+- **Operations:** Create reminder drafts via JSON or multipart upload (`POST /api/reminders`), filter reminders by `status`, `customerId`, `installmentId`, `triggerType`, `channel`, or `externalOnly` (`GET /api/reminders`), upload (`POST /api/reminders/{id}/attachments`), download/view (`GET /api/reminders/{id}/attachments/{attachmentId}/content?download=`), and remove (`DELETE /api/reminders/{id}/attachments/{attachmentId}`) PDF/image attachments (`PDF`, `JPG`, `JPEG`, `PNG`, `WEBP`, up to 10 MB per file, max 5 files per reminder), dispatch WhatsApp reminders (`POST /api/reminders/{id}/send`), mark external reminders as sent (`POST /api/reminders/{id}/mark-sent`), and view reminder history and status (`PENDING`, `PROCESSING`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`).
 - **Webhooks:** WhatsApp Cloud API webhook events update delivery statuses asynchronously when available.
 
 ### 5.10 Dashboard (`/api/dashboard`)

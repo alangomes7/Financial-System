@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   isValidCustomerPhotoFile,
   isValidReminderAttachmentFile,
+  MAX_REMINDER_ATTACHMENT_SIZE_BYTES,
   MAX_UPLOAD_SIZE_BYTES,
 } from "../src/lib/file-validation.ts";
 
@@ -34,9 +35,10 @@ test("customer photo validation accepts JPG/PNG/WEBP <= 500 KB and rejects PDF o
   );
 });
 
-test("reminder attachment validation accepts PDF and images <= 500 KB and rejects invalid or oversized", () => {
+test("reminder attachment validation accepts PDF and images <= 10 MB and rejects invalid or oversized", () => {
+  assert.equal(MAX_REMINDER_ATTACHMENT_SIZE_BYTES, 10_485_760);
   assert.equal(
-    isValidReminderAttachmentFile({ name: "boleto.pdf", type: "application/pdf", size: 512_000 }),
+    isValidReminderAttachmentFile({ name: "boleto.pdf", type: "application/pdf", size: 10_485_760 }),
     null
   );
   assert.equal(
@@ -52,7 +54,7 @@ test("reminder attachment validation accepts PDF and images <= 500 KB and reject
     null
   );
   assert.equal(
-    isValidReminderAttachmentFile({ name: "big.pdf", type: "application/pdf", size: 512_001 }),
+    isValidReminderAttachmentFile({ name: "big.pdf", type: "application/pdf", size: 10_485_761 }),
     "too_large"
   );
   assert.equal(

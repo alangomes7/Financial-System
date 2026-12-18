@@ -70,5 +70,62 @@ class InstallmentCalculationServiceTest {
         .isInstanceOf(BadRequestException.class);
     assertThatThrownBy(() -> service.generateSchedule(new BigDecimal("10.00"), 2, dueDate, 0))
         .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.generateSchedule(new BigDecimal("10.00"), 2, dueDate, null, 0))
+        .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.generateSchedule(new BigDecimal("10.00"), 2, dueDate, null, 29))
+        .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.recalculateMonthlyDueDates(2, dueDate, 31))
+        .isInstanceOf(BadRequestException.class);
+  }
+
+  @Test
+  void shouldPreserveSelectedPaymentDayAcrossMonthsYearsAndLeapYears() {
+    // Example from spec: day 15 starting 15/01/2027
+    List<GeneratedInstallment> day15 =
+        service.generateSchedule(
+            new BigDecimal("500.00"), 5, LocalDate.of(2027, 1, 15), null, 15);
+    assertThat(day15)
+        .extracting(GeneratedInstallment::dueDate)
+        .containsExactly(
+            LocalDate.of(2027, 1, 15),
+            LocalDate.of(2027, 2, 15),
+            LocalDate.of(2027, 3, 15),
+            LocalDate.of(2027, 4, 15),
+            LocalDate.of(2027, 5, 15));
+
+    // Day 27 across non-leap February and year rollover
+    List<GeneratedInstallment> day27 =
+        service.generateSchedule(
+            new BigDecimal("1000.00"), 5, LocalDate.of(2026, 11, 27), null, 27);
+    assertThat(day27)
+        .extracting(GeneratedInstallment::dueDate)
+        .containsExactly(
+            LocalDate.of(2026, 11, 27),
+            LocalDate.of(2026, 12, 27),
+            LocalDate.of(2027, 1, 27),
+            LocalDate.of(2027, 2, 27),
+            LocalDate.of(2027, 3, 27));
+
+    // Day 28 across leap-year February 2028
+    List<GeneratedInstallment> day28 =
+        service.generateSchedule(
+            new BigDecimal("300.00"), 3, LocalDate.of(2028, 1, 28), null, 28);
+    assertThat(day28)
+        .extracting(GeneratedInstallment::dueDate)
+        .containsExactly(
+            LocalDate.of(2028, 1, 28),
+            LocalDate.of(2028, 2, 28),
+            LocalDate.of(2028, 3, 28));
+
+    // Day 1 across 14 months and year boundary
+    List<LocalDate> recalculated =
+        service.recalculateMonthlyDueDates(14, LocalDate.of(2026, 12, 1), 1);
+    assertThat(recalculated).hasSize(14);
+    assertThat(recalculated.getFirst()).isEqualTo(LocalDate.of(2026, 12, 1));
+    assertThat(recalculated.get(2)).isEqualTo(LocalDate.of(2027, 2, 1));
+    assertThat(recalculated.getLast()).isEqualTo(LocalDate.of(2028, 1, 1));
   }
 }

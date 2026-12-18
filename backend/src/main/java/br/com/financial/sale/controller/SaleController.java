@@ -2,6 +2,7 @@ package br.com.financial.sale.controller;
 
 import br.com.financial.sale.dto.CreateSaleRequest;
 import br.com.financial.sale.dto.SaleResponse;
+import br.com.financial.sale.dto.UpdateInstallmentScheduleRequest;
 import br.com.financial.sale.entity.SaleStatus;
 import br.com.financial.sale.service.SaleService;
 import br.com.financial.sale.service.SaleSummaryPdfService;
@@ -19,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -72,6 +74,12 @@ public class SaleController {
   @PostMapping("/{id}/cancel")
   public ResponseEntity<SaleResponse> cancelSale(@PathVariable UUID id) {
     return ResponseEntity.ok(saleService.cancelSale(id));
+  }
+
+  @PutMapping("/{id}/installment-schedule")
+  public ResponseEntity<SaleResponse> recalculateInstallmentSchedule(
+      @PathVariable UUID id, @Valid @RequestBody UpdateInstallmentScheduleRequest request) {
+    return ResponseEntity.ok(saleService.recalculateInstallmentSchedule(id, request));
   }
 
   private static ResponseEntity<byte[]> buildPdfResponse(GeneratedPdf pdf) {

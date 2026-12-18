@@ -56,6 +56,8 @@ import type {
   UpdateCompanyRequest,
   UpdateCompanySettingsRequest,
   UpdateCustomerRequest,
+  UpdateInstallmentDueDateRequest,
+  UpdateInstallmentScheduleRequest,
   UpdateProductRequest,
   UpdateReminderRequest,
   UpdateReservationRequest,
@@ -224,6 +226,11 @@ export const salesApi = {
     apiRequest<SaleResponse>(`/api/sales/${id}/cancel`, {
       method: "POST",
     }),
+  recalculateSchedule: (id: string, data: UpdateInstallmentScheduleRequest) =>
+    apiRequest<SaleResponse>(`/api/sales/${id}/installment-schedule`, {
+      method: "PUT",
+      body: data,
+    }),
   downloadSummaryPdf: (params?: { customerId?: string; status?: SaleStatus }) =>
     apiFetchBlob("/api/sales/summary-pdf", { query: params }),
   downloadSalePdf: (id: string) => apiFetchBlob(`/api/sales/${id}/summary-pdf`),
@@ -239,6 +246,11 @@ export const installmentsApi = {
       query: params,
     }),
   get: (id: string) => apiRequest<InstallmentResponse>(`/api/installments/${id}`),
+  updateDueDate: (id: string, data: UpdateInstallmentDueDateRequest) =>
+    apiRequest<InstallmentResponse>(`/api/installments/${id}/due-date`, {
+      method: "PUT",
+      body: data,
+    }),
 };
 
 export const paymentsApi = {

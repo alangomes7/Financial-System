@@ -1,13 +1,17 @@
 package br.com.financial.installment.service;
 
+import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ResourceNotFoundException;
 import br.com.financial.installment.dto.InstallmentResponse;
+import br.com.financial.installment.dto.UpdateInstallmentDueDateRequest;
 import br.com.financial.installment.entity.Installment;
 import br.com.financial.installment.entity.InstallmentStatus;
 import br.com.financial.installment.mapper.InstallmentMapper;
 import br.com.financial.installment.repository.InstallmentRepository;
 import br.com.financial.installment.service.FinancialStatusService.InstallmentFinancialSummary;
 import br.com.financial.payment.repository.PaymentRepository;
+import br.com.financial.sale.entity.Sale;
+import br.com.financial.sale.entity.SaleStatus;
 import br.com.financial.sale.repository.SaleRepository;
 import br.com.financial.security.TenantAccessGuard;
 import java.math.BigDecimal;
@@ -82,6 +86,35 @@ public class InstallmentService {
         installmentRepository
             .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Installment not found"));
+
+    BigDecimal paid =
+        paymentRepository.sumConfirmedAmountByCompanyIdAndInstallmentId(companyId, id);
+    InstallmentFinancialSummary summary =
+        financialStatusService.calculateInstallmentStatus(
+            installment.getAmount(), paid, installment.getDueDate(), LocalDate.now(clock));
+    return installmentMapper.toResponse(installment, summary);
+  }
+
+  @Transactional
+  public InstallmentResponse updateInstallmentDueDate(
+      UUID id, UpdateInstallmentDueDateRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    Installment installment =
+        installmentRepository
+            .findByIdAndCompanyIdForUpdate(id, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Installment not found"));
+
+    Sale sale =
+        saleRepository
+            .findByIdAndCompanyId(installment.getSaleId(), companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Sale not found"));
+
+    if (sale.getStatus() == SaleStatus.CANCELLED) {
+      throw new ConflictException("Cancelled sales cannot have installment due dates modified");
+    }
+
+    installment.setDueDate(request.dueDate());
+    installment = installmentRepository.save(installment);
 
     BigDecimal paid =
         paymentRepository.sumConfirmedAmountByCompanyIdAndInstallmentId(companyId, id);

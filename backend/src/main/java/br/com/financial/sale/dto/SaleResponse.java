@@ -14,6 +14,7 @@ public record SaleResponse(
     Instant saleDate,
     BigDecimal totalAmount,
     BigDecimal discountAmount,
+    Integer paymentDay,
     BigDecimal paidAmount,
     BigDecimal outstandingBalance,
     SaleFinancialStatus financialStatus,
@@ -23,4 +24,45 @@ public record SaleResponse(
     Instant createdAt,
     Instant updatedAt,
     List<SaleItemResponse> items,
-    List<InstallmentResponse> installments) {}
+    List<InstallmentResponse> installments) {
+
+  public SaleResponse(
+      UUID id,
+      UUID customerId,
+      Instant saleDate,
+      BigDecimal totalAmount,
+      BigDecimal discountAmount,
+      BigDecimal paidAmount,
+      BigDecimal outstandingBalance,
+      SaleFinancialStatus financialStatus,
+      String notes,
+      SaleStatus status,
+      Instant cancelledAt,
+      Instant createdAt,
+      Instant updatedAt,
+      List<SaleItemResponse> items,
+      List<InstallmentResponse> installments) {
+    this(
+        id,
+        customerId,
+        saleDate,
+        totalAmount,
+        discountAmount,
+        null,
+        paidAmount,
+        outstandingBalance,
+        financialStatus,
+        notes,
+        status,
+        cancelledAt,
+        createdAt,
+        updatedAt,
+        items,
+        installmentResponsesOrEmpty(installments));
+  }
+
+  private static List<InstallmentResponse> installmentResponsesOrEmpty(
+      List<InstallmentResponse> installments) {
+    return installments == null ? List.of() : installments;
+  }
+}

@@ -41,6 +41,9 @@ public class Sale {
   @Column(name = "discount_amount", nullable = false, precision = 12, scale = 2)
   private BigDecimal discountAmount = BigDecimal.ZERO;
 
+  @Column(name = "payment_day")
+  private Integer paymentDay;
+
   @Column(name = "notes", columnDefinition = "TEXT")
   private String notes;
 

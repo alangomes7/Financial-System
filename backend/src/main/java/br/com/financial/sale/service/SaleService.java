@@ -18,6 +18,7 @@ import br.com.financial.product.repository.ProductRepository;
 import br.com.financial.sale.dto.CreateSaleItemRequest;
 import br.com.financial.sale.dto.CreateSaleRequest;
 import br.com.financial.sale.dto.SaleResponse;
+import br.com.financial.sale.dto.UpdateInstallmentScheduleRequest;
 import br.com.financial.sale.entity.Sale;
 import br.com.financial.sale.entity.SaleItem;
 import br.com.financial.sale.entity.SaleStatus;
@@ -100,7 +101,8 @@ public class SaleService {
             totalAmount,
             request.installmentCount(),
             request.firstDueDate(),
-            request.installmentIntervalDays());
+            request.installmentIntervalDays(),
+            request.paymentDay());
 
     Sale sale = new Sale();
     sale.setCompanyId(companyId);
@@ -108,6 +110,7 @@ public class SaleService {
     sale.setSaleDate(request.saleDate() != null ? request.saleDate() : Instant.now(clock));
     sale.setTotalAmount(totalAmount);
     sale.setDiscountAmount(discountAmount);
+    sale.setPaymentDay(resolveStoredPaymentDay(request));
     sale.setNotes(trimToNull(request.notes()));
     sale.setStatus(SaleStatus.DRAFT);
     sale = saleRepository.saveAndFlush(sale);
@@ -145,6 +148,56 @@ public class SaleService {
     }
 
     return buildEnrichedResponse(sale, saleItems, installments, Map.of(), LocalDate.now(clock));
+  }
+
+  @Transactional
+  public SaleResponse recalculateInstallmentSchedule(
+      UUID saleId, UpdateInstallmentScheduleRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    Sale sale =
+        saleRepository
+            .findByIdAndCompanyIdForUpdate(saleId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Sale not found"));
+
+    if (sale.getStatus() == SaleStatus.CANCELLED) {
+      throw new ConflictException("Cancelled sales cannot have their installment schedule updated");
+    }
+
+    List<SaleItem> saleItems =
+        saleItemRepository.findAllByCompanyIdAndSaleIdOrderByIdAsc(companyId, saleId);
+    List<Installment> installments =
+        installmentRepository.findAllByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+            companyId, saleId);
+    List<UUID> installmentIds = installments.stream().map(Installment::getId).toList();
+    Map<UUID, BigDecimal> paidTotals =
+        paymentRepository.findConfirmedPaidTotalsMap(companyId, installmentIds);
+
+    List<Installment> openInstallments =
+        installments.stream()
+            .filter(
+                inst -> {
+                  BigDecimal paid = paidTotals.getOrDefault(inst.getId(), BigDecimal.ZERO);
+                  return paid.compareTo(inst.getAmount()) < 0;
+                })
+            .toList();
+
+    if (openInstallments.isEmpty()) {
+      throw new ConflictException("All installments for this sale are already paid");
+    }
+
+    List<LocalDate> newDueDates =
+        installmentCalculationService.recalculateMonthlyDueDates(
+            openInstallments.size(), request.firstDueDate(), request.paymentDay());
+
+    for (int i = 0; i < openInstallments.size(); i++) {
+      openInstallments.get(i).setDueDate(newDueDates.get(i));
+    }
+    installmentRepository.saveAll(openInstallments);
+
+    sale.setPaymentDay(request.paymentDay());
+    sale = saleRepository.save(sale);
+
+    return buildEnrichedResponse(sale, saleItems, installments, paidTotals, LocalDate.now(clock));
   }
 
   @Transactional
@@ -317,6 +370,17 @@ public class SaleService {
       quantities.merge(item.getProductId(), item.getQuantity(), Integer::sum);
     }
     return quantities;
+  }
+
+  private static Integer resolveStoredPaymentDay(CreateSaleRequest request) {
+    if (request.paymentDay() != null) {
+      return request.paymentDay();
+    }
+    if (request.installmentIntervalDays() == null && request.firstDueDate() != null) {
+      int day = request.firstDueDate().getDayOfMonth();
+      return day <= InstallmentCalculationService.MAX_PAYMENT_DAY ? day : null;
+    }
+    return null;
   }
 
   private static String trimToNull(String value) {

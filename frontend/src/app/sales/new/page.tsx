@@ -30,19 +30,20 @@ interface DraftItemRow {
   quantity: number;
 }
 
-function getTodayDateString(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+import {
+  applyPaymentDayToDateString,
+  extractDayOfMonth,
+  generateInstallmentSchedulePreview,
+  getDefaultFirstDueDate,
+  isValidPaymentDay,
+  MAX_PAYMENT_DAY,
+  MIN_PAYMENT_DAY,
+} from "@/lib/installment-schedule";
 
-function addDaysToDateString(dateStr: string, days: number): string {
-  const date = new Date(`${dateStr}T12:00:00`);
-  if (Number.isNaN(date.getTime())) return dateStr;
-  date.setDate(date.getDate() + days);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
+const PAYMENT_DAY_OPTIONS = Array.from(
+  { length: MAX_PAYMENT_DAY - MIN_PAYMENT_DAY + 1 },
+  (_, idx) => MIN_PAYMENT_DAY + idx
+);
 
 function NewSaleContent() {
   const router = useRouter();
@@ -62,8 +63,10 @@ function NewSaleContent() {
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState<DraftItemRow[]>([]);
   const [installmentCount, setInstallmentCount] = useState(1);
-  const [firstDueDate, setFirstDueDate] = useState(getTodayDateString());
-  const [installmentIntervalDays, setInstallmentIntervalDays] = useState(30);
+  const [firstDueDate, setFirstDueDate] = useState(() => getDefaultFirstDueDate());
+  const [paymentDay, setPaymentDay] = useState<number>(
+    () => extractDayOfMonth(getDefaultFirstDueDate()) ?? 15
+  );
   const [confirmOnCreate, setConfirmOnCreate] = useState(true);
 
   const [validationResults, setValidationResults] = useState<
@@ -128,22 +131,48 @@ function NewSaleContent() {
   const discountVal = Math.max(0, Number(discountAmount) || 0);
   const estimatedTotal = Math.max(0, estimatedSubtotal - discountVal);
 
-  const schedulePreview = useMemo(() => {
-    const count = Math.max(1, Math.min(120, Number(installmentCount) || 1));
-    const interval = Math.max(1, Number(installmentIntervalDays) || 30);
-    const totalCents = Math.round(estimatedTotal * 100);
-    const baseCents = Math.floor(totalCents / count);
-    const remainder = totalCents - baseCents * count;
+  const firstDueDay = extractDayOfMonth(firstDueDate);
+  const hasInvalidDueDay = firstDueDay !== null && !isValidPaymentDay(firstDueDay);
 
-    return Array.from({ length: count }).map((_, idx) => {
-      const cents = idx === 0 ? baseCents + remainder : baseCents;
-      return {
-        number: idx + 1,
-        dueDate: addDaysToDateString(firstDueDate, idx * interval),
-        amount: cents / 100,
-      };
+  const schedulePreview = useMemo(() => {
+    return generateInstallmentSchedulePreview(
+      estimatedTotal,
+      installmentCount,
+      firstDueDate,
+      paymentDay
+    );
+  }, [estimatedTotal, firstDueDate, installmentCount, paymentDay]);
+
+  const handleFirstDueDateChange = (nextDate: string) => {
+    setFirstDueDate(nextDate);
+    const day = extractDayOfMonth(nextDate);
+    if (day !== null && isValidPaymentDay(day)) {
+      setPaymentDay(day);
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next.firstDueDate;
+        delete next.paymentDay;
+        return next;
+      });
+    } else if (day !== null) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        firstDueDate: t.sales.paymentDayInvalid,
+      }));
+    }
+  };
+
+  const handlePaymentDayChange = (nextDay: number) => {
+    if (!isValidPaymentDay(nextDay)) return;
+    setPaymentDay(nextDay);
+    setFirstDueDate((prev) => applyPaymentDayToDateString(prev, nextDay));
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.firstDueDate;
+      delete next.paymentDay;
+      return next;
     });
-  }, [estimatedTotal, firstDueDate, installmentCount, installmentIntervalDays]);
+  };
 
   const addItemRow = () => {
     if (products.length === 0) return;
@@ -194,6 +223,14 @@ function NewSaleContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasInvalidDueDay || !isValidPaymentDay(paymentDay)) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        firstDueDate: t.sales.paymentDayInvalid,
+      }));
+      toast.error(t.sales.paymentDayInvalid);
+      return;
+    }
     setSubmitting(true);
     setFieldErrors({});
     try {
@@ -208,8 +245,9 @@ function NewSaleContent() {
         })),
         installmentCount: Math.max(1, Math.min(120, Number(installmentCount) || 1)),
         firstDueDate,
-        installmentIntervalDays: Math.max(1, Number(installmentIntervalDays) || 30),
+        installmentIntervalDays: null,
         confirm: confirmOnCreate,
+        paymentDay,
       });
       toast.success(t.sales.createdToast);
       router.push(`/sales/detail?id=${created.id}`);
@@ -432,24 +470,28 @@ function NewSaleContent() {
                     type="date"
                     required
                     value={firstDueDate}
-                    onChange={(e) => setFirstDueDate(e.target.value)}
+                    onChange={(e) => handleFirstDueDateChange(e.target.value)}
                     className={inputClassName}
                   />
                 </FormField>
 
                 <FormField
-                  label={t.sales.intervalDays}
-                  error={fieldErrors.installmentIntervalDays}
+                  label={t.sales.paymentDay}
+                  hint={t.sales.paymentDayHint}
+                  error={fieldErrors.paymentDay}
+                  required
                 >
-                  <input
-                    type="number"
-                    min={1}
-                    value={installmentIntervalDays}
-                    onChange={(e) =>
-                      setInstallmentIntervalDays(Math.max(1, Number(e.target.value) || 30))
-                    }
-                    className={`${inputClassName} tabular-nums`}
-                  />
+                  <select
+                    value={paymentDay}
+                    onChange={(e) => handlePaymentDayChange(Number(e.target.value))}
+                    className={inputClassName}
+                  >
+                    {PAYMENT_DAY_OPTIONS.map((day) => (
+                      <option key={day} value={day}>
+                        {t.sales.paymentDayOption} {String(day).padStart(2, "0")}
+                      </option>
+                    ))}
+                  </select>
                 </FormField>
               </div>
             </div>
@@ -499,7 +541,7 @@ function NewSaleContent() {
 
               <button
                 type="submit"
-                disabled={submitting || !customerId || items.length === 0}
+                disabled={submitting || !customerId || items.length === 0 || hasInvalidDueDay}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />
@@ -508,14 +550,19 @@ function NewSaleContent() {
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900">
-                {t.sales.schedulePreview}
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {t.sales.schedulePreview}
+                </h3>
+                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                  {schedulePreview.length} {t.sales.allInstallmentsCount}
+                </span>
+              </div>
               <p className="mt-0.5 text-[11px] text-slate-400">
                 {t.sales.previewDisclaimer}
               </p>
-              <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
-                {schedulePreview.slice(0, 24).map((inst) => (
+              <div className="mt-3 max-h-80 space-y-1.5 overflow-y-auto pr-1">
+                {schedulePreview.map((inst) => (
                   <div
                     key={inst.number}
                     className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-xs"
@@ -528,11 +575,6 @@ function NewSaleContent() {
                     </span>
                   </div>
                 ))}
-                {schedulePreview.length > 24 && (
-                  <p className="pt-1 text-center text-xs text-slate-400">
-                    +{schedulePreview.length - 24} more...
-                  </p>
-                )}
               </div>
             </div>
           </div>

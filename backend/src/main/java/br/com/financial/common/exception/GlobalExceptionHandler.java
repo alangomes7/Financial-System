@@ -90,7 +90,7 @@ public class GlobalExceptionHandler {
             ApiErrorResponse.of(
                 status.value(),
                 status.getReasonPhrase(),
-                "Uploaded file exceeds the maximum allowed size of 500 KB",
+                "Uploaded file exceeds the maximum allowed upload size",
                 request.getRequestURI()));
   }
 
