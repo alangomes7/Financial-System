@@ -1,7 +1,13 @@
 package br.com.financial.support;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import javax.imageio.ImageIO;
 
 public final class TestFileFixtures {
 
@@ -28,6 +34,33 @@ public final class TestFileFixtures {
 
   public static byte[] pdfBytes(int totalSize) {
     return padded(PDF_HEADER, totalSize, (byte) ' ');
+  }
+
+  public static byte[] transparentPngBytes(int width, int height) {
+    BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+    Graphics2D g = img.createGraphics();
+    g.setColor(new Color(16, 185, 129, 255));
+    g.fillRect(Math.max(1, width / 4), Math.max(1, height / 4), Math.max(1, width / 2), Math.max(1, height / 2));
+    g.dispose();
+    return encodePng(img);
+  }
+
+  public static byte[] opaquePngBytes(int width, int height) {
+    BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+    Graphics2D g = img.createGraphics();
+    g.setColor(new Color(30, 64, 175));
+    g.fillRect(0, 0, width, height);
+    g.dispose();
+    return encodePng(img);
+  }
+
+  private static byte[] encodePng(BufferedImage img) {
+    try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+      ImageIO.write(img, "png", baos);
+      return baos.toByteArray();
+    } catch (IOException ex) {
+      throw new IllegalStateException("Failed to encode test PNG", ex);
+    }
   }
 
   private static byte[] padded(byte[] header, int totalSize, byte fill) {

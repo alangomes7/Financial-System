@@ -9,5 +9,8 @@ public record ProductResponse(
     String name,
     Integer quantity,
     BigDecimal price,
+    boolean active,
+    Instant deletedAt,
+    boolean hasHistoricalRecords,
     Instant createdAt,
     Instant updatedAt) {}

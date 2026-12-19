@@ -31,11 +31,11 @@ public class Payment {
   @Column(name = "installment_id", nullable = false, updatable = false)
   private UUID installmentId;
 
-  @Column(name = "amount", nullable = false, updatable = false, precision = 12, scale = 2)
+  @Column(name = "amount", nullable = false, precision = 12, scale = 2)
   private BigDecimal amount;
 
   @Enumerated(EnumType.STRING)
-  @Column(name = "payment_method", nullable = false, updatable = false, length = 30)
+  @Column(name = "payment_method", nullable = false, length = 30)
   private PaymentMethod paymentMethod;
 
   @Column(name = "payment_date", nullable = false)

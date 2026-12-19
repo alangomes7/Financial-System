@@ -16,6 +16,11 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
 
   boolean existsByCompanyIdAndCpfAndIdNotAndDeletedAtIsNull(UUID companyId, String cpf, UUID id);
 
+  boolean existsByCompanyIdAndDocumentNumber(UUID companyId, String documentNumber);
+
+  boolean existsByCompanyIdAndDocumentNumberAndIdNot(
+      UUID companyId, String documentNumber, UUID id);
+
   Optional<Customer> findByIdAndCompanyIdAndDeletedAtIsNull(UUID id, UUID companyId);
 
   Optional<Customer> findByIdAndCompanyId(UUID id, UUID companyId);
@@ -24,6 +29,8 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
 
   List<Customer> findAllByCompanyIdAndDeletedAtIsNullOrderByCreatedAtDesc(UUID companyId);
 
+  List<Customer> findAllByCompanyIdOrderByCreatedAtDesc(UUID companyId);
+
   @Query(
       """
       SELECT c FROM Customer c
@@ -31,11 +38,26 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
         AND c.deletedAt IS NULL
         AND (
           LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%'))
-          OR (:digits <> '' AND c.cpf LIKE CONCAT('%', :digits, '%'))
+          OR (:digits <> '' AND (c.documentNumber LIKE CONCAT('%', :digits, '%') OR c.cpf LIKE CONCAT('%', :digits, '%')))
         )
       ORDER BY c.createdAt DESC
       """)
   List<Customer> searchActiveByCompanyId(
+      @Param("companyId") UUID companyId,
+      @Param("search") String search,
+      @Param("digits") String digits);
+
+  @Query(
+      """
+      SELECT c FROM Customer c
+      WHERE c.companyId = :companyId
+        AND (
+          LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%'))
+          OR (:digits <> '' AND (c.documentNumber LIKE CONCAT('%', :digits, '%') OR c.cpf LIKE CONCAT('%', :digits, '%')))
+        )
+      ORDER BY c.createdAt DESC
+      """)
+  List<Customer> searchAllByCompanyId(
       @Param("companyId") UUID companyId,
       @Param("search") String search,
       @Param("digits") String digits);

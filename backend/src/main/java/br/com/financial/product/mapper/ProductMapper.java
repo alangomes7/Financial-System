@@ -8,11 +8,18 @@ import org.springframework.stereotype.Component;
 public class ProductMapper {
 
   public ProductResponse toResponse(Product product) {
+    return toResponse(product, false);
+  }
+
+  public ProductResponse toResponse(Product product, boolean hasHistoricalRecords) {
     return new ProductResponse(
         product.getId(),
         product.getName(),
         product.getQuantity(),
         product.getPrice(),
+        product.getDeletedAt() == null,
+        product.getDeletedAt(),
+        hasHistoricalRecords,
         product.getCreatedAt(),
         product.getUpdatedAt());
   }

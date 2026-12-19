@@ -3,6 +3,8 @@ package br.com.financial.customer.entity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
@@ -27,8 +29,15 @@ public class Customer {
   @Column(name = "company_id", nullable = false, updatable = false)
   private UUID companyId;
 
-  @Column(name = "cpf", nullable = false, length = 11)
+  @Column(name = "cpf", nullable = false, length = 14)
   private String cpf;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "customer_type", nullable = false, length = 20)
+  private CustomerType customerType = CustomerType.INDIVIDUAL;
+
+  @Column(name = "document_number", nullable = false, length = 14)
+  private String documentNumber;
 
   @Column(name = "name", nullable = false, length = 150)
   private String name;

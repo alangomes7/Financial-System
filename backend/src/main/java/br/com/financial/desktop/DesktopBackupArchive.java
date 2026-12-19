@@ -15,11 +15,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.ObjectMapper;
@@ -33,10 +36,22 @@ public final class DesktopBackupArchive {
 
   public static final String PRODUCT_NAME = "Financial System";
   public static final String DB_ENTRY_NAME = "financial.db";
+  public static final String ENCRYPTED_DB_ENTRY_NAME = "financial.db.enc";
   public static final String MANIFEST_ENTRY_NAME = "manifest.json";
+  public static final String FILES_PREFIX = "files/";
+  public static final int FORMAT_VERSION = 2;
 
   private static final List<String> TRACKED_TABLES =
-      List.of("companies", "customers", "products", "sales", "installments", "payments");
+      List.of(
+          "companies",
+          "customers",
+          "products",
+          "sales",
+          "sale_items",
+          "reservations",
+          "reservation_items",
+          "installments",
+          "payments");
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
@@ -85,11 +100,23 @@ public final class DesktopBackupArchive {
   public static BackupManifest createBackupZip(
       Connection conn, Path targetZipPath, String appVersion, String schemaVersion)
       throws SQLException, IOException {
+    return createBackupZip(conn, targetZipPath, appVersion, schemaVersion, null, null);
+  }
+
+  public static BackupManifest createBackupZip(
+      Connection conn,
+      Path targetZipPath,
+      String appVersion,
+      String schemaVersion,
+      Path storageDir,
+      char[] encryptionPassword)
+      throws SQLException, IOException {
     Path parent = targetZipPath.toAbsolutePath().normalize().getParent();
     if (parent != null) {
       Files.createDirectories(parent);
     }
 
+    boolean encrypted = encryptionPassword != null && encryptionPassword.length > 0;
     Path tempDir = Files.createTempDirectory("financial-backup-");
     Path snapshotDb = tempDir.resolve(DB_ENTRY_NAME);
     Path tempZip =
@@ -111,6 +138,19 @@ public final class DesktopBackupArchive {
 
       String sha256 = sha256Hex(snapshotDb);
       Map<String, Long> tableCounts = readTableCounts(conn);
+      int attachmentCount = 0;
+
+      List<Path> storageFiles = List.of();
+      Path normalizedStorageDir = null;
+      if (storageDir != null && Files.isDirectory(storageDir)) {
+        normalizedStorageDir = storageDir.toAbsolutePath().normalize();
+        try (Stream<Path> walk = Files.walk(normalizedStorageDir)) {
+          storageFiles =
+              walk.filter(p -> Files.isRegularFile(p) && !Files.isSymbolicLink(p)).toList();
+        }
+        attachmentCount = storageFiles.size();
+      }
+
       BackupManifest manifest =
           new BackupManifest(
               PRODUCT_NAME,
@@ -118,7 +158,10 @@ public final class DesktopBackupArchive {
               schemaVersion,
               Instant.now(),
               sha256,
-              tableCounts);
+              tableCounts,
+              FORMAT_VERSION,
+              encrypted,
+              attachmentCount);
 
       byte[] manifestBytes = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(manifest);
 
@@ -128,9 +171,29 @@ public final class DesktopBackupArchive {
         zos.write(manifestBytes);
         zos.closeEntry();
 
-        zos.putNextEntry(new ZipEntry(DB_ENTRY_NAME));
-        Files.copy(snapshotDb, zos);
-        zos.closeEntry();
+        if (encrypted) {
+          byte[] encryptedDb =
+              BackupCrypto.encrypt(Files.readAllBytes(snapshotDb), encryptionPassword);
+          zos.putNextEntry(new ZipEntry(ENCRYPTED_DB_ENTRY_NAME));
+          zos.write(encryptedDb);
+          zos.closeEntry();
+        } else {
+          zos.putNextEntry(new ZipEntry(DB_ENTRY_NAME));
+          Files.copy(snapshotDb, zos);
+          zos.closeEntry();
+        }
+
+        if (normalizedStorageDir != null) {
+          for (Path file : storageFiles) {
+            String rel = normalizedStorageDir.relativize(file).toString().replace("\\", "/");
+            if (rel.isEmpty() || rel.contains("..") || rel.startsWith("/")) {
+              continue;
+            }
+            zos.putNextEntry(new ZipEntry(FILES_PREFIX + rel));
+            Files.copy(file, zos);
+            zos.closeEntry();
+          }
+        }
       }
 
       Files.move(tempZip, targetZipPath, StandardCopyOption.REPLACE_EXISTING);
@@ -140,6 +203,46 @@ public final class DesktopBackupArchive {
       Files.deleteIfExists(snapshotDb);
       Files.deleteIfExists(tempDir);
     }
+  }
+
+  public static int extractStorageFilesSafely(ZipFile zip, Path targetStorageDir)
+      throws IOException {
+    if (targetStorageDir == null) {
+      return 0;
+    }
+    Path normalizedRoot = targetStorageDir.toAbsolutePath().normalize();
+    int extracted = 0;
+    Enumeration<? extends ZipEntry> entries = zip.entries();
+    while (entries.hasMoreElements()) {
+      ZipEntry entry = entries.nextElement();
+      if (entry.isDirectory()) {
+        continue;
+      }
+      String name = entry.getName().replace("\\", "/");
+      if (!name.startsWith(FILES_PREFIX)) {
+        continue;
+      }
+      String relative = name.substring(FILES_PREFIX.length());
+      if (relative.isEmpty()
+          || relative.startsWith("/")
+          || relative.contains("..")
+          || relative.contains(":")) {
+        throw new IllegalArgumentException("Unsafe archive entry path rejected: " + name);
+      }
+      Path destination = normalizedRoot.resolve(relative).normalize();
+      if (!destination.startsWith(normalizedRoot)) {
+        throw new IllegalArgumentException("Archive entry escapes storage directory: " + name);
+      }
+      Path parent = destination.getParent();
+      if (parent != null) {
+        Files.createDirectories(parent);
+      }
+      try (InputStream in = zip.getInputStream(entry)) {
+        Files.copy(in, destination, StandardCopyOption.REPLACE_EXISTING);
+      }
+      extracted++;
+    }
+    return extracted;
   }
 
   public static Map<String, Long> readTableCounts(Connection conn) {

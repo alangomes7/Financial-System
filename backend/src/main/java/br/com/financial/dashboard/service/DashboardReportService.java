@@ -21,8 +21,12 @@ import br.com.financial.payment.entity.Payment;
 import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.payment.mapper.PaymentMapper;
 import br.com.financial.payment.repository.PaymentRepository;
+import br.com.financial.payment.service.PaymentSequenceCalculator;
+import br.com.financial.payment.service.PaymentSequenceCalculator.PaymentPosition;
 import br.com.financial.product.entity.Product;
 import br.com.financial.product.repository.ProductRepository;
+import br.com.financial.reconciliation.dto.CustomerReconciliationSummaryResponse;
+import br.com.financial.reconciliation.service.PaymentReconciliationService;
 import br.com.financial.sale.dto.SaleResponse;
 import br.com.financial.sale.entity.Sale;
 import br.com.financial.sale.entity.SaleStatus;
@@ -62,6 +66,7 @@ public class DashboardReportService {
   private final FinancialStatusService financialStatusService;
   private final SaleService saleService;
   private final PaymentMapper paymentMapper;
+  private final PaymentReconciliationService paymentReconciliationService;
   private final TenantAccessGuard tenantAccessGuard;
   private final Clock clock;
 
@@ -141,10 +146,15 @@ public class DashboardReportService {
       return List.of();
     }
 
-    Map<UUID, UUID> customerIdBySaleId =
-        confirmedSales.stream().collect(Collectors.toMap(Sale::getId, Sale::getCustomerId));
+    Map<UUID, Sale> salesBySaleId =
+        confirmedSales.stream().collect(Collectors.toMap(Sale::getId, s -> s));
     ConfirmedInstallmentContext context =
-        loadConfirmedInstallments(companyId, customerIdBySaleId.keySet().stream().toList());
+        loadConfirmedInstallments(companyId, salesBySaleId.keySet().stream().toList());
+    Map<UUID, Integer> totalInstallmentsBySaleId =
+        context.installments().stream()
+            .collect(
+                Collectors.groupingBy(
+                    Installment::getSaleId, Collectors.summingInt(ignored -> 1)));
 
     if (context.installments().isEmpty()) {
       return List.of();
@@ -168,7 +178,7 @@ public class DashboardReportService {
 
     Set<UUID> customerIds =
         overdueInstallments.stream()
-            .map(i -> customerIdBySaleId.get(i.getSaleId()))
+            .map(i -> salesBySaleId.get(i.getSaleId()).getCustomerId())
             .collect(Collectors.toSet());
     Map<UUID, String> customerNamesById =
         customerRepository.findAllByIdInAndCompanyId(customerIds, companyId).stream()
@@ -181,14 +191,17 @@ public class DashboardReportService {
         .map(
             installment -> {
               InstallmentFinancialSummary summary = summariesById.get(installment.getId());
-              UUID customerId = customerIdBySaleId.get(installment.getSaleId());
+              Sale sale = salesBySaleId.get(installment.getSaleId());
+              UUID customerId = sale.getCustomerId();
               long daysOverdue = ChronoUnit.DAYS.between(installment.getDueDate(), today);
               return new OverdueInstallmentResponse(
                   installment.getId(),
                   installment.getSaleId(),
+                  sale.getSaleNumber(),
                   customerId,
                   customerNamesById.getOrDefault(customerId, ""),
                   installment.getInstallmentNumber(),
+                  totalInstallmentsBySaleId.get(installment.getSaleId()),
                   installment.getDueDate(),
                   daysOverdue,
                   installment.getAmount().setScale(2, RoundingMode.UNNECESSARY),
@@ -327,15 +340,67 @@ public class DashboardReportService {
       }
     }
 
-    List<PaymentResponse> payments =
+    Map<UUID, InstallmentResponse> installmentsById = new HashMap<>();
+    for (SaleResponse sale : sales) {
+      for (InstallmentResponse installment : sale.installments()) {
+        installmentsById.put(installment.id(), installment);
+      }
+    }
+
+    List<Payment> rawPayments =
         allInstallmentIds.isEmpty()
             ? List.of()
             : paymentRepository
                 .findAllByCompanyIdAndInstallmentIdInOrderByPaymentDateDescCreatedAtDesc(
-                    companyId, allInstallmentIds)
+                    companyId, allInstallmentIds);
+
+    Map<UUID, List<Installment>> installmentsBySaleId =
+        sales.isEmpty()
+            ? Map.of()
+            : installmentRepository
+                .findAllByCompanyIdAndSaleIdInOrderBySaleIdAscInstallmentNumberAsc(
+                    companyId, sales.stream().map(SaleResponse::id).collect(Collectors.toSet()))
                 .stream()
-                .map(paymentMapper::toResponse)
-                .toList();
+                .collect(Collectors.groupingBy(Installment::getSaleId));
+
+    Map<UUID, List<Payment>> paymentsBySaleId = new HashMap<>();
+    for (Payment p : rawPayments) {
+      InstallmentResponse inst = installmentsById.get(p.getInstallmentId());
+      if (inst != null) {
+        paymentsBySaleId.computeIfAbsent(inst.saleId(), ignored -> new ArrayList<>()).add(p);
+      }
+    }
+
+    Map<UUID, PaymentPosition> positionsByPaymentId = new HashMap<>();
+    for (SaleResponse sale : sales) {
+      positionsByPaymentId.putAll(
+          PaymentSequenceCalculator.computeForSale(
+              installmentsBySaleId.getOrDefault(sale.id(), List.of()),
+              paymentsBySaleId.getOrDefault(sale.id(), List.of())));
+    }
+
+    List<PaymentResponse> payments =
+        rawPayments.stream()
+            .map(
+                p -> {
+                  InstallmentResponse inst = installmentsById.get(p.getInstallmentId());
+                  if (inst == null) {
+                    return paymentMapper.toResponse(p);
+                  }
+                  PaymentPosition pos = positionsByPaymentId.get(p.getId());
+                  return paymentMapper.toResponse(
+                      p,
+                      inst.saleId(),
+                      inst.saleNumber(),
+                      inst.installmentNumber(),
+                      inst.totalInstallments(),
+                      pos != null ? pos.paymentNumber() : null,
+                      pos != null ? pos.expectedPayments() : null);
+                })
+            .toList();
+
+    CustomerReconciliationSummaryResponse reconciliation =
+        paymentReconciliationService.buildCustomerSummary(companyId, customer.getId());
 
     return new CustomerFinancialHistoryResponse(
         customer.getId(),
@@ -344,13 +409,18 @@ public class DashboardReportService {
         customer.getDeletedAt() != null,
         confirmedSalesCount,
         cancelledSalesCount,
-        totalSalesAmount.setScale(2, RoundingMode.UNNECESSARY),
-        totalPaidAmount.setScale(2, RoundingMode.UNNECESSARY),
-        totalOutstandingBalance.setScale(2, RoundingMode.UNNECESSARY),
+        totalSalesAmount.setScale(2, RoundingMode.HALF_UP),
+        totalPaidAmount.setScale(2, RoundingMode.HALF_UP),
+        totalOutstandingBalance.setScale(2, RoundingMode.HALF_UP),
         overdueInstallmentsCount,
-        overdueAmount.setScale(2, RoundingMode.UNNECESSARY),
+        overdueAmount.setScale(2, RoundingMode.HALF_UP),
         sales,
-        payments);
+        payments,
+        reconciliation.totalAvailableCredits(),
+        reconciliation.totalOutstandingDebits(),
+        reconciliation.credits(),
+        reconciliation.debits(),
+        reconciliation.adjustments());
   }
 
   @Transactional(readOnly = true)

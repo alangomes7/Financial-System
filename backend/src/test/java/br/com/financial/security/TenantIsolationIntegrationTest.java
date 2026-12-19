@@ -2,6 +2,7 @@ package br.com.financial.security;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -10,6 +11,7 @@ import br.com.financial.auth.dto.LoginRequest;
 import br.com.financial.auth.dto.RefreshTokenRequest;
 import br.com.financial.company.dto.CompanyResponse;
 import br.com.financial.company.dto.CreateCompanyRequest;
+import br.com.financial.company.dto.UpdateCompanyRequest;
 import br.com.financial.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -103,6 +105,66 @@ class TenantIsolationIntegrationTest extends AbstractIntegrationTest {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.id").value(companyA.id().toString()));
+
+    // Company A cannot modify Company B via admin endpoints
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}", companyB.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateCompanyRequest(
+                            "52998224725",
+                            "Tampered Beta",
+                            "tampered@company.com",
+                            null,
+                            null))))
+        .andExpect(status().isForbidden());
+
+    // System Admin cannot call PUT /api/company/me
+    mockMvc
+        .perform(
+            put("/api/company/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateCompanyRequest(
+                            "11222333000181",
+                            "Admin As Company",
+                            "admin@company.com",
+                            null,
+                            null))))
+        .andExpect(status().isForbidden());
+
+    // Spoofed X-Company-Id / companyId on PUT /api/company/me only updates Company A
+    mockMvc
+        .perform(
+            put("/api/company/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
+                .header("X-Company-Id", companyB.id().toString())
+                .param("companyId", companyB.id().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateCompanyRequest(
+                            "11222333000181",
+                            "Company Alpha Updated",
+                            "alpha@company.com",
+                            "+5511999991111",
+                            null))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(companyA.id().toString()))
+        .andExpect(jsonPath("$.name").value("Company Alpha Updated"));
+
+    mockMvc
+        .perform(
+            get("/api/company/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyBTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(companyB.id().toString()))
+        .andExpect(jsonPath("$.name").value("Company Beta"));
   }
 
   private AuthTokenResponse login(String endpoint, String email, String password) throws Exception {

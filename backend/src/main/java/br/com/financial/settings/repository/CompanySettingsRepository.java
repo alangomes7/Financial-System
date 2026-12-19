@@ -5,10 +5,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 public interface CompanySettingsRepository extends JpaRepository<CompanySettings, UUID> {
 
   Optional<CompanySettings> findByCompanyId(UUID companyId);
 
-  List<CompanySettings> findAllByAutomaticRemindersEnabledTrue();
+  @Query("select cs.logoStorageKey from CompanySettings cs where cs.logoStorageKey is not null")
+  List<String> findAllLogoStorageKeys();
 }

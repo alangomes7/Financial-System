@@ -7,6 +7,7 @@ import { desktopSetupApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { isDesktopMode } from "@/lib/desktop-runtime";
+import { isValidCtfNumber, onlyDigits } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
 import { AddressFields } from "@/components/ui/AddressFields";
@@ -46,7 +47,9 @@ export default function FirstRunSetupPage() {
 
   const [checking, setChecking] = useState(true);
   const [name, setName] = useState("");
-  const [taxIdentifier, setTaxIdentifier] = useState("");
+  const [cnpj, setCnpj] = useState("");
+  const [cpf, setCpf] = useState("");
+  const [ctfNumber, setCtfNumber] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState<AddressDto>({});
@@ -102,11 +105,28 @@ export default function FirstRunSetupPage() {
       return;
     }
 
+    const cnpjDigits = onlyDigits(cnpj);
+    const cpfDigits = onlyDigits(cpf);
+    const trimmedCtf = ctfNumber.trim();
+    if (!cnpjDigits && !cpfDigits) {
+      setErrorMsg(t.settings.atLeastOneTaxIdRequired);
+      setFieldErrors({ cnpj: t.settings.atLeastOneTaxIdRequired });
+      return;
+    }
+    if (trimmedCtf && !isValidCtfNumber(trimmedCtf)) {
+      setErrorMsg(t.settings.ctfInvalid);
+      setFieldErrors({ ctfNumber: t.settings.ctfInvalid });
+      return;
+    }
+
     setSubmitting(true);
     try {
       const tokens = await desktopSetupApi.initialize({
         name: name.trim(),
-        taxIdentifier: taxIdentifier.replace(/\D/g, ""),
+        taxIdentifier: cnpjDigits || cpfDigits,
+        cnpj: cnpjDigits || null,
+        cpf: cpfDigits || null,
+        ctfNumber: trimmedCtf || null,
         email: email.trim(),
         phone: phone.trim() || null,
         address: cleanAddress(address),
@@ -180,6 +200,10 @@ export default function FirstRunSetupPage() {
                 {t.desktop.setupCompanySection}
               </h2>
 
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                {t.settings.identificationHint}
+              </div>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField label={t.settings.companyName} required error={fieldErrors.name}>
                   <input
@@ -193,17 +217,41 @@ export default function FirstRunSetupPage() {
                 </FormField>
 
                 <FormField
-                  label={t.settings.taxIdentifier}
-                  required
-                  error={fieldErrors.taxIdentifier}
+                  label={t.settings.ctfNumber}
+                  hint={t.settings.ctfHint}
+                  error={fieldErrors.ctfNumber}
                 >
                   <input
                     type="text"
-                    required
+                    maxLength={30}
+                    placeholder={t.settings.ctfPlaceholder}
+                    value={ctfNumber}
+                    onChange={(e) => setCtfNumber(e.target.value)}
+                    className={inputClassName}
+                  />
+                </FormField>
+
+                <FormField
+                  label={t.settings.cnpj}
+                  error={fieldErrors.cnpj || fieldErrors.taxIdentifier}
+                >
+                  <input
+                    type="text"
                     maxLength={18}
                     placeholder="00.000.000/0000-00"
-                    value={taxIdentifier}
-                    onChange={(e) => setTaxIdentifier(e.target.value)}
+                    value={cnpj}
+                    onChange={(e) => setCnpj(e.target.value)}
+                    className={inputClassName}
+                  />
+                </FormField>
+
+                <FormField label={t.settings.cpf} error={fieldErrors.cpf}>
+                  <input
+                    type="text"
+                    maxLength={14}
+                    placeholder="000.000.000-00"
+                    value={cpf}
+                    onChange={(e) => setCpf(e.target.value)}
                     className={inputClassName}
                   />
                 </FormField>

@@ -1,5 +1,6 @@
 package br.com.financial.sale.controller;
 
+import br.com.financial.sale.dto.CancelSaleRequest;
 import br.com.financial.sale.dto.CreateSaleRequest;
 import br.com.financial.sale.dto.SaleResponse;
 import br.com.financial.sale.dto.UpdateInstallmentScheduleRequest;
@@ -43,8 +44,9 @@ public class SaleController {
   @GetMapping
   public ResponseEntity<List<SaleResponse>> listSales(
       @RequestParam(required = false) UUID customerId,
-      @RequestParam(required = false) SaleStatus status) {
-    return ResponseEntity.ok(saleService.listSales(customerId, status));
+      @RequestParam(required = false) SaleStatus status,
+      @RequestParam(defaultValue = "false") boolean includeCancelled) {
+    return ResponseEntity.ok(saleService.listSales(customerId, status, includeCancelled));
   }
 
   @GetMapping("/summary-pdf")
@@ -72,8 +74,9 @@ public class SaleController {
   }
 
   @PostMapping("/{id}/cancel")
-  public ResponseEntity<SaleResponse> cancelSale(@PathVariable UUID id) {
-    return ResponseEntity.ok(saleService.cancelSale(id));
+  public ResponseEntity<SaleResponse> cancelSale(
+      @PathVariable UUID id, @RequestBody(required = false) CancelSaleRequest request) {
+    return ResponseEntity.ok(saleService.cancelSale(id, request));
   }
 
   @PutMapping("/{id}/installment-schedule")

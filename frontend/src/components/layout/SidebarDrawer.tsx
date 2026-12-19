@@ -18,6 +18,8 @@ import {
 } from "@/lib/navigation";
 import { useLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
+import { formatCompanyPdfIdentificationLine } from "@/lib/format";
+import { isValidHexColor } from "@/lib/file-validation";
 import { NavIcon } from "./NavIcon";
 
 interface SidebarDrawerProps {
@@ -39,7 +41,7 @@ export function SidebarDrawer({
   const searchParams = useSearchParams();
   const searchStr = searchParams.toString();
   const { t } = useLocale();
-  const { session, company, logout } = useAuth();
+  const { session, company, companySettings, companyLogoUrl, logout } = useAuth();
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [flyoutId, setFlyoutId] = useState<string | null>(null);
@@ -304,6 +306,16 @@ export function SidebarDrawer({
       : company?.name || t.enums.accountType.COMPANY_ACCOUNT;
 
   const identityEmail = session?.email || "";
+  const identitySubtitle =
+    session?.accountType === "COMPANY_ACCOUNT"
+      ? formatCompanyPdfIdentificationLine(company) || identityEmail
+      : identityEmail;
+  const brandColor =
+    session?.accountType === "COMPANY_ACCOUNT" &&
+    companySettings?.brandPrimaryColor &&
+    isValidHexColor(companySettings.brandPrimaryColor)
+      ? companySettings.brandPrimaryColor
+      : null;
 
   return (
     <>
@@ -360,10 +372,40 @@ export function SidebarDrawer({
         <div className="shrink-0 border-t border-slate-200 p-3">
           {!collapsed ? (
             <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2.5">
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-slate-900">{identityTitle}</p>
-                <p className="truncate text-[11px] text-slate-500">{identityEmail}</p>
-              </div>
+              {session?.accountType === "COMPANY_ACCOUNT" ? (
+                <Link
+                  href="/company-profile"
+                  title={t.nav.companyProfile}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg transition hover:opacity-85"
+                >
+                  {companyLogoUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={companyLogoUrl}
+                      alt={company?.name || "Logo"}
+                      className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                    />
+                  ) : (
+                    <div
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-[11px] font-bold text-white"
+                      style={brandColor ? { backgroundColor: brandColor } : undefined}
+                    >
+                      {(company?.name || "FC").slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-slate-900">
+                      {identityTitle}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500">{identitySubtitle}</p>
+                  </div>
+                </Link>
+              ) : (
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-slate-900">{identityTitle}</p>
+                  <p className="truncate text-[11px] text-slate-500">{identityEmail}</p>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={logout}
@@ -435,10 +477,38 @@ export function SidebarDrawer({
           <div className="flex-1 overflow-y-auto">{renderDrawerItems(false)}</div>
 
           <div className="shrink-0 border-t border-slate-200 p-3">
-            <div className="mb-2 rounded-xl bg-slate-50 px-3 py-2.5">
-              <p className="truncate text-xs font-semibold text-slate-900">{identityTitle}</p>
-              <p className="truncate text-[11px] text-slate-500">{identityEmail}</p>
-            </div>
+            {session?.accountType === "COMPANY_ACCOUNT" ? (
+              <Link
+                href="/company-profile"
+                onClick={onCloseMobile}
+                className="mb-2 flex items-center gap-2.5 rounded-xl bg-slate-50 px-3 py-2.5 transition hover:bg-indigo-50/60"
+              >
+                {companyLogoUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={companyLogoUrl}
+                    alt={company?.name || "Logo"}
+                    className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                  />
+                ) : (
+                  <div
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-[11px] font-bold text-white"
+                    style={brandColor ? { backgroundColor: brandColor } : undefined}
+                  >
+                    {(company?.name || "FC").slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-slate-900">{identityTitle}</p>
+                  <p className="truncate text-[11px] text-slate-500">{identitySubtitle}</p>
+                </div>
+              </Link>
+            ) : (
+              <div className="mb-2 rounded-xl bg-slate-50 px-3 py-2.5">
+                <p className="truncate text-xs font-semibold text-slate-900">{identityTitle}</p>
+                <p className="truncate text-[11px] text-slate-500">{identityEmail}</p>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => {

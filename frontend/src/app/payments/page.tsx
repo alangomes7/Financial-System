@@ -1,21 +1,37 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CreditCard, RotateCcw, XCircle } from "lucide-react";
+import { CreditCard, Edit3, RotateCcw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { FormField, inputClassName } from "@/components/ui/FormField";
-import { paymentsApi } from "@/lib/api";
+import { installmentsApi, paymentsApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { formatCurrency, formatDateTime } from "@/lib/format";
+import {
+  formatCurrency,
+  formatDateTime,
+  formatReservationInstallmentLabel,
+  formatReservationPaymentLabel,
+  formatSaleInstallmentLabel,
+  formatSalePaymentLabel,
+  toIsoInstantFromLocalInput,
+  toLocalDateTimeInputValue,
+} from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
-import type { PaymentMethod, PaymentResponse, PaymentStatus } from "@/types/api";
+import type {
+  PaymentMethod,
+  PaymentResponse,
+  PaymentStatus,
+  ReservationPaymentResponse,
+} from "@/types/api";
 
 const STATUS_OPTIONS: Array<PaymentStatus | ""> = ["", "CONFIRMED", "CANCELLED", "REFUNDED"];
 const METHOD_OPTIONS: Array<PaymentMethod | ""> = [
@@ -27,6 +43,42 @@ const METHOD_OPTIONS: Array<PaymentMethod | ""> = [
   "BANK_TRANSFER",
   "OTHER",
 ];
+const EDITABLE_METHODS: PaymentMethod[] = [
+  "PIX",
+  "CASH",
+  "CREDIT_CARD",
+  "DEBIT_CARD",
+  "BANK_TRANSFER",
+  "OTHER",
+];
+
+type PaymentSource = "ALL" | "SALE" | "RESERVATION";
+
+type UnifiedPaymentRow =
+  | {
+      source: "SALE";
+      id: string;
+      amount: number;
+      paymentMethod: PaymentMethod;
+      paymentDate: string;
+      status: PaymentStatus;
+      transactionReference: string | null;
+      notes: string | null;
+      createdAt: string;
+      raw: PaymentResponse;
+    }
+  | {
+      source: "RESERVATION";
+      id: string;
+      amount: number;
+      paymentMethod: PaymentMethod;
+      paymentDate: string;
+      status: PaymentStatus;
+      transactionReference: string | null;
+      notes: string | null;
+      createdAt: string;
+      raw: ReservationPaymentResponse;
+    };
 
 function PaymentsContent() {
   const router = useRouter();
@@ -36,61 +88,133 @@ function PaymentsContent() {
 
   const statusParam = (searchParams.get("status") as PaymentStatus | null) || "";
   const methodParam = (searchParams.get("paymentMethod") as PaymentMethod | null) || "";
+  const sourceParam = ((searchParams.get("source") as PaymentSource | null) || "ALL") as PaymentSource;
 
-  const [payments, setPayments] = useState<PaymentResponse[]>([]);
+  const [payments, setPayments] = useState<UnifiedPaymentRow[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [actionTarget, setActionTarget] = useState<{
-    payment: PaymentResponse;
-    type: "cancel" | "refund";
-  } | null>(null);
+  const [refundTarget, setRefundTarget] = useState<UnifiedPaymentRow | null>(null);
   const [actionNotes, setActionNotes] = useState("");
   const [acting, setActing] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<UnifiedPaymentRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [correctTarget, setCorrectTarget] = useState<UnifiedPaymentRow | null>(null);
+  const [corrMaxPayable, setCorrMaxPayable] = useState<number | null>(null);
+  const [corrAmount, setCorrAmount] = useState("");
+  const [corrMethod, setCorrMethod] = useState<PaymentMethod>("PIX");
+  const [corrDate, setCorrDate] = useState("");
+  const [corrRef, setCorrRef] = useState("");
+  const [corrNotes, setCorrNotes] = useState("");
+  const [savingCorrection, setSavingCorrection] = useState(false);
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await paymentsApi.list({
-        status: statusParam || undefined,
-        paymentMethod: methodParam || undefined,
-      });
-      setPayments(res);
+      const [saleRes, resRes] = await Promise.all([
+        sourceParam === "RESERVATION"
+          ? Promise.resolve<PaymentResponse[]>([])
+          : paymentsApi.list({
+              status: statusParam || undefined,
+              paymentMethod: methodParam || undefined,
+            }),
+        sourceParam === "SALE"
+          ? Promise.resolve<ReservationPaymentResponse[]>([])
+          : reservationsApi.listPayments({
+              status: statusParam || undefined,
+              paymentMethod: methodParam || undefined,
+            }),
+      ]);
+      const combined: UnifiedPaymentRow[] = [
+        ...saleRes.map((p) => ({
+          source: "SALE" as const,
+          id: p.id,
+          amount: p.amount,
+          paymentMethod: p.paymentMethod,
+          paymentDate: p.paymentDate,
+          status: p.status,
+          transactionReference: p.transactionReference,
+          notes: p.notes,
+          createdAt: p.createdAt,
+          raw: p,
+        })),
+        ...resRes.map((p) => ({
+          source: "RESERVATION" as const,
+          id: p.id,
+          amount: p.amount,
+          paymentMethod: p.paymentMethod,
+          paymentDate: p.paymentDate,
+          status: p.status,
+          transactionReference: p.transactionReference,
+          notes: p.notes,
+          createdAt: p.createdAt,
+          raw: p,
+        })),
+      ].sort(
+        (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
+      );
+      setPayments(combined);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {
       setLoading(false);
     }
-  }, [methodParam, statusParam, toast, t.common.unexpectedError]);
+  }, [methodParam, sourceParam, statusParam, toast, t.common.unexpectedError]);
 
   useEffect(() => {
     void loadPayments();
   }, [loadPayments]);
 
-  const updateFilter = (nextStatus: string, nextMethod: string) => {
+  const updateFilter = (nextStatus: string, nextMethod: string, nextSource: PaymentSource = sourceParam) => {
     const qs = new URLSearchParams();
     if (nextStatus) qs.set("status", nextStatus);
     if (nextMethod) qs.set("paymentMethod", nextMethod);
+    if (nextSource && nextSource !== "ALL") qs.set("source", nextSource);
     const str = qs.toString();
     router.replace(str ? `/payments?${str}` : "/payments");
   };
 
-  const handleAction = async (e: React.FormEvent) => {
+  const openCorrectionModal = async (p: UnifiedPaymentRow) => {
+    setCorrectTarget(p);
+    setCorrMaxPayable(null);
+    setCorrAmount(Number(p.amount).toFixed(2));
+    setCorrMethod(p.paymentMethod);
+    setCorrDate(toLocalDateTimeInputValue(p.paymentDate));
+    setCorrRef(p.transactionReference || "");
+    setCorrNotes(p.notes || "");
+    try {
+      if (p.source === "SALE") {
+        const inst = await installmentsApi.get(p.raw.installmentId);
+        setCorrMaxPayable(Number(inst.outstandingBalance) + Number(p.amount));
+      } else {
+        const res = await reservationsApi.getById(p.raw.reservationId);
+        const inst = p.raw.reservationInstallmentId
+          ? (res.installments || []).find((i) => i.id === p.raw.reservationInstallmentId)
+          : undefined;
+        setCorrMaxPayable(
+          (inst ? Number(inst.outstandingBalance) : Number(res.outstandingBalance)) +
+            Number(p.amount)
+        );
+      }
+    } catch {
+      setCorrMaxPayable(null);
+    }
+  };
+
+  const handleRefundAction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actionTarget) return;
+    if (!refundTarget) return;
     setActing(true);
     try {
-      if (actionTarget.type === "cancel") {
-        await paymentsApi.cancel(actionTarget.payment.id, {
-          notes: actionNotes.trim() || null,
-        });
-        toast.success(t.payments.paymentCancelledToast);
+      const payload = { notes: actionNotes.trim() || null };
+      if (refundTarget.source === "SALE") {
+        await paymentsApi.refund(refundTarget.id, payload);
       } else {
-        await paymentsApi.refund(actionTarget.payment.id, {
-          notes: actionNotes.trim() || null,
-        });
-        toast.success(t.payments.paymentRefundedToast);
+        await reservationsApi.refundPayment(refundTarget.raw.reservationId, refundTarget.id, payload);
       }
-      setActionTarget(null);
+      toast.success(t.payments.paymentRefundedToast);
+      setRefundTarget(null);
       setActionNotes("");
       await loadPayments();
     } catch (err) {
@@ -100,31 +224,176 @@ function PaymentsContent() {
     }
   };
 
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      if (deleteTarget.source === "SALE") {
+        await paymentsApi.delete(deleteTarget.id);
+      } else {
+        await reservationsApi.deletePayment(deleteTarget.raw.reservationId, deleteTarget.id);
+      }
+      toast.success(t.payments.paymentDeletedToast);
+      setDeleteTarget(null);
+      await loadPayments();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteAndReregister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!correctTarget) return;
+    const parsedAmount = Number(corrAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      toast.error(t.common.unexpectedError);
+      return;
+    }
+    setSavingCorrection(true);
+    try {
+      if (correctTarget.source === "SALE") {
+        await paymentsApi.delete(correctTarget.id);
+        await paymentsApi.register(correctTarget.raw.installmentId, {
+          amount: Number(parsedAmount.toFixed(2)),
+          paymentMethod: corrMethod,
+          paymentDate: toIsoInstantFromLocalInput(corrDate),
+          transactionReference: corrRef.trim() || null,
+          notes: corrNotes.trim() || null,
+        });
+      } else {
+        await reservationsApi.deletePayment(
+          correctTarget.raw.reservationId,
+          correctTarget.id
+        );
+        await reservationsApi.recordPayment(correctTarget.raw.reservationId, {
+          reservationInstallmentId: correctTarget.raw.reservationInstallmentId || null,
+          amount: Number(parsedAmount.toFixed(2)),
+          paymentMethod: corrMethod,
+          paymentDate: toIsoInstantFromLocalInput(corrDate),
+          transactionReference: corrRef.trim() || null,
+          notes: corrNotes.trim() || null,
+        });
+      }
+      toast.success(t.payments.paymentCorrectedToast);
+      setCorrectTarget(null);
+      await loadPayments();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      await loadPayments();
+    } finally {
+      setSavingCorrection(false);
+    }
+  };
+
+  const formatPaymentRowLabel = (row: UnifiedPaymentRow) => {
+    if (row.source === "SALE") {
+      return formatSalePaymentLabel(
+        {
+          saleNumber: row.raw.saleNumber,
+          saleId: row.raw.saleId,
+          paymentNumber: row.raw.paymentNumber,
+          expectedPayments: row.raw.expectedPayments,
+        },
+        locale
+      );
+    }
+    return formatReservationPaymentLabel(
+      {
+        reservationNumber: row.raw.reservationNumber,
+        reservationId: row.raw.reservationId,
+        paymentNumber: row.raw.paymentNumber,
+        expectedPayments: row.raw.expectedPayments,
+      },
+      locale
+    );
+  };
+
+  const formatInstallmentRowLabel = (row: UnifiedPaymentRow) => {
+    if (row.source === "SALE") {
+      return row.raw.installmentNumber != null || row.raw.saleId
+        ? formatSaleInstallmentLabel(
+            {
+              saleNumber: row.raw.saleNumber,
+              saleId: row.raw.saleId,
+              installmentNumber: row.raw.installmentNumber,
+              totalInstallments: row.raw.totalInstallments,
+            },
+            locale
+          )
+        : "—";
+    }
+    return row.raw.installmentNumber != null
+      ? formatReservationInstallmentLabel(
+          {
+            reservationNumber: row.raw.reservationNumber,
+            reservationId: row.raw.reservationId,
+            installmentNumber: row.raw.installmentNumber,
+            totalInstallments: row.raw.totalInstallments,
+          },
+          locale
+        )
+      : t.reservations.unassignedPayment;
+  };
+
+  const detailHrefForRow = (row: UnifiedPaymentRow): string | null => {
+    if (row.source === "SALE") {
+      return row.raw.saleId ? `/sales/detail?id=${row.raw.saleId}` : null;
+    }
+    return `/reservations/detail?id=${row.raw.reservationId}`;
+  };
+
   return (
     <AppShell requiredRole="COMPANY_ACCOUNT">
       <PageHeader title={t.payments.title} subtitle={t.payments.subtitle} />
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
-          {STATUS_OPTIONS.map((st) => (
-            <button
-              key={st || "ALL"}
-              type="button"
-              onClick={() => updateFilter(st, methodParam)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
-                statusParam === st
-                  ? "bg-indigo-50 text-indigo-700"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              {st ? t.enums.paymentStatus[st] : t.common.all}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+            {(
+              [
+                { id: "ALL", label: t.payments.sourceAll },
+                { id: "SALE", label: t.payments.sourceSales },
+                { id: "RESERVATION", label: t.payments.sourceReservations },
+              ] as Array<{ id: PaymentSource; label: string }>
+            ).map((src) => (
+              <button
+                key={src.id}
+                type="button"
+                onClick={() => updateFilter(statusParam, methodParam, src.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                  sourceParam === src.id
+                    ? "bg-indigo-50 text-indigo-700"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {src.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+            {STATUS_OPTIONS.map((st) => (
+              <button
+                key={st || "ALL"}
+                type="button"
+                onClick={() => updateFilter(st, methodParam, sourceParam)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                  statusParam === st
+                    ? "bg-indigo-50 text-indigo-700"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {st ? t.enums.paymentStatus[st] : t.common.all}
+              </button>
+            ))}
+          </div>
         </div>
 
         <select
           value={methodParam}
-          onChange={(e) => updateFilter(statusParam, e.target.value)}
+          onChange={(e) => updateFilter(statusParam, e.target.value, sourceParam)}
           className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"
         >
           {METHOD_OPTIONS.map((m) => (
@@ -146,7 +415,9 @@ function PaymentsContent() {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50/70 text-xs uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-5 py-3.5">{t.payments.paymentDate}</th>
+                    <th className="px-5 py-3.5">{t.payments.paymentSequence}</th>
+                    <th className="px-4 py-3.5">{t.payments.installmentColumn}</th>
+                    <th className="px-4 py-3.5">{t.payments.paymentDate}</th>
                     <th className="px-4 py-3.5">{t.payments.paymentMethod}</th>
                     <th className="px-4 py-3.5">{t.common.status}</th>
                     <th className="px-4 py-3.5">{t.payments.transactionReference}</th>
@@ -156,11 +427,27 @@ function PaymentsContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {payments.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3.5 text-slate-700">
-                        {formatDateTime(p.paymentDate, locale)}
-                      </td>
+                  {payments.map((p) => {
+                    const href = detailHrefForRow(p);
+                    const payLabel = formatPaymentRowLabel(p);
+                    const instLabel = formatInstallmentRowLabel(p);
+                    return (
+                      <tr key={`${p.source}-${p.id}`} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3.5 font-semibold text-indigo-700">
+                          {href ? (
+                            <Link href={href} className="hover:underline">
+                              {payLabel}
+                            </Link>
+                          ) : (
+                            payLabel
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 font-medium text-slate-800">
+                          {instLabel}
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-700">
+                          {formatDateTime(p.paymentDate, locale)}
+                        </td>
                       <td className="px-4 py-3.5">
                         <EnumBadge category="paymentMethod" value={p.paymentMethod} />
                       </td>
@@ -177,35 +464,44 @@ function PaymentsContent() {
                         {formatCurrency(p.amount)}
                       </td>
                       <td className="px-5 py-3.5">
-                        {p.status === "CONFIRMED" && (
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActionNotes("");
-                                setActionTarget({ payment: p, type: "cancel" });
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>{t.common.cancel}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActionNotes("");
-                                setActionTarget({ payment: p, type: "refund" });
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              <span>{t.enums.paymentStatus.REFUNDED}</span>
-                            </button>
-                          </div>
-                        )}
+                        <div className="flex items-center justify-end gap-1.5">
+                          {p.status === "CONFIRMED" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void openCorrectionModal(p)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                                <span>{t.payments.correctPayment}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionNotes("");
+                                  setRefundTarget(p);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>{t.enums.paymentStatus.REFUNDED}</span>
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(p)}
+                            title={t.payments.deletePayment}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>{t.common.delete}</span>
+                          </button>
+                        </div>
                       </td>
-                    </tr>
-                  ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -214,7 +510,7 @@ function PaymentsContent() {
           <div className="space-y-3 md:hidden">
             {payments.map((p) => (
               <div
-                key={p.id}
+                key={`${p.source}-${p.id}`}
                 className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -222,8 +518,11 @@ function PaymentsContent() {
                     <p className="tabular-nums text-base font-bold text-slate-900">
                       {formatCurrency(p.amount)}
                     </p>
-                    <p className="text-xs text-slate-500">
-                      {formatDateTime(p.paymentDate, locale)}
+                    <p className="text-xs font-semibold text-indigo-700">
+                      {formatPaymentRowLabel(p)}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {formatInstallmentRowLabel(p)} · {formatDateTime(p.paymentDate, locale)}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
@@ -232,47 +531,147 @@ function PaymentsContent() {
                   </div>
                 </div>
                 {p.notes && <p className="mt-2 text-xs text-slate-500">{p.notes}</p>}
-                {p.status === "CONFIRMED" && (
-                  <div className="mt-3 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActionNotes("");
-                        setActionTarget({ payment: p, type: "cancel" });
-                      }}
-                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700"
-                    >
-                      {t.payments.cancelPayment}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActionNotes("");
-                        setActionTarget({ payment: p, type: "refund" });
-                      }}
-                      className="rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800"
-                    >
-                      {t.payments.refundPayment}
-                    </button>
-                  </div>
-                )}
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  {p.status === "CONFIRMED" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void openCorrectionModal(p)}
+                        className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
+                      >
+                        {t.payments.correctPayment}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionNotes("");
+                          setRefundTarget(p);
+                        }}
+                        className="rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800"
+                      >
+                        {t.payments.refundPayment}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(p)}
+                    className="rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700"
+                  >
+                    {t.common.delete}
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </>
       )}
 
+      {/* Payment Correction / Deletion Modal */}
       <Modal
-        open={Boolean(actionTarget)}
-        onClose={() => setActionTarget(null)}
-        title={
-          actionTarget?.type === "refund"
-            ? t.payments.refundPaymentTitle
-            : t.payments.cancelPaymentTitle
-        }
+        open={Boolean(correctTarget)}
+        onClose={() => !savingCorrection && setCorrectTarget(null)}
+        title={t.payments.correctPaymentTitle}
         subtitle={
-          actionTarget
-            ? `${formatCurrency(actionTarget.payment.amount)} · ${t.enums.paymentMethod[actionTarget.payment.paymentMethod]}`
+          correctTarget
+            ? `${formatPaymentRowLabel(correctTarget)} · ${t.payments.correctPaymentSubtitle}`
+            : t.payments.correctPaymentSubtitle
+        }
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setCorrectTarget(null)}
+              disabled={savingCorrection}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {t.common.cancel}
+            </button>
+            <button
+              type="submit"
+              form="correct-payment-form"
+              disabled={savingCorrection}
+              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {savingCorrection ? t.common.saving : t.payments.deleteAndReregister}
+            </button>
+          </>
+        }
+      >
+        <form id="correct-payment-form" onSubmit={handleDeleteAndReregister} className="space-y-4">
+          {corrMaxPayable != null && (
+            <p className="rounded-xl bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-600">
+              {t.payments.maxPayable}:{" "}
+              <strong className="text-slate-900">{formatCurrency(corrMaxPayable)}</strong>
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField label={t.common.amount} required>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                max={corrMaxPayable ?? undefined}
+                required
+                value={corrAmount}
+                onChange={(e) => setCorrAmount(e.target.value)}
+                className={inputClassName}
+              />
+            </FormField>
+            <FormField label={t.payments.paymentMethod} required>
+              <select
+                value={corrMethod}
+                onChange={(e) => setCorrMethod(e.target.value as PaymentMethod)}
+                className={inputClassName}
+              >
+                {EDITABLE_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {t.enums.paymentMethod[m]}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField label={t.payments.paymentDate}>
+              <input
+                type="datetime-local"
+                value={corrDate}
+                onChange={(e) => setCorrDate(e.target.value)}
+                className={inputClassName}
+              />
+            </FormField>
+            <FormField label={t.payments.transactionReference}>
+              <input
+                type="text"
+                maxLength={150}
+                value={corrRef}
+                onChange={(e) => setCorrRef(e.target.value)}
+                className={inputClassName}
+              />
+            </FormField>
+          </div>
+          <FormField label={t.common.notes}>
+            <textarea
+              rows={2}
+              maxLength={2000}
+              value={corrNotes}
+              onChange={(e) => setCorrNotes(e.target.value)}
+              className={inputClassName}
+            />
+          </FormField>
+        </form>
+      </Modal>
+
+      {/* Commercial Refund Modal */}
+      <Modal
+        open={Boolean(refundTarget)}
+        onClose={() => setRefundTarget(null)}
+        title={t.payments.refundPaymentTitle}
+        subtitle={
+          refundTarget
+            ? `${formatCurrency(refundTarget.amount)} · ${t.enums.paymentMethod[refundTarget.paymentMethod]}`
             : undefined
         }
         size="sm"
@@ -280,7 +679,7 @@ function PaymentsContent() {
           <>
             <button
               type="button"
-              onClick={() => setActionTarget(null)}
+              onClick={() => setRefundTarget(null)}
               disabled={acting}
               className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
@@ -288,16 +687,16 @@ function PaymentsContent() {
             </button>
             <button
               type="submit"
-              form="payment-action-form"
+              form="payment-refund-form"
               disabled={acting}
-              className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
             >
               {acting ? t.common.saving : t.common.confirm}
             </button>
           </>
         }
       >
-        <form id="payment-action-form" onSubmit={handleAction} className="space-y-4">
+        <form id="payment-refund-form" onSubmit={handleRefundAction} className="space-y-4">
           <FormField label={t.payments.actionNotesLabel}>
             <textarea
               rows={3}
@@ -309,6 +708,17 @@ function PaymentsContent() {
           </FormField>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        title={t.payments.deletePaymentTitle}
+        message={t.payments.deletePaymentMessage}
+        confirmLabel={t.payments.deletePayment}
+        variant="danger"
+        loading={deleting}
+      />
     </AppShell>
   );
 }

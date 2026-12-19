@@ -44,6 +44,119 @@ export function formatTaxId(value: string | null | undefined): string {
   return value || "—";
 }
 
+export function isValidCtfNumber(value: string | null | undefined): boolean {
+  if (!value || !value.trim()) return false;
+  const trimmed = value.trim();
+  if (trimmed.length > 30) return false;
+  if (!/^[0-9./\-\s]+$/.test(trimmed)) return false;
+  const digits = onlyDigits(trimmed);
+  if (digits.length < 4 || digits.length > 20) return false;
+  return !/^0+$/.test(digits);
+}
+
+export function isValidCpf(value: string | null | undefined): boolean {
+  const digits = onlyDigits(value);
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) return false;
+  const calcDigit = (length: number, initialWeight: number) => {
+    let sum = 0;
+    for (let i = 0; i < length; i++) {
+      sum += Number(digits[i]) * (initialWeight - i);
+    }
+    const rem = sum % 11;
+    return rem < 2 ? 0 : 11 - rem;
+  };
+  return calcDigit(9, 10) === Number(digits[9]) && calcDigit(10, 11) === Number(digits[10]);
+}
+
+export function isValidCnpj(value: string | null | undefined): boolean {
+  const digits = onlyDigits(value);
+  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) return false;
+  const w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const calcDigit = (weights: number[]) => {
+    let sum = 0;
+    for (let i = 0; i < weights.length; i++) {
+      sum += Number(digits[i]) * weights[i];
+    }
+    const rem = sum % 11;
+    return rem < 2 ? 0 : 11 - rem;
+  };
+  return calcDigit(w1) === Number(digits[12]) && calcDigit(w2) === Number(digits[13]);
+}
+
+export function isValidPhone(value: string | null | undefined): boolean {
+  if (!value || !value.trim()) return false;
+  const trimmed = value.trim();
+  if (!/^[0-9+().\-\s]+$/.test(trimmed)) return false;
+  const digits = onlyDigits(trimmed);
+  return digits.length >= 10 && digits.length <= 15;
+}
+
+export function isValidEmail(value: string | null | undefined): boolean {
+  if (!value || !value.trim()) return false;
+  const trimmed = value.trim();
+  if (trimmed.length > 150) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+export function isValidPostalCode(value: string | null | undefined): boolean {
+  if (!value || !value.trim()) return false;
+  return onlyDigits(value).length === 8;
+}
+
+export function isValidStateCode(value: string | null | undefined): boolean {
+  if (!value || !value.trim()) return false;
+  return /^[A-Za-z]{2}$/.test(value.trim());
+}
+
+export function formatCompanyPrimaryDocument(
+  company:
+    | { cnpj?: string | null; cpf?: string | null; taxIdentifier?: string | null }
+    | null
+    | undefined
+): string | null {
+  if (!company) return null;
+  const cnpjDigits = onlyDigits(company.cnpj);
+  if (cnpjDigits.length === 14) {
+    return `CNPJ: ${formatCnpj(cnpjDigits)}`;
+  }
+  const taxDigits = onlyDigits(company.taxIdentifier);
+  if (taxDigits.length === 14) {
+    return `CNPJ: ${formatCnpj(taxDigits)}`;
+  }
+  const cpfDigits = onlyDigits(company.cpf);
+  if (cpfDigits.length === 11) {
+    return `CPF: ${formatCpf(cpfDigits)}`;
+  }
+  if (taxDigits.length === 11) {
+    return `CPF: ${formatCpf(taxDigits)}`;
+  }
+  return null;
+}
+
+export function formatCompanyPdfIdentificationLine(
+  company:
+    | {
+        cnpj?: string | null;
+        cpf?: string | null;
+        taxIdentifier?: string | null;
+        ctfNumber?: string | null;
+      }
+    | null
+    | undefined
+): string | null {
+  if (!company) return null;
+  const parts: string[] = [];
+  const primary = formatCompanyPrimaryDocument(company);
+  if (primary) {
+    parts.push(primary);
+  }
+  if (isValidCtfNumber(company.ctfNumber)) {
+    parts.push(`CTF: ${company.ctfNumber!.trim()}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 export function formatCep(value: string | null | undefined): string {
   const digits = onlyDigits(value);
   if (digits.length !== 8) return value || "";
@@ -150,4 +263,105 @@ export function getMonthShortName(monthIndex1Based: number, locale: AppLocale): 
   return new Intl.DateTimeFormat(locale === "pt-BR" ? "pt-BR" : "en-US", {
     month: "short",
   }).format(d);
+}
+
+export function formatReferenceNumber(
+  sequentialNumber?: number | null,
+  fallbackId?: string | null
+): string {
+  if (sequentialNumber != null && sequentialNumber > 0) {
+    return `#${String(sequentialNumber).padStart(3, "0")}`;
+  }
+  if (fallbackId) {
+    return `#${fallbackId.slice(0, 8).toUpperCase()}`;
+  }
+  return "#—";
+}
+
+export function formatSaleInstallmentLabel(
+  opts: {
+    saleNumber?: number | null;
+    saleId?: string | null;
+    installmentNumber?: number | null;
+    totalInstallments?: number | null;
+  },
+  locale: AppLocale = "pt-BR"
+): string {
+  const saleWord = locale === "pt-BR" ? "Venda" : "Sale";
+  const instWord = locale === "pt-BR" ? "Parcela" : "Installment";
+  const saleRef = `${saleWord} ${formatReferenceNumber(opts.saleNumber, opts.saleId)}`;
+  if (opts.installmentNumber == null) {
+    return saleRef;
+  }
+  const totalPart =
+    opts.totalInstallments != null && opts.totalInstallments > 0
+      ? `/${opts.totalInstallments}`
+      : "";
+  return `${saleRef} — ${instWord} ${opts.installmentNumber}${totalPart}`;
+}
+
+export function formatReservationInstallmentLabel(
+  opts: {
+    reservationNumber?: number | null;
+    reservationId?: string | null;
+    installmentNumber?: number | null;
+    totalInstallments?: number | null;
+  },
+  locale: AppLocale = "pt-BR"
+): string {
+  const resWord = locale === "pt-BR" ? "Reserva" : "Reservation";
+  const instWord = locale === "pt-BR" ? "Parcela" : "Installment";
+  const resRef = `${resWord} ${formatReferenceNumber(opts.reservationNumber, opts.reservationId)}`;
+  if (opts.installmentNumber == null) {
+    return resRef;
+  }
+  const totalPart =
+    opts.totalInstallments != null && opts.totalInstallments > 0
+      ? `/${opts.totalInstallments}`
+      : "";
+  return `${resRef} — ${instWord} ${opts.installmentNumber}${totalPart}`;
+}
+
+export function formatSalePaymentLabel(
+  opts: {
+    saleNumber?: number | null;
+    saleId?: string | null;
+    paymentNumber?: number | null;
+    expectedPayments?: number | null;
+  },
+  locale: AppLocale = "pt-BR"
+): string {
+  const saleWord = locale === "pt-BR" ? "Venda" : "Sale";
+  const payWord = locale === "pt-BR" ? "Pagamento" : "Payment";
+  const saleRef = `${saleWord} ${formatReferenceNumber(opts.saleNumber, opts.saleId)}`;
+  if (opts.paymentNumber == null) {
+    return saleRef;
+  }
+  const totalPart =
+    opts.expectedPayments != null && opts.expectedPayments > 0
+      ? `/${opts.expectedPayments}`
+      : "";
+  return `${saleRef} — ${payWord} ${opts.paymentNumber}${totalPart}`;
+}
+
+export function formatReservationPaymentLabel(
+  opts: {
+    reservationNumber?: number | null;
+    reservationId?: string | null;
+    paymentNumber?: number | null;
+    expectedPayments?: number | null;
+  },
+  locale: AppLocale = "pt-BR"
+): string {
+  const resWord = locale === "pt-BR" ? "Reserva" : "Reservation";
+  const payWord = locale === "pt-BR" ? "Pagamento" : "Payment";
+  const resRef = `${resWord} ${formatReferenceNumber(opts.reservationNumber, opts.reservationId)}`;
+  if (opts.paymentNumber == null) {
+    return resRef;
+  }
+  const totalPart =
+    opts.expectedPayments != null && opts.expectedPayments > 0
+      ? `/${opts.expectedPayments}`
+      : "";
+  return `${resRef} — ${payWord} ${opts.paymentNumber}${totalPart}`;
 }

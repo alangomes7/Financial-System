@@ -162,3 +162,7 @@ export function writeSavedFile(
 export function applyStagedDesktopRestore(): Promise<DesktopBackendStatus> {
   return invokeTauri<DesktopBackendStatus>("apply_staged_restore");
 }
+
+export function openExternalUrl(url: string): Promise<void> {
+  return invokeTauri<void>("open_external_url", { url });
+}

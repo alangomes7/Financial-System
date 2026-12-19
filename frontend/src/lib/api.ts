@@ -1,23 +1,25 @@
 import { apiFetchBlob, apiRequest, apiUpload } from "./api-client";
 import type {
+  ApplyCustomerCreditRequest,
   AuthTokenResponse,
-  AutomaticReminderGenerationResponse,
   BackupInfoResponse,
+  BackupScheduleConfig,
   CompanyResponse,
   CompanySettingsResponse,
   CompanyStatus,
-  ConnectWhatsAppRequest,
   CreateCompanyRequest,
   CreateCustomerRequest,
   CreatePaymentRequest,
   CreateProductRequest,
-  CreateReminderRequest,
   CreateReservationPaymentRequest,
   CreateReservationRequest,
   CreateSaleRequest,
   CreateStockMovementRequest,
   CurrentUserResponse,
+  CustomerCreditResponse,
+  CustomerDebitResponse,
   CustomerFinancialHistoryResponse,
+  CustomerReconciliationSummaryResponse,
   CustomerResponse,
   DesktopFirstRunSetupRequest,
   DesktopSetupStatusResponse,
@@ -26,10 +28,7 @@ import type {
   InstallmentStatus,
   InventoryReportResponse,
   LoginRequest,
-  MarkReminderSentRequest,
   MonthlyFinancialReportResponse,
-  NotificationChannel,
-  NotificationStatus,
   OverdueInstallmentResponse,
   PaymentActionRequest,
   PaymentMethod,
@@ -37,32 +36,29 @@ import type {
   PaymentStatus,
   ProductResponse,
   RefreshTokenRequest,
-  ReminderDeliveryResponse,
-  ReminderResponse,
-  ReminderTriggerType,
   ReservationPaymentActionRequest,
   ReservationPaymentResponse,
   ReservationResponse,
   ReservationStatus,
   ReservationSummaryResponse,
-  RotateWhatsAppTokenRequest,
   SaleResponse,
   SaleStatus,
+  SettleCustomerDebitRequest,
   StageRestoreResponse,
   StockMovementResponse,
   StockMovementType,
   StockValidationRequest,
   StockValidationResult,
+  UpdateCompanyBrandingRequest,
   UpdateCompanyRequest,
   UpdateCompanySettingsRequest,
   UpdateCustomerRequest,
   UpdateInstallmentDueDateRequest,
   UpdateInstallmentScheduleRequest,
+  UpdatePaymentRequest,
   UpdateProductRequest,
-  UpdateReminderRequest,
+  UpdateReservationPaymentRequest,
   UpdateReservationRequest,
-  WhatsAppIntegrationResponse,
-  WhatsAppSetupInstructionsResponse,
 } from "@/types/api";
 
 export const authApi = {
@@ -89,6 +85,28 @@ export const authApi = {
 
 export const companyApi = {
   me: () => apiRequest<CompanyResponse>("/api/company/me"),
+  updateMe: (data: UpdateCompanyRequest) =>
+    apiRequest<CompanyResponse>("/api/company/me", {
+      method: "PUT",
+      body: data,
+    }),
+  updateBranding: (data: UpdateCompanyBrandingRequest) =>
+    apiRequest<CompanySettingsResponse>("/api/company/me/branding", {
+      method: "PUT",
+      body: data,
+    }),
+  uploadLogo: (file: File, onProgress?: (percent: number) => void) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiUpload<CompanySettingsResponse>("/api/company/me/logo", formData, {
+      onProgress,
+    });
+  },
+  deleteLogo: () =>
+    apiRequest<CompanySettingsResponse>("/api/company/me/logo", {
+      method: "DELETE",
+    }),
+  fetchLogoBlob: () => apiFetchBlob("/api/company/me/logo"),
 };
 
 export const adminCompaniesApi = {
@@ -133,9 +151,9 @@ export const dashboardApi = {
 };
 
 export const customersApi = {
-  list: (search?: string) =>
+  list: (search?: string, includeInactive?: boolean) =>
     apiRequest<CustomerResponse[]>("/api/customers", {
-      query: { search },
+      query: { search, includeInactive: includeInactive ? true : undefined },
     }),
   get: (id: string) => apiRequest<CustomerResponse>(`/api/customers/${id}`),
   financialHistory: (id: string) =>
@@ -162,6 +180,10 @@ export const customersApi = {
       method: "DELETE",
     }),
   fetchPhotoBlob: (id: string) => apiFetchBlob(`/api/customers/${id}/photo`),
+  deactivate: (id: string) =>
+    apiRequest<CustomerResponse>(`/api/customers/${id}/deactivate`, {
+      method: "POST",
+    }),
   delete: (id: string) =>
     apiRequest<void>(`/api/customers/${id}`, {
       method: "DELETE",
@@ -169,9 +191,9 @@ export const customersApi = {
 };
 
 export const productsApi = {
-  list: (search?: string) =>
+  list: (search?: string, includeInactive?: boolean) =>
     apiRequest<ProductResponse[]>("/api/products", {
-      query: { search },
+      query: { search, includeInactive: includeInactive ? true : undefined },
     }),
   get: (id: string) => apiRequest<ProductResponse>(`/api/products/${id}`),
   create: (data: CreateProductRequest) =>
@@ -183,6 +205,10 @@ export const productsApi = {
     apiRequest<ProductResponse>(`/api/products/${id}`, {
       method: "PUT",
       body: data,
+    }),
+  deactivate: (id: string) =>
+    apiRequest<ProductResponse>(`/api/products/${id}/deactivate`, {
+      method: "POST",
     }),
   delete: (id: string) =>
     apiRequest<void>(`/api/products/${id}`, {
@@ -222,9 +248,13 @@ export const salesApi = {
     apiRequest<SaleResponse>(`/api/sales/${id}/confirm`, {
       method: "POST",
     }),
-  cancel: (id: string) =>
+  cancel: (
+    id: string,
+    data?: { password: string; reason?: string | null; excludePendingPayments?: boolean }
+  ) =>
     apiRequest<SaleResponse>(`/api/sales/${id}/cancel`, {
       method: "POST",
+      body: data,
     }),
   recalculateSchedule: (id: string, data: UpdateInstallmentScheduleRequest) =>
     apiRequest<SaleResponse>(`/api/sales/${id}/installment-schedule`, {
@@ -269,6 +299,11 @@ export const paymentsApi = {
       query: params,
     }),
   get: (id: string) => apiRequest<PaymentResponse>(`/api/payments/${id}`),
+  update: (id: string, data: UpdatePaymentRequest) =>
+    apiRequest<PaymentResponse>(`/api/payments/${id}`, {
+      method: "PUT",
+      body: data,
+    }),
   cancel: (id: string, data?: PaymentActionRequest) =>
     apiRequest<PaymentResponse>(`/api/payments/${id}/cancel`, {
       method: "POST",
@@ -279,82 +314,9 @@ export const paymentsApi = {
       method: "POST",
       body: data || {},
     }),
-};
-
-export const remindersApi = {
-  list: (params?: {
-    status?: NotificationStatus;
-    customerId?: string;
-    installmentId?: string;
-    triggerType?: ReminderTriggerType;
-    channel?: NotificationChannel;
-    externalOnly?: boolean;
-  }) =>
-    apiRequest<ReminderResponse[]>("/api/reminders", {
-      query: params,
-    }),
-  get: (id: string) => apiRequest<ReminderResponse>(`/api/reminders/${id}`),
-  create: (data: CreateReminderRequest) =>
-    apiRequest<ReminderResponse>("/api/reminders", {
-      method: "POST",
-      body: data,
-    }),
-  createWithFiles: (
-    data: CreateReminderRequest,
-    files: File[],
-    onProgress?: (percent: number) => void
-  ) => {
-    const formData = new FormData();
-    formData.append("request", new Blob([JSON.stringify(data)], { type: "application/json" }));
-    for (const file of files) {
-      formData.append("files", file);
-    }
-    return apiUpload<ReminderResponse>("/api/reminders", formData, { onProgress });
-  },
-  uploadAttachments: (
-    id: string,
-    files: File[],
-    onProgress?: (percent: number) => void
-  ) => {
-    const formData = new FormData();
-    for (const file of files) {
-      formData.append("files", file);
-    }
-    return apiUpload<ReminderResponse>(`/api/reminders/${id}/attachments`, formData, {
-      onProgress,
-    });
-  },
-  deleteAttachment: (reminderId: string, attachmentId: string) =>
-    apiRequest<ReminderResponse>(`/api/reminders/${reminderId}/attachments/${attachmentId}`, {
+  delete: (id: string) =>
+    apiRequest<void>(`/api/payments/${id}`, {
       method: "DELETE",
-    }),
-  fetchAttachmentBlob: (reminderId: string, attachmentId: string, download = false) =>
-    apiFetchBlob(`/api/reminders/${reminderId}/attachments/${attachmentId}/content`, {
-      query: { download },
-    }),
-  update: (id: string, data: UpdateReminderRequest) =>
-    apiRequest<ReminderResponse>(`/api/reminders/${id}`, {
-      method: "PUT",
-      body: data,
-    }),
-  cancel: (id: string) =>
-    apiRequest<ReminderResponse>(`/api/reminders/${id}/cancel`, {
-      method: "POST",
-    }),
-  sendNow: (id: string) =>
-    apiRequest<ReminderResponse>(`/api/reminders/${id}/send`, {
-      method: "POST",
-    }),
-  markSent: (id: string, data?: MarkReminderSentRequest) =>
-    apiRequest<ReminderResponse>(`/api/reminders/${id}/mark-sent`, {
-      method: "POST",
-      body: data ?? {},
-    }),
-  deliveries: (id: string) =>
-    apiRequest<ReminderDeliveryResponse[]>(`/api/reminders/${id}/deliveries`),
-  generateAutomatic: () =>
-    apiRequest<AutomaticReminderGenerationResponse>("/api/reminders/generate-automatic", {
-      method: "POST",
     }),
 };
 
@@ -365,31 +327,27 @@ export const settingsApi = {
       method: "PUT",
       body: data,
     }),
-};
-
-export const whatsappApi = {
-  getIntegration: () => apiRequest<WhatsAppIntegrationResponse>("/api/whatsapp/integration"),
-  connectOrUpdate: (data: ConnectWhatsAppRequest) =>
-    apiRequest<WhatsAppIntegrationResponse>("/api/whatsapp/integration", {
+  updateBranding: (data: {
+    brandPrimaryColor?: string | null;
+    brandSecondaryColor?: string | null;
+    brandAccentColor?: string | null;
+  }) =>
+    apiRequest<CompanySettingsResponse>("/api/settings/branding", {
       method: "PUT",
       body: data,
     }),
-  completeEmbeddedSignup: (data: ConnectWhatsAppRequest) =>
-    apiRequest<WhatsAppIntegrationResponse>("/api/whatsapp/integration/embedded-signup", {
-      method: "POST",
-      body: data,
+  uploadLogo: (file: File, onProgress?: (percent: number) => void) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiUpload<CompanySettingsResponse>("/api/settings/branding/logo", formData, {
+      onProgress,
+    });
+  },
+  deleteLogo: () =>
+    apiRequest<CompanySettingsResponse>("/api/settings/branding/logo", {
+      method: "DELETE",
     }),
-  rotateToken: (data: RotateWhatsAppTokenRequest) =>
-    apiRequest<WhatsAppIntegrationResponse>("/api/whatsapp/integration/rotate-token", {
-      method: "POST",
-      body: data,
-    }),
-  disconnect: () =>
-    apiRequest<WhatsAppIntegrationResponse>("/api/whatsapp/integration/disconnect", {
-      method: "POST",
-    }),
-  setupInstructions: () =>
-    apiRequest<WhatsAppSetupInstructionsResponse>("/api/whatsapp/setup-instructions"),
+  fetchLogoBlob: () => apiFetchBlob("/api/settings/branding/logo"),
 };
 
 export const desktopSetupApi = {
@@ -407,20 +365,44 @@ export const desktopSetupApi = {
 
 export const desktopBackupApi = {
   list: () => apiRequest<BackupInfoResponse[]>("/api/desktop/backups"),
-  create: (destinationPath?: string | null) =>
+  create: (destinationPath?: string | null, encryptionPassword?: string | null) =>
     apiRequest<BackupInfoResponse>("/api/desktop/backups", {
       method: "POST",
-      body: destinationPath ? { destinationPath } : {},
+      body: {
+        ...(destinationPath ? { destinationPath } : {}),
+        ...(encryptionPassword ? { encryptionPassword } : {}),
+      },
     }),
-  inspect: (filePath: string) =>
+  download: (fileName: string) =>
+    apiFetchBlob("/api/desktop/backups/download", {
+      query: { fileName },
+    }),
+  inspect: (filePath: string, encryptionPassword?: string | null) =>
     apiRequest<BackupInfoResponse>("/api/desktop/backups/inspect", {
       method: "POST",
-      body: { filePath },
+      body: {
+        filePath,
+        ...(encryptionPassword ? { encryptionPassword } : {}),
+      },
     }),
-  stageRestore: (filePath: string) =>
+  stageRestore: (
+    filePath: string,
+    password: string,
+    encryptionPassword?: string | null
+  ) =>
     apiRequest<StageRestoreResponse>("/api/desktop/backups/stage-restore", {
       method: "POST",
-      body: { filePath },
+      body: {
+        filePath,
+        password,
+        ...(encryptionPassword ? { encryptionPassword } : {}),
+      },
+    }),
+  getSchedule: () => apiRequest<BackupScheduleConfig>("/api/desktop/backups/schedule"),
+  updateSchedule: (config: BackupScheduleConfig) =>
+    apiRequest<BackupScheduleConfig>("/api/desktop/backups/schedule", {
+      method: "PUT",
+      body: config,
     }),
 };
 
@@ -434,6 +416,18 @@ export const reservationsApi = {
     }),
   summary: () =>
     apiRequest<ReservationSummaryResponse>("/api/reservations/summary"),
+  listPayments: (params?: {
+    reservationId?: string;
+    status?: PaymentStatus;
+    paymentMethod?: PaymentMethod;
+  }) =>
+    apiRequest<ReservationPaymentResponse[]>("/api/reservations/payments", {
+      query: {
+        reservationId: params?.reservationId,
+        status: params?.status,
+        paymentMethod: params?.paymentMethod,
+      },
+    }),
   getById: (id: string) =>
     apiRequest<ReservationResponse>(`/api/reservations/${id}`),
   create: (data: CreateReservationRequest) =>
@@ -444,6 +438,11 @@ export const reservationsApi = {
   update: (id: string, data: UpdateReservationRequest) =>
     apiRequest<ReservationResponse>(`/api/reservations/${id}`, {
       method: "PUT",
+      body: data,
+    }),
+  addInstallment: (id: string, data: { amount: number; dueDate?: string | null }) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/installments`, {
+      method: "POST",
       body: data,
     }),
   deliver: (id: string) =>
@@ -459,6 +458,18 @@ export const reservationsApi = {
       method: "POST",
       body: data,
     }),
+  updatePayment: (
+    reservationId: string,
+    paymentId: string,
+    data: UpdateReservationPaymentRequest
+  ) =>
+    apiRequest<ReservationPaymentResponse>(
+      `/api/reservations/${reservationId}/payments/${paymentId}`,
+      {
+        method: "PUT",
+        body: data,
+      }
+    ),
   cancelPayment: (
     reservationId: string,
     paymentId: string,
@@ -483,6 +494,27 @@ export const reservationsApi = {
         body: data ?? {},
       }
     ),
+  deletePayment: (reservationId: string, paymentId: string) =>
+    apiRequest<void>(`/api/reservations/${reservationId}/payments/${paymentId}`, {
+      method: "DELETE",
+    }),
   downloadPdf: (id: string) =>
     apiFetchBlob(`/api/reservations/${id}/pdf`),
+};
+
+export const reconciliationApi = {
+  getCustomerSummary: (customerId: string) =>
+    apiRequest<CustomerReconciliationSummaryResponse>(
+      `/api/reconciliation/customers/${customerId}`
+    ),
+  applyCredit: (creditId: string, data: ApplyCustomerCreditRequest) =>
+    apiRequest<CustomerCreditResponse>(`/api/reconciliation/credits/${creditId}/apply`, {
+      method: "POST",
+      body: data,
+    }),
+  settleDebit: (debitId: string, data: SettleCustomerDebitRequest) =>
+    apiRequest<CustomerDebitResponse>(`/api/reconciliation/debits/${debitId}/settle`, {
+      method: "POST",
+      body: data,
+    }),
 };

@@ -1,4 +1,5 @@
 mod backend;
+mod external_url;
 mod file_save;
 
 use backend::{BackendManager, BackendStatusPayload, DesktopPaths};
@@ -14,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,10 +217,32 @@ async fn write_saved_file(
     .map_err(|err| format!("File write worker failed: {err}"))?
 }
 
+#[tauri::command]
+async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let validated = external_url::validate_external_url(&url)?;
+    let redacted = external_url::redact_url_for_log(&url);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(validated, None::<&str>)
+            .map_err(|err| {
+                eprintln!("[desktop] Failed to open external URL ({redacted}): {err}");
+                "Unable to open the link in the system browser or WhatsApp application."
+                    .to_string()
+            })
+    })
+    .await
+    .map_err(|err| {
+        eprintln!("[desktop] External URL opener task failed: {err}");
+        "Unable to open the link in the system browser or WhatsApp application.".to_string()
+    })?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let paths = resolve_desktop_paths(app.handle())?;
             let resource_dir = app.path().resource_dir().ok();
@@ -237,7 +261,8 @@ pub fn run() {
             pick_backup_open_path,
             pick_save_file_path,
             write_saved_file,
-            apply_staged_restore
+            apply_staged_restore,
+            open_external_url
         ])
         .build(tauri::generate_context!())
         .expect("error while building Financial System desktop shell");

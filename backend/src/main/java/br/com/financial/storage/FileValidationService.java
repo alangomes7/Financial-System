@@ -1,10 +1,13 @@
 package br.com.financial.storage;
 
 import br.com.financial.common.exception.BadRequestException;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
+import javax.imageio.ImageIO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -19,10 +22,8 @@ public class FileValidationService {
   private static final Set<String> PHOTO_EXTENSIONS =
       Set.of("jpg", "jpeg", "png", "webp");
 
-  private static final Set<String> ATTACHMENT_MIME_TYPES =
-      Set.of("application/pdf", "image/jpeg", "image/png", "image/webp");
-  private static final Set<String> ATTACHMENT_EXTENSIONS =
-      Set.of("pdf", "jpg", "jpeg", "png", "webp");
+  private static final Set<String> LOGO_MIME_TYPES = Set.of("image/png");
+  private static final Set<String> LOGO_EXTENSIONS = Set.of("png");
 
   private final StorageProperties storageProperties;
 
@@ -38,13 +39,49 @@ public class FileValidationService {
         storageProperties.getMaxFileSizeBytes());
   }
 
-  public ValidatedUpload validateReminderAttachment(MultipartFile file) {
-    return validate(
-        file,
-        ATTACHMENT_MIME_TYPES,
-        ATTACHMENT_EXTENSIONS,
-        "PDF, JPG, JPEG, PNG, or WEBP",
-        storageProperties.getMaxReminderAttachmentSizeBytes());
+  public ValidatedUpload validateCompanyLogo(MultipartFile file) {
+    ValidatedUpload upload =
+        validate(
+            file,
+            LOGO_MIME_TYPES,
+            LOGO_EXTENSIONS,
+            "PNG with transparent background",
+            storageProperties.getMaxCompanyLogoSizeBytes());
+
+    BufferedImage image;
+    try {
+      image = ImageIO.read(new ByteArrayInputStream(upload.bytes()));
+    } catch (IOException | RuntimeException ex) {
+      throw new BadRequestException("Invalid PNG logo file");
+    }
+
+    if (image == null || image.getWidth() <= 0 || image.getHeight() <= 0) {
+      throw new BadRequestException("Invalid PNG logo file");
+    }
+    if (image.getColorModel() == null || !image.getColorModel().hasAlpha()) {
+      throw new BadRequestException(
+          "Company logo must be a PNG image with a transparent background (alpha channel)");
+    }
+
+    boolean hasTransparentPixel = false;
+    int width = image.getWidth();
+    int height = image.getHeight();
+    outer:
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        int alpha = (image.getRGB(x, y) >>> 24) & 0xFF;
+        if (alpha < 255) {
+          hasTransparentPixel = true;
+          break outer;
+        }
+      }
+    }
+    if (!hasTransparentPixel) {
+      throw new BadRequestException(
+          "Company logo must be a PNG image with a transparent background (no opaque background)");
+    }
+
+    return upload;
   }
 
   private ValidatedUpload validate(

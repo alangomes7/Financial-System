@@ -13,7 +13,6 @@ import br.com.financial.company.service.CompanyService;
 import br.com.financial.config.DesktopProperties;
 import br.com.financial.desktop.dto.DesktopFirstRunSetupRequest;
 import br.com.financial.desktop.dto.DesktopSetupStatusResponse;
-import br.com.financial.notification.entity.NotificationChannel;
 import br.com.financial.settings.entity.CompanySettings;
 import br.com.financial.settings.repository.CompanySettingsRepository;
 import java.nio.file.Path;
@@ -67,6 +66,9 @@ public class DesktopSetupService {
         companyService.createCompany(
             new CreateCompanyRequest(
                 request.taxIdentifier(),
+                request.cnpj(),
+                request.cpf(),
+                request.ctfNumber(),
                 request.name(),
                 request.email(),
                 request.phone(),
@@ -77,7 +79,6 @@ public class DesktopSetupService {
     CompanySettings settings = new CompanySettings();
     settings.setCompanyId(company.id());
     settings.setTimezone(zoneId.getId());
-    settings.setDefaultReminderChannel(NotificationChannel.EXTERNAL);
     companySettingsRepository.save(settings);
 
     return authService.loginCompany(

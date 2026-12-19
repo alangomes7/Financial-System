@@ -11,12 +11,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest {
 
   @Test
-  void shouldHaveAppliedFlywayMigrationsV1ThroughV16() {
+  void shouldHaveAppliedFlywayMigrationsV1ThroughV19() {
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(16);
+    assertThat(appliedCount).isEqualTo(19);
   }
 
   @Test
@@ -50,6 +50,42 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
                     "Company Bad Status",
                     "bad@example.com",
                     "PENDING"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO companies (id, tax_identifier, cnpj, name, email, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    "45997418000153",
+                    "12345",
+                    "Bad Cnpj Len",
+                    "badcnpj@example.com",
+                    "ACTIVE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO companies (id, tax_identifier, cpf, name, email, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    "45997418000153",
+                    "123",
+                    "Bad Cpf Len",
+                    "badcpf@example.com",
+                    "ACTIVE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO companies (id, tax_identifier, ctf_number, name, email, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    "45997418000153",
+                    "   ",
+                    "Blank Ctf",
+                    "blankctf@example.com",
+                    "ACTIVE"))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 
@@ -357,10 +393,11 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO sales (id, company_id, customer_id, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO sales (id, company_id, customer_id, sale_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyB,
                     customerA,
+                    1,
                     20.00,
                     0.00,
                     "DRAFT"))
@@ -370,10 +407,11 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO sales (id, company_id, customer_id, total_amount, discount_amount, status, cancelled_at) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                    "INSERT INTO sales (id, company_id, customer_id, sale_number, total_amount, discount_amount, status, cancelled_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
                     UUID.randomUUID(),
                     companyA,
                     customerA,
+                    1,
                     20.00,
                     0.00,
                     "CANCELLED"))
@@ -381,10 +419,11 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
 
     UUID saleA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO sales (id, company_id, customer_id, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sales (id, company_id, customer_id, sale_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
         saleA,
         companyA,
         customerA,
+        1,
         40.00,
         0.00,
         "DRAFT");

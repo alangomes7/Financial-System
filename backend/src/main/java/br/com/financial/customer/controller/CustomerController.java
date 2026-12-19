@@ -47,8 +47,9 @@ public class CustomerController {
 
   @GetMapping
   public ResponseEntity<List<CustomerResponse>> listCustomers(
-      @RequestParam(required = false) String search) {
-    return ResponseEntity.ok(customerService.listCustomers(search));
+      @RequestParam(required = false) String search,
+      @RequestParam(defaultValue = "false") boolean includeInactive) {
+    return ResponseEntity.ok(customerService.listCustomers(search, includeInactive));
   }
 
   @GetMapping("/{id}")
@@ -86,6 +87,11 @@ public class CustomerController {
         .contentType(MediaType.parseMediaType(photo.contentType()))
         .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePrivate())
         .body(photo.resource());
+  }
+
+  @PostMapping("/{id}/deactivate")
+  public ResponseEntity<CustomerResponse> deactivateCustomer(@PathVariable UUID id) {
+    return ResponseEntity.ok(customerService.deactivateCustomer(id));
   }
 
   @DeleteMapping("/{id}")

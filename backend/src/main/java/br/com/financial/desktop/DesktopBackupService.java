@@ -5,7 +5,10 @@ import br.com.financial.common.exception.ResourceNotFoundException;
 import br.com.financial.config.DesktopProperties;
 import br.com.financial.desktop.dto.BackupInfoResponse;
 import br.com.financial.desktop.dto.BackupManifest;
+import br.com.financial.desktop.dto.StageRestoreRequest;
 import br.com.financial.desktop.dto.StageRestoreResponse;
+import br.com.financial.security.PasswordConfirmationService;
+import br.com.financial.storage.StorageProperties;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -38,24 +41,43 @@ import org.springframework.util.StringUtils;
 public class DesktopBackupService {
 
   public static final String STAGED_RESTORE_FILE = ".staged-restore.db";
+  public static final String DEFAULT_BACKUP_PREFIX = "financial-system-backup";
   private static final DateTimeFormatter FILE_TS_FORMAT =
-      DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
+      DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss").withZone(ZoneOffset.UTC);
 
   private final DataSource dataSource;
   private final DesktopProperties desktopProperties;
+  private final StorageProperties storageProperties;
+  private final PasswordConfirmationService passwordConfirmationService;
 
   public BackupInfoResponse createBackup(String optionalDestinationPath) {
-    Path target = resolveTargetBackupPath(optionalDestinationPath, "financial-backup");
+    return createBackup(optionalDestinationPath, null, DEFAULT_BACKUP_PREFIX);
+  }
+
+  public BackupInfoResponse createBackup(
+      String optionalDestinationPath, String encryptionPassword) {
+    return createBackup(optionalDestinationPath, encryptionPassword, DEFAULT_BACKUP_PREFIX);
+  }
+
+  public BackupInfoResponse createBackup(
+      String optionalDestinationPath, String encryptionPassword, String prefix) {
+    Path target = resolveTargetBackupPath(optionalDestinationPath, prefix);
+    Path storageDir = resolveStorageDirectory();
+    char[] encChars = StringUtils.hasText(encryptionPassword) ? encryptionPassword.toCharArray() : null;
     try (Connection conn = dataSource.getConnection()) {
       String schemaVersion = DesktopBackupArchive.readSchemaVersion(conn);
       BackupManifest manifest =
           DesktopBackupArchive.createBackupZip(
-              conn, target, desktopProperties.getAppVersion(), schemaVersion);
+              conn, target, desktopProperties.getAppVersion(), schemaVersion, storageDir, encChars);
       long size = Files.size(target);
-      log.info("Created SQLite backup archive at {}", target.getFileName());
+      log.info("Created SQLite backup archive at {} (encrypted={})", target.getFileName(), manifest.encrypted());
       return toResponse(target, size, manifest, schemaVersion);
     } catch (SQLException | IOException ex) {
       throw new IllegalStateException("Failed to create database backup: " + ex.getMessage(), ex);
+    } finally {
+      if (encChars != null) {
+        java.util.Arrays.fill(encChars, '\0');
+      }
     }
   }
 
@@ -94,14 +116,40 @@ public class DesktopBackupService {
     return items;
   }
 
+  public Path loadBackupForDownload(String fileName) {
+    if (!StringUtils.hasText(fileName)
+        || fileName.contains("..")
+        || fileName.contains("/")
+        || fileName.contains("\\")
+        || !fileName.toLowerCase().endsWith(".zip")) {
+      throw new BadRequestException("Invalid backup file name");
+    }
+    Path backupsDir = resolveBackupsDirectory();
+    Path file = backupsDir.resolve(fileName.trim()).normalize();
+    if (!file.startsWith(backupsDir) || !Files.isRegularFile(file)) {
+      throw new ResourceNotFoundException("Backup file not found: " + fileName);
+    }
+    return file;
+  }
+
   public BackupInfoResponse inspectBackup(String rawFilePath) {
+    return inspectBackup(rawFilePath, null);
+  }
+
+  public BackupInfoResponse inspectBackup(String rawFilePath, String encryptionPassword) {
     Path zipPath = requireExistingBackupFile(rawFilePath);
     String currentSchemaVersion = readCurrentSchemaVersion();
-    return inspectAndValidateArchive(zipPath, currentSchemaVersion, null);
+    return inspectAndValidateArchive(zipPath, currentSchemaVersion, null, encryptionPassword, false);
   }
 
   public StageRestoreResponse stageRestore(String rawFilePath) {
-    Path zipPath = requireExistingBackupFile(rawFilePath);
+    return stageRestore(new StageRestoreRequest(rawFilePath, null, null));
+  }
+
+  public StageRestoreResponse stageRestore(StageRestoreRequest request) {
+    passwordConfirmationService.verifyCurrentUserPassword(request.password());
+
+    Path zipPath = requireExistingBackupFile(request.filePath());
     String currentSchemaVersion = readCurrentSchemaVersion();
 
     Path backupsDir = resolveBackupsDirectory();
@@ -116,7 +164,9 @@ public class DesktopBackupService {
 
     BackupInfoResponse inspected;
     try {
-      inspected = inspectAndValidateArchive(zipPath, currentSchemaVersion, stagedTemp);
+      inspected =
+          inspectAndValidateArchive(
+              zipPath, currentSchemaVersion, stagedTemp, request.encryptionPassword(), true);
       if (!inspected.compatible()) {
         throw new BadRequestException(inspected.compatibilityNote());
       }
@@ -126,7 +176,12 @@ public class DesktopBackupService {
           backupsDir.resolve("safety-pre-restore-" + FILE_TS_FORMAT.format(Instant.now()) + ".zip");
       try (Connection conn = dataSource.getConnection()) {
         DesktopBackupArchive.createBackupZip(
-            conn, safetyPath, desktopProperties.getAppVersion(), currentSchemaVersion);
+            conn,
+            safetyPath,
+            desktopProperties.getAppVersion(),
+            currentSchemaVersion,
+            resolveStorageDirectory(),
+            null);
       }
 
       Files.move(stagedTemp, stagedDb, StandardCopyOption.REPLACE_EXISTING);
@@ -151,7 +206,10 @@ public class DesktopBackupService {
       throws IOException {
     try (ZipFile zip = new ZipFile(zipPath.toFile())) {
       ZipEntry manifestEntry = zip.getEntry(DesktopBackupArchive.MANIFEST_ENTRY_NAME);
-      if (manifestEntry == null || zip.getEntry(DesktopBackupArchive.DB_ENTRY_NAME) == null) {
+      boolean hasDb =
+          zip.getEntry(DesktopBackupArchive.DB_ENTRY_NAME) != null
+              || zip.getEntry(DesktopBackupArchive.ENCRYPTED_DB_ENTRY_NAME) != null;
+      if (manifestEntry == null || !hasDb) {
         throw new BadRequestException("Backup archive is missing required metadata or database");
       }
       BackupManifest manifest;
@@ -163,16 +221,18 @@ public class DesktopBackupService {
   }
 
   private BackupInfoResponse inspectAndValidateArchive(
-      Path zipPath, String currentSchemaVersion, Path optionalExtractTarget) {
+      Path zipPath,
+      String currentSchemaVersion,
+      Path optionalExtractTarget,
+      String encryptionPassword,
+      boolean restoreFiles) {
     Path tempDir = null;
     Path extractedDb = optionalExtractTarget;
 
     try (ZipFile zip = new ZipFile(zipPath.toFile())) {
       ZipEntry manifestEntry = zip.getEntry(DesktopBackupArchive.MANIFEST_ENTRY_NAME);
-      ZipEntry dbEntry = zip.getEntry(DesktopBackupArchive.DB_ENTRY_NAME);
-      if (manifestEntry == null || dbEntry == null) {
-        throw new BadRequestException(
-            "Invalid backup archive: missing manifest.json or financial.db");
+      if (manifestEntry == null) {
+        throw new BadRequestException("Invalid backup archive: missing manifest.json");
       }
 
       BackupManifest manifest;
@@ -180,13 +240,42 @@ public class DesktopBackupService {
         manifest = DesktopBackupArchive.mapper().readValue(in, BackupManifest.class);
       }
 
+      ZipEntry dbEntry =
+          manifest.encrypted()
+              ? zip.getEntry(DesktopBackupArchive.ENCRYPTED_DB_ENTRY_NAME)
+              : zip.getEntry(DesktopBackupArchive.DB_ENTRY_NAME);
+      if (dbEntry == null) {
+        throw new BadRequestException(
+            manifest.encrypted()
+                ? "Invalid backup archive: missing encrypted database payload"
+                : "Invalid backup archive: missing financial.db");
+      }
+
       if (extractedDb == null) {
         tempDir = Files.createTempDirectory("financial-inspect-");
         extractedDb = tempDir.resolve(DesktopBackupArchive.DB_ENTRY_NAME);
       }
 
-      try (InputStream dbIn = zip.getInputStream(dbEntry)) {
-        Files.copy(dbIn, extractedDb, StandardCopyOption.REPLACE_EXISTING);
+      if (manifest.encrypted()) {
+        if (!StringUtils.hasText(encryptionPassword)) {
+          throw new BadRequestException(
+              "Backup encryption password is required to inspect or restore this archive.");
+        }
+        byte[] encryptedBytes;
+        try (InputStream dbIn = zip.getInputStream(dbEntry)) {
+          encryptedBytes = dbIn.readAllBytes();
+        }
+        char[] chars = encryptionPassword.toCharArray();
+        try {
+          byte[] plaintext = BackupCrypto.decrypt(encryptedBytes, chars);
+          Files.write(extractedDb, plaintext);
+        } finally {
+          java.util.Arrays.fill(chars, '\0');
+        }
+      } else {
+        try (InputStream dbIn = zip.getInputStream(dbEntry)) {
+          Files.copy(dbIn, extractedDb, StandardCopyOption.REPLACE_EXISTING);
+        }
       }
 
       String actualSha = DesktopBackupArchive.sha256Hex(extractedDb);
@@ -202,6 +291,13 @@ public class DesktopBackupService {
         String actualSchema = DesktopBackupArchive.readSchemaVersion(checkConn);
         if ("0".equals(actualSchema)) {
           throw new BadRequestException("Backup database does not contain valid Flyway metadata.");
+        }
+      }
+
+      if (restoreFiles) {
+        Path storageDir = resolveStorageDirectory();
+        if (storageDir != null) {
+          DesktopBackupArchive.extractStorageFilesSafely(zip, storageDir);
         }
       }
 
@@ -253,7 +349,9 @@ public class DesktopBackupService {
         manifest.schemaVersion(),
         counts,
         compatible,
-        note);
+        note,
+        manifest.encrypted(),
+        manifest.attachmentCount());
   }
 
   private static int parseSchemaVersion(String version) {
@@ -275,13 +373,20 @@ public class DesktopBackupService {
     }
   }
 
-  private Path resolveBackupsDirectory() {
+  public Path resolveBackupsDirectory() {
     if (StringUtils.hasText(desktopProperties.getBackupsDir())) {
       return Path.of(desktopProperties.getBackupsDir()).toAbsolutePath().normalize();
     }
     return Path.of(System.getProperty("user.home"), ".financial-system", "backups")
         .toAbsolutePath()
         .normalize();
+  }
+
+  private Path resolveStorageDirectory() {
+    if (storageProperties != null && StringUtils.hasText(storageProperties.getLocalBaseDir())) {
+      return Path.of(storageProperties.getLocalBaseDir()).toAbsolutePath().normalize();
+    }
+    return null;
   }
 
   private Path resolveTargetBackupPath(String optionalDestinationPath, String prefix) {

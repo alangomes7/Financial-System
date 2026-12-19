@@ -29,6 +29,15 @@ public class Company {
   @Column(name = "tax_identifier", nullable = false, length = 14)
   private String taxIdentifier;
 
+  @Column(name = "cnpj", length = 14)
+  private String cnpj;
+
+  @Column(name = "cpf", length = 11)
+  private String cpf;
+
+  @Column(name = "ctf_number", length = 30)
+  private String ctfNumber;
+
   @Column(name = "name", nullable = false, length = 150)
   private String name;
 

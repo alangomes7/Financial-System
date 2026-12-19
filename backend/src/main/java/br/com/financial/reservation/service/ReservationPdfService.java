@@ -6,8 +6,14 @@ import br.com.financial.company.entity.Company;
 import br.com.financial.company.repository.CompanyRepository;
 import br.com.financial.customer.entity.Customer;
 import br.com.financial.customer.repository.CustomerRepository;
+import br.com.financial.installment.entity.InstallmentStatus;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
+import br.com.financial.pdf.PdfBrandingRenderer;
+import br.com.financial.pdf.PdfBrandingRenderer.BrandedFooterPageEvent;
+import br.com.financial.pdf.PdfBrandingService;
+import br.com.financial.pdf.PdfBrandingTheme;
+import br.com.financial.reservation.dto.ReservationInstallmentResponse;
 import br.com.financial.reservation.dto.ReservationItemResponse;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
@@ -26,12 +32,8 @@ import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.BaseFont;
-import com.lowagie.text.pdf.ColumnText;
-import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
-import com.lowagie.text.pdf.PdfPageEventHelper;
-import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
@@ -53,7 +55,6 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class ReservationPdfService {
 
-  private static final Color INDIGO_DARK = new Color(49, 46, 129);
   private static final Color SLATE_900 = new Color(15, 23, 42);
   private static final Color SLATE_700 = new Color(51, 65, 85);
   private static final Color SLATE_500 = new Color(100, 116, 139);
@@ -63,13 +64,7 @@ public class ReservationPdfService {
   private static final Color AMBER_700 = new Color(180, 83, 9);
   private static final Color ROSE_700 = new Color(190, 18, 60);
 
-  private static final Font FONT_TITLE = font(16, Font.BOLD, Color.WHITE);
-  private static final Font FONT_HEADER_SUB = font(9, Font.NORMAL, new Color(224, 231, 255));
-  private static final Font FONT_COMPANY_NAME = font(13, Font.BOLD, Color.WHITE);
-  private static final Font FONT_SECTION = font(11, Font.BOLD, INDIGO_DARK);
   private static final Font FONT_LABEL = font(8, Font.BOLD, SLATE_500);
-  private static final Font FONT_VALUE = font(9.5f, Font.NORMAL, SLATE_900);
-  private static final Font FONT_TH = font(8.5f, Font.BOLD, SLATE_700);
   private static final Font FONT_TD = font(8.5f, Font.NORMAL, SLATE_900);
   private static final Font FONT_TD_BOLD = font(8.5f, Font.BOLD, SLATE_900);
   private static final Font FONT_SMALL_MUTED = font(8, Font.NORMAL, SLATE_500);
@@ -80,6 +75,7 @@ public class ReservationPdfService {
   private final CompanyRepository companyRepository;
   private final CustomerRepository customerRepository;
   private final CompanySettingsService companySettingsService;
+  private final PdfBrandingService pdfBrandingService;
   private final TenantAccessGuard tenantAccessGuard;
   private final Clock clock;
 
@@ -91,6 +87,7 @@ public class ReservationPdfService {
             .findById(companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Company not found"));
     ZoneId zoneId = resolveCompanyZone(companyId);
+    PdfBrandingTheme theme = pdfBrandingService.resolveTheme(companyId);
     Instant generatedAt = Instant.now(clock);
 
     ReservationResponse reservation = reservationService.getReservation(reservationId);
@@ -101,15 +98,29 @@ public class ReservationPdfService {
 
     byte[] bytes =
         renderPdf(
+            company,
+            theme,
             generatedAt,
             zoneId,
             document -> {
-              addCompanyHeader(document, company, reservation, generatedAt, zoneId);
-              addCustomerSection(document, customer, reservation);
-              addReservationOverview(document, reservation, zoneId);
-              addItemsTable(document, reservation.items());
-              addFinancialSummaryBlock(document, reservation);
-              addPaymentsTable(document, reservation, zoneId);
+              PdfBrandingRenderer.addBrandedCompanyHeader(
+                  document,
+                  company,
+                  theme,
+                  "Comprovante de Reserva",
+                  "Reserva "
+                      + BrazilianFormatters.formatRefNumber(
+                          reservation.reservationNumber(), reservation.id()),
+                  generatedAt,
+                  zoneId);
+              addCustomerSection(document, theme, customer, reservation);
+              addReservationOverview(document, theme, reservation, zoneId);
+              addItemsTable(document, theme, reservation.items());
+              if (reservation.installments() != null && !reservation.installments().isEmpty()) {
+                addInstallmentsTable(document, theme, reservation);
+              }
+              addFinancialSummaryBlock(document, theme, reservation);
+              addPaymentsTable(document, theme, reservation, zoneId);
             });
 
     String dateSuffix = FILE_DATE_FORMAT.format(generatedAt.atZone(zoneId).toLocalDate());
@@ -132,12 +143,20 @@ public class ReservationPdfService {
     void write(Document document) throws DocumentException;
   }
 
-  private byte[] renderPdf(Instant generatedAt, ZoneId zoneId, PdfContentWriter writer) {
+  private byte[] renderPdf(
+      Company company,
+      PdfBrandingTheme theme,
+      Instant generatedAt,
+      ZoneId zoneId,
+      PdfContentWriter writer) {
     try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
       Document document = new Document(PageSize.A4, 34f, 34f, 32f, 44f);
       PdfWriter pdfWriter = PdfWriter.getInstance(document, baos);
       pdfWriter.setPageEvent(
-          new FooterPageEvent(BrazilianFormatters.formatDateTime(generatedAt, zoneId)));
+          new BrandedFooterPageEvent(
+              company.getName(),
+              BrazilianFormatters.formatDateTime(generatedAt, zoneId),
+              theme));
       document.open();
       writer.write(document);
       document.close();
@@ -147,91 +166,10 @@ public class ReservationPdfService {
     }
   }
 
-  private void addCompanyHeader(
-      Document document,
-      Company company,
-      ReservationResponse reservation,
-      Instant generatedAt,
-      ZoneId zoneId)
-      throws DocumentException {
-    PdfPTable banner = new PdfPTable(new float[] {62f, 38f});
-    banner.setWidthPercentage(100);
-    banner.setSpacingAfter(12f);
-
-    PdfPCell leftCell = new PdfPCell();
-    leftCell.setBackgroundColor(INDIGO_DARK);
-    leftCell.setBorder(Rectangle.NO_BORDER);
-    leftCell.setPadding(12f);
-
-    Paragraph companyName = new Paragraph(company.getName(), FONT_COMPANY_NAME);
-    companyName.setSpacingAfter(3f);
-    leftCell.addElement(companyName);
-
-    String docLabel =
-        company.getTaxIdentifier() != null
-                && company.getTaxIdentifier().replaceAll("\\D", "").length() == 11
-            ? "CPF"
-            : "CNPJ";
-    Paragraph taxLine =
-        new Paragraph(
-            docLabel + ": " + BrazilianFormatters.formatTaxIdentifier(company.getTaxIdentifier()),
-            FONT_HEADER_SUB);
-    taxLine.setSpacingAfter(2f);
-    leftCell.addElement(taxLine);
-
-    List<String> contacts = new ArrayList<>();
-    if (StringUtils.hasText(company.getEmail())) {
-      contacts.add(company.getEmail().trim());
-    }
-    String phone = BrazilianFormatters.formatPhone(company.getPhone());
-    if (phone != null) {
-      contacts.add(phone);
-    }
-    if (!contacts.isEmpty()) {
-      Paragraph contactLine = new Paragraph(String.join(" · ", contacts), FONT_HEADER_SUB);
-      contactLine.setSpacingAfter(2f);
-      leftCell.addElement(contactLine);
-    }
-
-    String address = BrazilianFormatters.formatCompanyAddress(company.getAddress());
-    if (address != null) {
-      leftCell.addElement(new Paragraph(address, FONT_HEADER_SUB));
-    }
-
-    PdfPCell rightCell = new PdfPCell();
-    rightCell.setBackgroundColor(INDIGO_DARK);
-    rightCell.setBorder(Rectangle.NO_BORDER);
-    rightCell.setPadding(12f);
-    rightCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
-    rightCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
-
-    Paragraph titlePara = new Paragraph("Comprovante de Reserva", FONT_TITLE);
-    titlePara.setAlignment(Element.ALIGN_RIGHT);
-    titlePara.setSpacingAfter(4f);
-    rightCell.addElement(titlePara);
-
-    Paragraph refPara =
-        new Paragraph("Reserva #" + shortRef(reservation.id()), FONT_HEADER_SUB);
-    refPara.setAlignment(Element.ALIGN_RIGHT);
-    refPara.setSpacingAfter(4f);
-    rightCell.addElement(refPara);
-
-    Paragraph genPara =
-        new Paragraph(
-            "Emitido em: " + BrazilianFormatters.formatDateTime(generatedAt, zoneId),
-            FONT_HEADER_SUB);
-    genPara.setAlignment(Element.ALIGN_RIGHT);
-    rightCell.addElement(genPara);
-
-    banner.addCell(leftCell);
-    banner.addCell(rightCell);
-    document.add(banner);
-  }
-
   private void addCustomerSection(
-      Document document, Customer customer, ReservationResponse reservation)
+      Document document, PdfBrandingTheme theme, Customer customer, ReservationResponse reservation)
       throws DocumentException {
-    addSectionTitle(document, "Dados do Cliente");
+    addSectionTitle(document, theme, "Dados do Cliente");
 
     PdfPTable card = new PdfPTable(new float[] {50f, 50f});
     card.setWidthPercentage(100);
@@ -260,16 +198,20 @@ public class ReservationPdfService {
   }
 
   private void addReservationOverview(
-      Document document, ReservationResponse reservation, ZoneId zoneId)
+      Document document, PdfBrandingTheme theme, ReservationResponse reservation, ZoneId zoneId)
       throws DocumentException {
-    addSectionTitle(document, "Informações da Reserva");
+    addSectionTitle(document, theme, "Informações da Reserva");
 
     PdfPTable grid = new PdfPTable(new float[] {25f, 25f, 25f, 25f});
     grid.setWidthPercentage(100);
     grid.setSpacingAfter(8f);
 
     grid.addCell(
-        createKeyValueCell("Código", "#" + shortRef(reservation.id()), SLATE_900));
+        createKeyValueCell(
+            "Código",
+            BrazilianFormatters.formatRefNumber(
+                reservation.reservationNumber(), reservation.id()),
+            SLATE_900));
     grid.addCell(
         createKeyValueCell(
             "Data da Reserva",
@@ -286,7 +228,7 @@ public class ReservationPdfService {
         createKeyValueCell(
             "Status da Reserva",
             formatReservationStatus(reservation.status()),
-            colorForStatus(reservation.status())));
+            colorForStatus(reservation.status(), theme)));
 
     document.add(grid);
 
@@ -319,18 +261,19 @@ public class ReservationPdfService {
     }
   }
 
-  private void addItemsTable(Document document, List<ReservationItemResponse> items)
+  private void addItemsTable(
+      Document document, PdfBrandingTheme theme, List<ReservationItemResponse> items)
       throws DocumentException {
-    addSectionTitle(document, "Aves / Produtos Reservados");
+    addSectionTitle(document, theme, "Aves / Produtos Reservados");
 
     PdfPTable table = new PdfPTable(new float[] {60f, 15f, 25f});
     table.setWidthPercentage(100);
     table.setHeaderRows(1);
     table.setSpacingAfter(12f);
 
-    table.addCell(createHeaderCell("Ave / Produto", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Qtd.", Element.ALIGN_RIGHT));
-    table.addCell(createHeaderCell("Valor de Referência", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Ave / Produto", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Qtd.", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Valor de Referência", Element.ALIGN_RIGHT));
 
     if (items.isEmpty()) {
       PdfPCell empty = createDataCell("Nenhum item registrado.", Element.ALIGN_LEFT, false);
@@ -351,9 +294,10 @@ public class ReservationPdfService {
     document.add(table);
   }
 
-  private void addFinancialSummaryBlock(Document document, ReservationResponse reservation)
+  private void addFinancialSummaryBlock(
+      Document document, PdfBrandingTheme theme, ReservationResponse reservation)
       throws DocumentException {
-    addSectionTitle(document, "Resumo Financeiro da Reserva");
+    addSectionTitle(document, theme, "Resumo Financeiro da Reserva");
 
     PdfPTable summary = new PdfPTable(new float[] {25f, 25f, 25f, 25f});
     summary.setWidthPercentage(100);
@@ -361,16 +305,19 @@ public class ReservationPdfService {
 
     summary.addCell(
         createKpiCell(
+            theme,
             "Valor Acordado",
             BrazilianFormatters.formatCurrency(reservation.totalAmount()),
-            INDIGO_DARK));
+            theme.accentHighlight()));
     summary.addCell(
         createKpiCell(
+            theme,
             "Total Pago",
             BrazilianFormatters.formatCurrency(reservation.paidAmount()),
             EMERALD_700));
     summary.addCell(
         createKpiCell(
+            theme,
             "Saldo Restante",
             BrazilianFormatters.formatCurrency(reservation.outstandingBalance()),
             reservation.outstandingBalance().compareTo(BigDecimal.ZERO) > 0
@@ -378,36 +325,98 @@ public class ReservationPdfService {
                 : SLATE_900));
     summary.addCell(
         createKpiCell(
+            theme,
             "Progresso (" + reservation.confirmedPaymentsCount() + " pgto(s))",
             reservation.paymentCompletionPercentage().toPlainString().replace('.', ',') + "%",
-            INDIGO_DARK));
+            theme.accentHighlight()));
 
     document.add(summary);
   }
 
+  private void addInstallmentsTable(
+      Document document, PdfBrandingTheme theme, ReservationResponse reservation)
+      throws DocumentException {
+    List<ReservationInstallmentResponse> installments = reservation.installments();
+    addSectionTitle(document, theme, "Parcelas da Reserva (" + installments.size() + ")");
+
+    PdfPTable table = new PdfPTable(new float[] {27f, 13f, 16f, 14f, 15f, 15f});
+    table.setWidthPercentage(100);
+    table.setHeaderRows(1);
+    table.setSpacingAfter(12f);
+
+    table.addCell(createHeaderCell(theme, "Parcela", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Vencimento", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Status", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Valor", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Pago", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Saldo", Element.ALIGN_RIGHT));
+
+    int totalInstallments = installments.size();
+    for (int i = 0; i < installments.size(); i++) {
+      ReservationInstallmentResponse inst = installments.get(i);
+      boolean shaded = i % 2 == 1;
+      String label =
+          BrazilianFormatters.formatReservationInstallmentLabelPtBr(
+              reservation.reservationNumber(),
+              reservation.id(),
+              inst.installmentNumber(),
+              totalInstallments);
+      table.addCell(createDataCell(label, Element.ALIGN_LEFT, shaded, FONT_TD_BOLD));
+      table.addCell(
+          createDataCell(
+              inst.dueDate() != null ? BrazilianFormatters.formatDate(inst.dueDate()) : "—",
+              Element.ALIGN_LEFT,
+              shaded));
+      table.addCell(
+          createDataCell(
+              formatInstallmentStatus(inst.status()),
+              Element.ALIGN_LEFT,
+              shaded,
+              fontForInstallmentStatus(inst.status(), theme)));
+      table.addCell(
+          createDataCell(
+              BrazilianFormatters.formatCurrency(inst.amount()), Element.ALIGN_RIGHT, shaded));
+      table.addCell(
+          createDataCell(
+              BrazilianFormatters.formatCurrency(inst.paidAmount()), Element.ALIGN_RIGHT, shaded));
+      table.addCell(
+          createDataCell(
+              BrazilianFormatters.formatCurrency(inst.outstandingBalance()),
+              Element.ALIGN_RIGHT,
+              shaded,
+              FONT_TD_BOLD));
+    }
+
+    document.add(table);
+  }
+
   private void addPaymentsTable(
-      Document document, ReservationResponse reservation, ZoneId zoneId)
+      Document document, PdfBrandingTheme theme, ReservationResponse reservation, ZoneId zoneId)
       throws DocumentException {
     List<ReservationPaymentResponse> payments = reservation.payments();
-    addSectionTitle(document, "Histórico de Pagamentos (" + payments.size() + ")");
+    addSectionTitle(document, theme, "Histórico de Pagamentos (" + payments.size() + ")");
 
-    PdfPTable table = new PdfPTable(new float[] {18f, 20f, 16f, 28f, 18f});
+    PdfPTable table = new PdfPTable(new float[] {11f, 27f, 11f, 11f, 13f, 14f, 13f});
     table.setWidthPercentage(100);
     table.setHeaderRows(1);
     table.setSpacingAfter(10f);
 
-    table.addCell(createHeaderCell("Data", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Forma", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Status", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Referência / Obs.", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Valor", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Data", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Pagamento", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Parcela", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Forma", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Status", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Referência / Obs.", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Valor", Element.ALIGN_RIGHT));
 
     if (payments.isEmpty()) {
       PdfPCell empty =
           createDataCell("Nenhum pagamento registrado até o momento.", Element.ALIGN_LEFT, false);
-      empty.setColspan(5);
+      empty.setColspan(7);
       table.addCell(empty);
     } else {
+      int totalInstallments =
+          reservation.installments() != null ? reservation.installments().size() : 0;
       for (int i = 0; i < payments.size(); i++) {
         ReservationPaymentResponse p = payments.get(i);
         boolean shaded = i % 2 == 1;
@@ -418,12 +427,30 @@ public class ReservationPdfService {
         if (StringUtils.hasText(p.notes())) {
           details.add(p.notes().trim());
         }
+        String paymentLabel =
+            p.paymentNumber() != null
+                ? BrazilianFormatters.formatReservationPaymentLabelPtBr(
+                    reservation.reservationNumber(),
+                    reservation.id(),
+                    p.paymentNumber(),
+                    p.expectedPayments())
+                : "—";
+        String instLabel =
+            p.installmentNumber() != null
+                ? "Parcela "
+                    + p.installmentNumber()
+                    + ((p.totalInstallments() != null ? p.totalInstallments() : totalInstallments) > 0
+                        ? "/" + (p.totalInstallments() != null ? p.totalInstallments() : totalInstallments)
+                        : "")
+                : "Avulso";
 
         table.addCell(
             createDataCell(
                 BrazilianFormatters.formatDate(p.paymentDate(), zoneId),
                 Element.ALIGN_LEFT,
                 shaded));
+        table.addCell(createDataCell(paymentLabel, Element.ALIGN_LEFT, shaded, FONT_TD_BOLD));
+        table.addCell(createDataCell(instLabel, Element.ALIGN_LEFT, shaded));
         table.addCell(
             createDataCell(formatPaymentMethod(p.paymentMethod()), Element.ALIGN_LEFT, shaded));
         table.addCell(
@@ -459,8 +486,9 @@ public class ReservationPdfService {
     document.add(footerNote);
   }
 
-  private void addSectionTitle(Document document, String title) throws DocumentException {
-    Paragraph p = new Paragraph(title, FONT_SECTION);
+  private void addSectionTitle(Document document, PdfBrandingTheme theme, String title)
+      throws DocumentException {
+    Paragraph p = new Paragraph(title, theme.sectionFont());
     p.setSpacingBefore(4f);
     p.setSpacingAfter(5f);
     document.add(p);
@@ -480,10 +508,11 @@ public class ReservationPdfService {
     return cell;
   }
 
-  private static PdfPCell createKpiCell(String label, String value, Color valueColor) {
+  private static PdfPCell createKpiCell(
+      PdfBrandingTheme theme, String label, String value, Color valueColor) {
     PdfPCell cell = new PdfPCell();
-    cell.setBorderColor(SLATE_200);
-    cell.setBackgroundColor(SLATE_50);
+    cell.setBorderColor(theme.borderAccent());
+    cell.setBackgroundColor(theme.softTint());
     cell.setPadding(8f);
     Paragraph l = new Paragraph(label.toUpperCase(Locale.ROOT), FONT_LABEL);
     l.setSpacingAfter(3f);
@@ -492,10 +521,10 @@ public class ReservationPdfService {
     return cell;
   }
 
-  private static PdfPCell createHeaderCell(String text, int align) {
-    PdfPCell cell = new PdfPCell(new Phrase(text, FONT_TH));
-    cell.setBackgroundColor(SLATE_50);
-    cell.setBorderColor(SLATE_200);
+  private static PdfPCell createHeaderCell(PdfBrandingTheme theme, String text, int align) {
+    PdfPCell cell = new PdfPCell(new Phrase(text, theme.tableHeaderFont()));
+    cell.setBackgroundColor(theme.tableHeaderBg());
+    cell.setBorderColor(theme.borderAccent());
     cell.setPadding(6f);
     cell.setHorizontalAlignment(align);
     return cell;
@@ -531,13 +560,13 @@ public class ReservationPdfService {
     };
   }
 
-  private static Color colorForStatus(ReservationStatus status) {
+  private static Color colorForStatus(ReservationStatus status, PdfBrandingTheme theme) {
     if (status == null) {
       return SLATE_900;
     }
     return switch (status) {
       case FULLY_PAID, DELIVERED -> EMERALD_700;
-      case PARTIALLY_PAID -> INDIGO_DARK;
+      case PARTIALLY_PAID -> theme.accentHighlight();
       case PENDING -> AMBER_700;
       case CANCELLED -> ROSE_700;
     };
@@ -579,71 +608,34 @@ public class ReservationPdfService {
     };
   }
 
+  private static String formatInstallmentStatus(InstallmentStatus status) {
+    if (status == null) {
+      return "—";
+    }
+    return switch (status) {
+      case PAID -> "Pago";
+      case PARTIALLY_PAID -> "Parcialmente Pago";
+      case PENDING -> "Pendente";
+      case OVERDUE -> "Em Atraso";
+    };
+  }
+
+  private static Font fontForInstallmentStatus(InstallmentStatus status, PdfBrandingTheme theme) {
+    if (status == null) {
+      return FONT_TD;
+    }
+    Color color =
+        switch (status) {
+          case PAID -> EMERALD_700;
+          case PARTIALLY_PAID -> theme.accentHighlight();
+          case PENDING -> AMBER_700;
+          case OVERDUE -> ROSE_700;
+        };
+    return font(8.5f, Font.BOLD, color);
+  }
+
   private static Font font(float size, int style, Color color) {
     return FontFactory.getFont(
         FontFactory.HELVETICA, BaseFont.CP1252, BaseFont.NOT_EMBEDDED, size, style, color);
-  }
-
-  private static final class FooterPageEvent extends PdfPageEventHelper {
-    private final String generatedAtText;
-    private PdfTemplate totalTemplate;
-    private BaseFont baseFont;
-
-    private FooterPageEvent(String generatedAtText) {
-      this.generatedAtText = generatedAtText;
-    }
-
-    @Override
-    public void onOpenDocument(PdfWriter writer, Document document) {
-      totalTemplate = writer.getDirectContent().createTemplate(30, 12);
-      try {
-        baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.CP1252, BaseFont.NOT_EMBEDDED);
-      } catch (Exception ex) {
-        throw new IllegalStateException("Unable to initialize PDF footer font", ex);
-      }
-    }
-
-    @Override
-    public void onEndPage(PdfWriter writer, Document document) {
-      PdfContentByte cb = writer.getDirectContent();
-      float bottom = document.bottom() - 18f;
-      float left = document.left();
-      float right = document.right();
-
-      cb.setColorStroke(SLATE_200);
-      cb.setLineWidth(0.5f);
-      cb.moveTo(left, bottom + 10f);
-      cb.lineTo(right, bottom + 10f);
-      cb.stroke();
-
-      ColumnText.showTextAligned(
-          cb,
-          Element.ALIGN_LEFT,
-          new Phrase("Financial System · Gerado em " + generatedAtText, FONT_SMALL_MUTED),
-          left,
-          bottom,
-          0);
-
-      String pageLabel = "Página " + writer.getPageNumber() + " de ";
-      float textWidth = baseFont.getWidthPoint(pageLabel, 8f);
-      float x = right - 24f;
-      cb.beginText();
-      cb.setFontAndSize(baseFont, 8f);
-      cb.setColorFill(SLATE_500);
-      cb.setTextMatrix(x - textWidth, bottom);
-      cb.showText(pageLabel);
-      cb.endText();
-      cb.addTemplate(totalTemplate, x, bottom);
-    }
-
-    @Override
-    public void onCloseDocument(PdfWriter writer, Document document) {
-      totalTemplate.beginText();
-      totalTemplate.setFontAndSize(baseFont, 8f);
-      totalTemplate.setColorFill(SLATE_500);
-      totalTemplate.setTextMatrix(0, 0);
-      totalTemplate.showText(String.valueOf(writer.getPageNumber()));
-      totalTemplate.endText();
-    }
   }
 }

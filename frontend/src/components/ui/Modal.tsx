@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+
+const openModalStack: symbol[] = [];
 
 interface ModalProps {
   open: boolean;
@@ -29,17 +31,36 @@ export function Modal({
   children,
   footer,
 }: ModalProps) {
+  const modalIdRef = useRef<symbol | null>(null);
+  if (modalIdRef.current === null) {
+    modalIdRef.current = Symbol("modal");
+  }
+  const [stackIndex, setStackIndex] = useState(0);
+
   useEffect(() => {
     if (!open) return;
+    const modalId = modalIdRef.current!;
+    if (!openModalStack.includes(modalId)) {
+      openModalStack.push(modalId);
+    }
+    setStackIndex(openModalStack.indexOf(modalId));
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && openModalStack[openModalStack.length - 1] === modalId) {
+        onClose();
+      }
     };
     document.addEventListener("keydown", onKeyDown);
-    const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = prevOverflow;
+      const idx = openModalStack.indexOf(modalId);
+      if (idx !== -1) {
+        openModalStack.splice(idx, 1);
+      }
+      if (openModalStack.length === 0) {
+        document.body.style.overflow = "";
+      }
     };
   }, [open, onClose]);
 
@@ -47,7 +68,8 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+      style={{ zIndex: 50 + stackIndex * 10 }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

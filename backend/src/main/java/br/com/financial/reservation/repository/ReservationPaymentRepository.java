@@ -6,8 +6,10 @@ import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -25,6 +27,8 @@ public interface ReservationPaymentRepository extends JpaRepository<ReservationP
       @Param("id") UUID id,
       @Param("companyId") UUID companyId,
       @Param("reservationId") UUID reservationId);
+
+  List<ReservationPayment> findAllByCompanyIdOrderByPaymentDateDescCreatedAtDesc(UUID companyId);
 
   List<ReservationPayment> findAllByCompanyIdAndReservationIdOrderByPaymentDateDescCreatedAtDesc(
       UUID companyId, UUID reservationId);
@@ -46,4 +50,48 @@ public interface ReservationPaymentRepository extends JpaRepository<ReservationP
       """)
   BigDecimal sumConfirmedAmountByCompanyIdAndReservationId(
       @Param("companyId") UUID companyId, @Param("reservationId") UUID reservationId);
+
+  @Query(
+      """
+      SELECT COALESCE(SUM(p.amount), 0)
+      FROM ReservationPayment p
+      WHERE p.companyId = :companyId
+        AND p.reservationInstallmentId = :reservationInstallmentId
+        AND p.status = br.com.financial.payment.entity.PaymentStatus.CONFIRMED
+      """)
+  BigDecimal sumConfirmedAmountByCompanyIdAndReservationInstallmentId(
+      @Param("companyId") UUID companyId,
+      @Param("reservationInstallmentId") UUID reservationInstallmentId);
+
+  interface ReservationInstallmentPaidTotal {
+    UUID getReservationInstallmentId();
+
+    BigDecimal getTotalPaid();
+  }
+
+  @Query(
+      """
+      SELECT p.reservationInstallmentId AS reservationInstallmentId, COALESCE(SUM(p.amount), 0) AS totalPaid
+      FROM ReservationPayment p
+      WHERE p.companyId = :companyId
+        AND p.reservationInstallmentId IN :installmentIds
+        AND p.status = br.com.financial.payment.entity.PaymentStatus.CONFIRMED
+      GROUP BY p.reservationInstallmentId
+      """)
+  List<ReservationInstallmentPaidTotal> sumConfirmedAmountsByCompanyIdAndReservationInstallmentIds(
+      @Param("companyId") UUID companyId,
+      @Param("installmentIds") Collection<UUID> installmentIds);
+
+  default Map<UUID, BigDecimal> findConfirmedPaidTotalsByInstallmentMap(
+      UUID companyId, Collection<UUID> installmentIds) {
+    if (installmentIds == null || installmentIds.isEmpty()) {
+      return Map.of();
+    }
+    return sumConfirmedAmountsByCompanyIdAndReservationInstallmentIds(companyId, installmentIds)
+        .stream()
+        .collect(
+            Collectors.toMap(
+                ReservationInstallmentPaidTotal::getReservationInstallmentId,
+                ReservationInstallmentPaidTotal::getTotalPaid));
+  }
 }

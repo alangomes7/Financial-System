@@ -56,14 +56,13 @@ The backend is built as a **modular monolith** using **Java 25**, **Spring Boot*
 |---|---|---|
 | Authentication | `POST /api/auth/login` | Unified login (Company Account & System Administrator) |
 | Authentication | `POST /api/admin/auth/login` | Administrator-only login |
-| Companies | `/api/admin/companies` | Company management |
+| Companies | `/api/admin/companies`, `/api/company/me` | Company management & self-profile identification |
 | Customers | `/api/customers` | Customer CRUD |
 | Products | `/api/products` | Product CRUD |
 | Inventory | `/api/inventory/movements` | Stock history |
 | Sales | `/api/sales` | Sales management |
 | Installments | `/api/installments` | Installment queries |
 | Payments | `/api/payments` | Payment management |
-| Reminders | `/api/reminders` | Reminder management |
 | Dashboard | `/api/dashboard` | Financial summaries |
 | Settings | `/api/settings` | Company configuration |
 
@@ -80,9 +79,6 @@ POST /api/sales/{id}/cancel
 
 POST /api/installments/{id}/payments
 
-POST /api/reminders
-POST /api/reminders/{id}/send
-
 GET /api/customers/{id}/financial-history
 GET /api/dashboard/financial-summary
 ```
@@ -95,9 +91,15 @@ GET /api/dashboard/financial-summary
 - **Actors:** Both Company Accounts and System Administrators via unified `POST /api/auth/login` (with `POST /api/admin/auth/login` retained for admin-only clients).
 - **Behavior:** Authenticates credentials, enforces account/company activation status, returns `accountType` (`SYSTEM_ADMIN` or `COMPANY_ACCOUNT`) for client routing, and issues JWT credentials with token expiration and role-scoped refresh support (`/api/auth/refresh` and `/api/admin/auth/refresh`).
 
-### 5.2 Companies (`/api/admin/companies`)
-- **Actor:** System Administrator only.
-- **Operations:** Register companies (with validated CPF/CNPJ `tax_identifier` and single `company_account`), update company information, activate/deactivate company accounts, and view registered companies.
+### 5.2 Companies (`/api/admin/companies`, `/api/company/me`)
+- **Actors:** System Administrator (`/api/admin/companies`) and authenticated Company Account (`/api/company/me*`).
+- **Admin Operations:** Register and update companies (`cnpj`, `cpf`, optional `ctfNumber`, `tax_identifier`, email, phone/WhatsApp, address) and activate/deactivate company accounts.
+- **Company Self-Service Operations (strictly tenant-isolated via JWT `TenantContext`):**
+  - `GET /api/company/me` & `PUT /api/company/me` — View and update the authenticated company's own profile (`name`, `cnpj`, `cpf`, optional `ctfNumber`, `email`, optional `phone`, optional `address`). Validates CNPJ/CPF check digits, email, optional CTF format (4–20 digits), optional phone/WhatsApp format (10–15 digits), postal code (8 digits), and state (2 letters). Spoofed headers/query parameters cannot target another tenant.
+  - `PUT /api/company/me/branding` — Update the authenticated company's PDF brand color palette (`#RRGGBB` primary, secondary, and accent colors; blank/null resets to defaults).
+  - `POST /api/company/me/logo`, `GET /api/company/me/logo`, `DELETE /api/company/me/logo` — Upload/replace, download, or remove the authenticated company's transparent PNG logo (up to 2 MB; strictly validates PNG format and alpha transparency).
+- **Authorization Rules:** A company account cannot view or modify another company's profile or call `/api/admin/companies/**` (`403 Forbidden`). System Administrators retain full `/api/admin/companies` management and receive `403 Forbidden` on tenant-scoped `/api/company/me*` endpoints.
+- **PDF Header Identification Rules:** Every generated PDF header (`GET /api/sales/{id}/summary-pdf`, `GET /api/sales/summary-pdf`, `GET /api/reservations/{id}/pdf`) renders `CNPJ` with strict priority over `CPF` (never both simultaneously, omitted cleanly if neither is present), plus formatted optional `CTF: <number>` alongside contact info, address, transparent PNG logo, and brand palette when present and valid. All future PDF exports reflect profile/branding updates automatically.
 
 ### 5.3 Customers (`/api/customers`)
 - **Actor:** Company Account.
@@ -114,7 +116,7 @@ GET /api/dashboard/financial-summary
 
 ### 5.6 Sales (`/api/sales`)
 - **Actor:** Company Account.
-- **Operations:** Create sales with customer, products, discounts, and installment conditions (`POST /api/sales`, including optional fixed monthly `paymentDay` 1–28), confirm sales with transactional stock validation & deduction (`POST /api/sales/{id}/confirm`), cancel sales with stock restoration (`POST /api/sales/{id}/cancel`), explicitly recalculate open installment schedules (`PUT /api/sales/{id}/installment-schedule`), view sales history, and export Brazilian-formatted Sales Summary PDF reports for a single sale (`GET /api/sales/{id}/summary-pdf`) or filtered sales (`GET /api/sales/summary-pdf?customerId=&status=`).
+- **Operations:** Create sales with customer, products, discounts, and installment conditions (`POST /api/sales`, including optional fixed monthly `paymentDay` 1–28; each sale receives a per-company sequential `saleNumber` starting at 1), confirm sales with transactional stock validation & deduction (`POST /api/sales/{id}/confirm`), cancel sales with stock restoration (`POST /api/sales/{id}/cancel`), explicitly recalculate open installment schedules (`PUT /api/sales/{id}/installment-schedule`), view sales history, and export Brazilian-formatted Sales Summary PDF reports for a single sale (`GET /api/sales/{id}/summary-pdf`) or filtered sales (`GET /api/sales/summary-pdf?customerId=&status=`).
 - **Constraints:** Totals and subtotals are computed server-side; `sale_items` capture historical `product_name` and `unit_price` snapshots; PDF exports dynamically load the authenticated company header, customer details, items, installments/payments, and status breakdown strictly within the tenant scope.
 
 ### 5.7 Installments (`/api/installments`)
@@ -124,38 +126,42 @@ GET /api/dashboard/financial-summary
 
 ### 5.8 Payments (`/api/payments` & `/api/installments/{id}/payments`)
 - **Actor:** Company Account.
-- **Operations:** Register full or partial payments against a specific installment (`POST /api/installments/{id}/payments`) with `payment_method` (`PIX`, `CASH`, `CREDIT_CARD`, `DEBIT_CARD`, `BANK_TRANSFER`, `OTHER`), `transaction_reference`, and `notes`; manage payment lifecycle (`CONFIRMED`, `CANCELLED`, `REFUNDED`).
+- **Operations:** Register full or partial payments against a specific installment (`POST /api/installments/{id}/payments`) with `payment_method` (`PIX`, `CASH`, `CREDIT_CARD`, `DEBIT_CARD`, `BANK_TRANSFER`, `OTHER`), `transaction_reference`, and `notes`; permanently delete incorrect payment entries (`DELETE /api/payments/{id}`) to recalculate balances and statuses without recording a cancellation; manage genuine cancellations/refunds (`CONFIRMED`, `CANCELLED`, `REFUNDED`). Payment responses expose per-sale sequential `paymentNumber` / `expectedPayments` (`N/M`) alongside `installmentNumber` / `totalInstallments`.
 - **Constraints:** Transactional locking prevents concurrent overpayment; cancelled payments are excluded from settled balances.
 
-### 5.9 Reminders (`/api/reminders`) & WhatsApp Integration
-- **Actor:** Company Account (and WhatsApp Cloud API webhooks).
-- **System WhatsApp vs. Non-WhatsApp / External Reminders:**
-  - `WHATSAPP` reminders are managed by the system's WhatsApp module, dispatched via `POST /api/reminders/{id}/send` or the background scheduler, and retried automatically on transient failures.
-  - Non-WhatsApp / external reminders (`EXTERNAL`, `EMAIL`, `SMS`) operate outside the WhatsApp module: the scheduler never auto-dispatches them, `/send` rejects them, and manual delivery is recorded via `POST /api/reminders/{id}/mark-sent` (`MANUAL_EXTERNAL` delivery entry with optional notes).
-- **Operations:** Create reminder drafts via JSON or multipart upload (`POST /api/reminders`), filter reminders by `status`, `customerId`, `installmentId`, `triggerType`, `channel`, or `externalOnly` (`GET /api/reminders`), upload (`POST /api/reminders/{id}/attachments`), download/view (`GET /api/reminders/{id}/attachments/{attachmentId}/content?download=`), and remove (`DELETE /api/reminders/{id}/attachments/{attachmentId}`) PDF/image attachments (`PDF`, `JPG`, `JPEG`, `PNG`, `WEBP`, up to 10 MB per file, max 5 files per reminder), dispatch WhatsApp reminders (`POST /api/reminders/{id}/send`), mark external reminders as sent (`POST /api/reminders/{id}/mark-sent`), and view reminder history and status (`PENDING`, `PROCESSING`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `CANCELLED`).
-- **Webhooks:** WhatsApp Cloud API webhook events update delivery statuses asynchronously when available.
+### 5.9 WhatsApp Sharing (Client-Side Click to Chat)
+- The Reminders module and WhatsApp Cloud API / Meta webhooks have been completely removed.
+- All WhatsApp sharing is performed exclusively in the frontend via official `https://wa.me/<phone>?text=<encoded>` Click to Chat links (`frontend/src/lib/whatsapp-share.ts` and `PdfShareActions.tsx`), with no Meta API credentials or server-side messaging.
+- Users generate/download the PDF locally first, then manually attach, preview, and explicitly send it in WhatsApp.
 
 ### 5.10 Dashboard (`/api/dashboard`)
 - **Actor:** Company Account.
 - **Operations:** Retrieve financial summaries (`GET /api/dashboard/financial-summary`), total sales, total received payments, outstanding balances, overdue installments, monthly financial reports, and inventory reports.
 
-### 5.11 Settings (`/api/settings`)
+### 5.11 Settings & Branding (`/api/settings`)
 - **Actor:** Company Account.
-- **Operations:** View and update company preferences in `company_settings`: `automatic_reminders_enabled`, `reminder_days_before`, `reminder_days_after`, `max_reminders_per_installment`, `minimum_reminder_interval_days`, `timezone`, and `default_reminder_channel` (`WHATSAPP`, `EXTERNAL`, `EMAIL`, `SMS`).
+- **Operations:**
+  - `GET /api/settings` & `PUT /api/settings` — View and update company preferences in `company_settings`: `timezone` plus current branding metadata (`hasLogo`, `logoUrl`, `brandPrimaryColor`, `brandSecondaryColor`, `brandAccentColor`).
+  - `PUT /api/settings/branding` — Configure the company's PDF brand color palette (`#RRGGBB` primary, secondary, and accent colors; blank/null resets to system defaults). Applied across all Sales Summary and Reservation PDFs with automatic WCAG text contrast and fallback layout.
+  - `POST /api/settings/branding/logo` — Upload the company's transparent PNG logo (up to 2 MB; strictly validates PNG format and alpha channel transparency with non-opaque background pixels).
+  - `GET /api/settings/branding/logo` & `DELETE /api/settings/branding/logo` — Download or remove the tenant's logo.
 
 ### 5.12 Bird Reservations (`/api/reservations`)
 - **Actor:** Company Account (`COMPANY_ACCOUNT`).
 - **Operations:**
-  - `POST /api/reservations` — Create a reservation for a customer with 1+ products, agreed `totalAmount`, `reservationDate`, optional `expectedDeliveryDate`, and `notes`; allocates product stock.
+  - `POST /api/reservations` — Create a reservation for a customer with 1+ products, agreed `totalAmount`, `reservationDate`, optional `expectedDeliveryDate`, `notes`, and optional installment schedule (`installmentCount`, `firstDueDate`, `paymentDay` 1–28); assigns a per-company sequential `reservationNumber` starting at 1 and allocates product stock.
   - `GET /api/reservations?customerId=&status=` — List reservations filtered by optional customer and/or `ReservationStatus` (`PENDING`, `PARTIALLY_PAID`, `FULLY_PAID`, `DELIVERED`, `CANCELLED`).
   - `GET /api/reservations/summary` — Aggregate counts by status and agreed/received/outstanding totals for the tenant.
-  - `GET /api/reservations/{id}` — Retrieve full reservation details including items and payment history.
+  - `GET /api/reservations/payments?reservationId=&status=&paymentMethod=` — List reservation payments across the tenant (or for a specific reservation) with independent per-reservation `paymentNumber` / `expectedPayments` (`N/M`) sequence fields.
+  - `GET /api/reservations/{id}` — Retrieve full reservation details including items, sequential installments (`installments`), and payment history.
   - `PUT /api/reservations/{id}` — Update `expectedDeliveryDate`, `totalAmount` (cannot go below paid amount), or `notes` while not delivered or cancelled.
+  - `POST /api/reservations/{id}/installments` — Append a new sequential installment (`amount`, optional `dueDate`) to an open reservation, updating `totalAmount` and recomputing status.
   - `POST /api/reservations/{id}/deliver` — Mark a `FULLY_PAID` reservation as `DELIVERED`.
   - `POST /api/reservations/{id}/cancel` — Cancel an undelivered reservation and restore allocated stock.
-  - `POST /api/reservations/{id}/payments` — Record a flexible partial payment (`amount > 0` up to `outstandingBalance`) with variable date and `PaymentMethod`. Uses pessimistic locking to prevent concurrent overpayment.
+  - `POST /api/reservations/{id}/payments` — Record a flexible partial payment (`amount > 0` up to `outstandingBalance`), optionally associated with a specific `reservationInstallmentId`, with variable date and `PaymentMethod`. Assigns per-reservation `paymentNumber` / `expectedPayments` (`N/M`) and uses pessimistic locking to prevent concurrent overpayment.
   - `POST /api/reservations/{id}/payments/{paymentId}/cancel` — Cancel a confirmed payment and recompute status/balance.
   - `POST /api/reservations/{id}/payments/{paymentId}/refund` — Refund a confirmed payment and recompute status/balance.
+  - `DELETE /api/reservations/{id}/payments/{paymentId}` — Permanently delete an incorrect reservation payment record without registering a cancellation, and recompute paid total/balance/status.
   - `GET /api/reservations/{id}/pdf` — Export individual reservation report PDF with company identification, customer details, reserved items, payment history, and Brazilian formatting (`R$`, `dd/MM/yyyy`).
 
 ---

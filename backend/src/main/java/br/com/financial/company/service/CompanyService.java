@@ -1,8 +1,10 @@
 package br.com.financial.company.service;
 
 import br.com.financial.admin.repository.SystemAdminRepository;
+import br.com.financial.common.exception.BadRequestException;
 import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ResourceNotFoundException;
+import br.com.financial.common.validation.CtfValidator;
 import br.com.financial.common.validation.TaxIdentifierValidator;
 import br.com.financial.company.dto.CompanyResponse;
 import br.com.financial.company.dto.CreateCompanyRequest;
@@ -39,11 +41,13 @@ public class CompanyService {
 
   @Transactional
   public CompanyResponse createCompany(CreateCompanyRequest request) {
-    String taxIdentifier = TaxIdentifierValidator.normalize(request.taxIdentifier());
+    IdentificationResult identification =
+        resolveIdentification(
+            request.taxIdentifier(), request.cnpj(), request.cpf(), request.ctfNumber());
     String companyEmail = normalizeEmail(request.email());
     String accountEmail = normalizeEmail(request.accountEmail());
 
-    if (companyRepository.existsByTaxIdentifier(taxIdentifier)) {
+    if (companyRepository.existsByTaxIdentifier(identification.primaryTaxIdentifier())) {
       throw new ConflictException("A company with this tax identifier already exists");
     }
     if (companyAccountRepository.existsByEmailIgnoreCase(accountEmail)
@@ -52,7 +56,10 @@ public class CompanyService {
     }
 
     Company company = new Company();
-    company.setTaxIdentifier(taxIdentifier);
+    company.setTaxIdentifier(identification.primaryTaxIdentifier());
+    company.setCnpj(identification.cnpj());
+    company.setCpf(identification.cpf());
+    company.setCtfNumber(identification.ctfNumber());
     company.setName(request.name().trim());
     company.setEmail(companyEmail);
     company.setPhone(trimToNull(request.phone()));
@@ -106,15 +113,27 @@ public class CompanyService {
   }
 
   @Transactional
+  public CompanyResponse updateCurrentCompany(UpdateCompanyRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    return updateCompany(companyId, request);
+  }
+
+  @Transactional
   public CompanyResponse updateCompany(UUID id, UpdateCompanyRequest request) {
     Company company = findCompanyById(id);
-    String taxIdentifier = TaxIdentifierValidator.normalize(request.taxIdentifier());
+    IdentificationResult identification =
+        resolveIdentification(
+            request.taxIdentifier(), request.cnpj(), request.cpf(), request.ctfNumber());
 
-    if (companyRepository.existsByTaxIdentifierAndIdNot(taxIdentifier, id)) {
+    if (companyRepository.existsByTaxIdentifierAndIdNot(
+        identification.primaryTaxIdentifier(), id)) {
       throw new ConflictException("A company with this tax identifier already exists");
     }
 
-    company.setTaxIdentifier(taxIdentifier);
+    company.setTaxIdentifier(identification.primaryTaxIdentifier());
+    company.setCnpj(identification.cnpj());
+    company.setCpf(identification.cpf());
+    company.setCtfNumber(identification.ctfNumber());
     company.setName(request.name().trim());
     company.setEmail(normalizeEmail(request.email()));
     company.setPhone(trimToNull(request.phone()));
@@ -156,6 +175,48 @@ public class CompanyService {
         .orElseThrow(() -> new ResourceNotFoundException("Company not found"));
   }
 
+  private IdentificationResult resolveIdentification(
+      String rawTaxId, String rawCnpj, String rawCpf, String rawCtf) {
+    String cnpj = null;
+    if (StringUtils.hasText(rawCnpj)) {
+      if (!TaxIdentifierValidator.isValidCnpjOnly(rawCnpj)) {
+        throw new BadRequestException("Invalid CNPJ");
+      }
+      cnpj = TaxIdentifierValidator.normalize(rawCnpj);
+    }
+
+    String cpf = null;
+    if (StringUtils.hasText(rawCpf)) {
+      if (!TaxIdentifierValidator.isValidCpfOnly(rawCpf)) {
+        throw new BadRequestException("Invalid CPF");
+      }
+      cpf = TaxIdentifierValidator.normalize(rawCpf);
+    }
+
+    String ctfNumber = null;
+    if (StringUtils.hasText(rawCtf)) {
+      if (!CtfValidator.isValidNonBlank(rawCtf)) {
+        throw new BadRequestException("Invalid CTF registration number");
+      }
+      ctfNumber = CtfValidator.normalize(rawCtf);
+    }
+
+    if (cnpj == null && cpf == null) {
+      if (!StringUtils.hasText(rawTaxId) || !TaxIdentifierValidator.isValid(rawTaxId)) {
+        throw new BadRequestException("A valid CNPJ or CPF is required");
+      }
+      String normalizedTaxId = TaxIdentifierValidator.normalize(rawTaxId);
+      if (normalizedTaxId.length() == 14) {
+        cnpj = normalizedTaxId;
+      } else if (normalizedTaxId.length() == 11) {
+        cpf = normalizedTaxId;
+      }
+    }
+
+    String primaryTaxIdentifier = cnpj != null ? cnpj : cpf;
+    return new IdentificationResult(primaryTaxIdentifier, cnpj, cpf, ctfNumber);
+  }
+
   private static String normalizeEmail(String email) {
     return email.trim().toLowerCase(Locale.ROOT);
   }
@@ -163,4 +224,7 @@ public class CompanyService {
   private static String trimToNull(String value) {
     return StringUtils.hasText(value) ? value.trim() : null;
   }
+
+  private record IdentificationResult(
+      String primaryTaxIdentifier, String cnpj, String cpf, String ctfNumber) {}
 }

@@ -23,9 +23,9 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
 
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2', '3', '4')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2', '3', '4', '5', '6', '7')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(4);
+    assertThat(appliedCount).isEqualTo(7);
   }
 
   @Test
@@ -79,6 +79,43 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
                     "12345",
                     "Bad Len",
                     "len@example.com",
+                    "ACTIVE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // Invalid cnpj / cpf length and blank ctf_number rejected
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO companies (id, tax_identifier, cnpj, name, email, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID().toString(),
+                    "45997418000153",
+                    "12345",
+                    "Bad Cnpj Len",
+                    "badcnpj@example.com",
+                    "ACTIVE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO companies (id, tax_identifier, cpf, name, email, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID().toString(),
+                    "45997418000153",
+                    "123",
+                    "Bad Cpf Len",
+                    "badcpf@example.com",
+                    "ACTIVE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO companies (id, tax_identifier, ctf_number, name, email, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID().toString(),
+                    "45997418000153",
+                    "   ",
+                    "Blank CTF",
+                    "blankctf@example.com",
                     "ACTIVE"))
         .isInstanceOf(DataIntegrityViolationException.class);
 

@@ -3,18 +3,27 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Check, Download, Eye, FileDown, Plus, ShoppingCart, XCircle } from "lucide-react";
+import { Check, Eye, Plus, ShoppingCart, XCircle } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  PasswordConfirmDialog,
+  type PasswordConfirmPayload,
+} from "@/components/ui/PasswordConfirmDialog";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
+import { PdfShareActions, fillTemplate } from "@/components/pdf/PdfShareActions";
+import {
+  buildWhatsAppDocumentMessage,
+  formatProductNamesForMessage,
+} from "@/lib/whatsapp-share";
 import { customersApi, salesApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { buildDatedFileName, saveDownloadedFile } from "@/lib/file-saver";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { buildDatedFileName } from "@/lib/file-saver";
+import { formatCurrency, formatDate, formatReferenceNumber } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
 import type { CustomerResponse, SaleResponse, SaleStatus } from "@/types/api";
@@ -37,8 +46,6 @@ function SalesContent() {
   const [confirmTarget, setConfirmTarget] = useState<SaleResponse | null>(null);
   const [cancelTarget, setCancelTarget] = useState<SaleResponse | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [exportingSummaryPdf, setExportingSummaryPdf] = useState(false);
-  const [downloadingSaleId, setDownloadingSaleId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -92,11 +99,15 @@ function SalesContent() {
     }
   };
 
-  const handleCancelSale = async () => {
+  const handleCancelSale = async (payload: PasswordConfirmPayload) => {
     if (!cancelTarget) return;
     setActionLoading(true);
     try {
-      await salesApi.cancel(cancelTarget.id);
+      await salesApi.cancel(cancelTarget.id, {
+        password: payload.password,
+        reason: payload.reason || null,
+        excludePendingPayments: payload.excludePendingPayments,
+      });
       toast.success(t.sales.cancelledToast);
       setCancelTarget(null);
       await loadData();
@@ -107,51 +118,10 @@ function SalesContent() {
     }
   };
 
-  const handleExportSummaryPdf = async () => {
-    setExportingSummaryPdf(true);
-    try {
-      const selectedCustomer = customerParam ? customerMap.get(customerParam) : undefined;
-      const prefix = selectedCustomer
-        ? `resumo-vendas-${selectedCustomer.name.toLowerCase().replace(/\s+/g, "-")}`
-        : "resumo-vendas";
-      const result = await saveDownloadedFile({
-        title: t.sales.exportSummaryPdf,
-        defaultFileName: buildDatedFileName(prefix, "pdf"),
-        mimeType: "application/pdf",
-        fetchFile: () =>
-          salesApi.downloadSummaryPdf({
-            customerId: customerParam || undefined,
-            status: statusParam || undefined,
-          }),
-      });
-      if (result.status === "saved") {
-        toast.success(t.sales.pdfDownloadedToast);
-      }
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setExportingSummaryPdf(false);
-    }
-  };
-
-  const handleDownloadSalePdf = async (saleId: string) => {
-    setDownloadingSaleId(saleId);
-    try {
-      const result = await saveDownloadedFile({
-        title: t.sales.downloadPdf,
-        defaultFileName: buildDatedFileName(`resumo-venda-${saleId.slice(0, 8)}`, "pdf"),
-        mimeType: "application/pdf",
-        fetchFile: () => salesApi.downloadSalePdf(saleId),
-      });
-      if (result.status === "saved") {
-        toast.success(t.sales.pdfDownloadedToast);
-      }
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setDownloadingSaleId(null);
-    }
-  };
+  const selectedCustomer = customerParam ? customerMap.get(customerParam) : undefined;
+  const summaryPdfSlug = selectedCustomer
+    ? `resumo-vendas-${selectedCustomer.name.toLowerCase().replace(/\s+/g, "-")}`
+    : "resumo-vendas";
 
   return (
     <AppShell requiredRole="COMPANY_ACCOUNT">
@@ -160,17 +130,25 @@ function SalesContent() {
         subtitle={t.sales.subtitle}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleExportSummaryPdf()}
-              disabled={exportingSummaryPdf}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
-            >
-              <FileDown className="h-4 w-4" />
-              <span>
-                {exportingSummaryPdf ? t.sales.exportingPdf : t.sales.exportSummaryPdf}
-              </span>
-            </button>
+            <PdfShareActions
+              customerPhone={selectedCustomer?.whatsapp}
+              disabledReason={!selectedCustomer ? t.whatsappShare.selectCustomerToShare : undefined}
+              documentTitle={t.sales.exportSummaryPdf}
+              defaultFileName={buildDatedFileName(summaryPdfSlug, "pdf")}
+              fetchPdf={() =>
+                salesApi.downloadSummaryPdf({
+                  customerId: customerParam || undefined,
+                  status: statusParam || undefined,
+                })
+              }
+              buildMessage={(file) =>
+                fillTemplate(t.whatsappShare.salesSummaryMessage, {
+                  name: selectedCustomer?.name || "",
+                  file,
+                })
+              }
+              onSavedToast={t.sales.pdfDownloadedToast}
+            />
             <Link
               href="/sales/new"
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
@@ -274,8 +252,11 @@ function SalesContent() {
                                 sale.customerId.slice(0, 8)}
                             </Link>
                             <p className="text-xs text-slate-400">
-                              {sale.items.length} {t.sales.itemsCount} · {sale.installments.length}{" "}
-                              {t.installments.title}
+                              <span className="font-semibold text-indigo-700">
+                                {formatReferenceNumber(sale.saleNumber, sale.id)}
+                              </span>{" "}
+                              · {sale.items.length} {t.sales.itemsCount} ·{" "}
+                              {sale.installments.length} {t.installments.title}
                             </p>
                           </div>
                         </div>
@@ -312,24 +293,44 @@ function SalesContent() {
                             </button>
                           )}
                           {sale.status !== "CANCELLED" && (
-                            <button
-                              type="button"
-                              onClick={() => setCancelTarget(sale)}
-                              title={t.sales.cancelSale}
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                            <span
+                              title={
+                                Number(sale.paidAmount) > 0
+                                  ? t.sales.cancelBlockedConfirmedPayments
+                                  : t.sales.cancelSale
+                              }
                             >
-                              <XCircle className="h-4 w-4" />
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => setCancelTarget(sale)}
+                                disabled={Number(sale.paidAmount) > 0}
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <XCircle className="h-4 w-4" />
+                              </button>
+                            </span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadSalePdf(sale.id)}
-                            disabled={downloadingSaleId === sale.id}
-                            title={t.sales.downloadPdf}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-40"
-                          >
-                            <Download className="h-4 w-4" />
-                          </button>
+                          <PdfShareActions
+                            compact
+                            customerPhone={customerMap.get(sale.customerId)?.whatsapp}
+                            documentTitle={t.sales.downloadPdf}
+                            defaultFileName={buildDatedFileName(`resumo-venda-${sale.id.slice(0, 8)}`, "pdf")}
+                            fetchPdf={() => salesApi.downloadSalePdf(sale.id)}
+                            buildMessage={(file) =>
+                              buildWhatsAppDocumentMessage({
+                                templateWithProducts: t.whatsappShare.saleMessage,
+                                templateWithoutProducts: t.whatsappShare.saleMessageFallback,
+                                customerName: customerMap.get(sale.customerId)?.name || "",
+                                products: formatProductNamesForMessage(
+                                  sale.items,
+                                  t.whatsappShare.productConjunction
+                                ),
+                                ref: formatReferenceNumber(sale.saleNumber, sale.id),
+                                fileName: file,
+                              })
+                            }
+                            onSavedToast={t.sales.pdfDownloadedToast}
+                          />
                           <Link
                             href={`/sales/detail?id=${sale.id}`}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -360,7 +361,12 @@ function SalesContent() {
                     >
                       {customerMap.get(sale.customerId)?.name || sale.customerId.slice(0, 8)}
                     </Link>
-                    <p className="text-xs text-slate-500">{formatDate(sale.saleDate, locale)}</p>
+                    <p className="text-xs text-slate-500">
+                      <span className="font-semibold text-indigo-700">
+                        {formatReferenceNumber(sale.saleNumber, sale.id)}
+                      </span>{" "}
+                      · {formatDate(sale.saleDate, locale)}
+                    </p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
                     <EnumBadge category="saleStatus" value={sale.status} />
@@ -375,16 +381,28 @@ function SalesContent() {
                     {t.sales.outstanding}: {formatCurrency(sale.outstandingBalance)}
                   </span>
                 </div>
-                <div className="mt-3 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadSalePdf(sale.id)}
-                    disabled={downloadingSaleId === sale.id}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>PDF</span>
-                  </button>
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                  <PdfShareActions
+                    compact
+                    customerPhone={customerMap.get(sale.customerId)?.whatsapp}
+                    documentTitle={t.sales.downloadPdf}
+                    defaultFileName={buildDatedFileName(`resumo-venda-${sale.id.slice(0, 8)}`, "pdf")}
+                    fetchPdf={() => salesApi.downloadSalePdf(sale.id)}
+                    buildMessage={(file) =>
+                      buildWhatsAppDocumentMessage({
+                        templateWithProducts: t.whatsappShare.saleMessage,
+                        templateWithoutProducts: t.whatsappShare.saleMessageFallback,
+                        customerName: customerMap.get(sale.customerId)?.name || "",
+                        products: formatProductNamesForMessage(
+                          sale.items,
+                          t.whatsappShare.productConjunction
+                        ),
+                        ref: formatReferenceNumber(sale.saleNumber, sale.id),
+                        fileName: file,
+                      })
+                    }
+                    onSavedToast={t.sales.pdfDownloadedToast}
+                  />
                   {sale.status === "DRAFT" && (
                     <button
                       type="button"
@@ -418,7 +436,7 @@ function SalesContent() {
         loading={actionLoading}
       />
 
-      <ConfirmDialog
+      <PasswordConfirmDialog
         open={Boolean(cancelTarget)}
         onClose={() => setCancelTarget(null)}
         onConfirm={handleCancelSale}

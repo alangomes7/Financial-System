@@ -18,6 +18,8 @@ import br.com.financial.payment.entity.Payment;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.payment.repository.PaymentRepository;
+import br.com.financial.pdf.PdfBrandingService;
+import br.com.financial.pdf.PdfBrandingTheme;
 import br.com.financial.sale.dto.SaleItemResponse;
 import br.com.financial.sale.dto.SaleResponse;
 import br.com.financial.sale.entity.SaleFinancialStatus;
@@ -28,6 +30,11 @@ import br.com.financial.sale.service.SaleSummaryPdfService.GeneratedPdf;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.settings.entity.CompanySettings;
 import br.com.financial.settings.service.CompanySettingsService;
+import br.com.financial.support.TestFileFixtures;
+import com.lowagie.text.pdf.PRStream;
+import com.lowagie.text.pdf.PdfDictionary;
+import com.lowagie.text.pdf.PdfName;
+import com.lowagie.text.pdf.PdfObject;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import java.math.BigDecimal;
@@ -49,6 +56,7 @@ class SaleSummaryPdfServiceTest {
   private CustomerRepository customerRepository;
   private PaymentRepository paymentRepository;
   private CompanySettingsService companySettingsService;
+  private PdfBrandingService pdfBrandingService;
   private TenantAccessGuard tenantAccessGuard;
   private SaleSummaryPdfService pdfService;
 
@@ -62,6 +70,7 @@ class SaleSummaryPdfServiceTest {
     customerRepository = mock(CustomerRepository.class);
     paymentRepository = mock(PaymentRepository.class);
     companySettingsService = mock(CompanySettingsService.class);
+    pdfBrandingService = mock(PdfBrandingService.class);
     tenantAccessGuard = mock(TenantAccessGuard.class);
 
     Clock fixedClock = Clock.fixed(Instant.parse("2026-06-15T15:30:00Z"), ZoneOffset.UTC);
@@ -72,6 +81,7 @@ class SaleSummaryPdfServiceTest {
             customerRepository,
             paymentRepository,
             companySettingsService,
+            pdfBrandingService,
             tenantAccessGuard,
             fixedClock);
 
@@ -84,6 +94,8 @@ class SaleSummaryPdfServiceTest {
     settings.setTimezone("America/Sao_Paulo");
     when(companySettingsService.resolveSettingsOrDefault(companyId)).thenReturn(settings);
     when(companySettingsService.resolveZoneId(settings)).thenReturn(ZoneId.of("America/Sao_Paulo"));
+    when(pdfBrandingService.resolveTheme(companyId))
+        .thenReturn(PdfBrandingTheme.resolve(null, null, null, null));
   }
 
   @Test
@@ -238,6 +250,92 @@ class SaleSummaryPdfServiceTest {
         .contains("Empresa Simples")
         .contains("Nenhuma venda encontrada")
         .doesNotContain("null");
+    assertThat(hasEmbeddedImage(pdf.content())).isFalse();
+  }
+
+  @Test
+  void shouldEmbedTransparentPngLogoAndBrandColorsInSalesSummaryPdf() throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("Aviario Custom Marca");
+    company.setTaxIdentifier("11222333000181");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+    when(saleService.listSales(null, null)).thenReturn(List.of());
+
+    byte[] transparentLogo = TestFileFixtures.transparentPngBytes(180, 60);
+    when(pdfBrandingService.resolveTheme(companyId))
+        .thenReturn(PdfBrandingTheme.resolve("#065F46", "#047857", "#10B981", transparentLogo));
+
+    GeneratedPdf pdf = pdfService.generateSalesSummaryPdf(null, null);
+    assertThat(extractPdfText(pdf.content())).contains("Aviario Custom Marca");
+    assertThat(hasEmbeddedImage(pdf.content())).isTrue();
+  }
+
+  @Test
+  void shouldRenderCompanyCnpjPriorityWithOptionalCtfOrCpfFallbackOrOmissionInSalesPdf()
+      throws Exception {
+    when(saleService.listSales(null, null)).thenReturn(List.of());
+
+    // 1. Both CNPJ and CPF + CTF -> CNPJ + CTF displayed, CPF never shown
+    Company cnpjAndCtfCompany = new Company();
+    cnpjAndCtfCompany.setId(companyId);
+    cnpjAndCtfCompany.setName("Aviario Completo");
+    cnpjAndCtfCompany.setCnpj("11222333000181");
+    cnpjAndCtfCompany.setCpf("52998224725");
+    cnpjAndCtfCompany.setTaxIdentifier("11222333000181");
+    cnpjAndCtfCompany.setCtfNumber("1234567-8");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(cnpjAndCtfCompany));
+
+    String fullText = extractPdfText(pdfService.generateSalesSummaryPdf(null, null).content());
+    assertThat(fullText)
+        .contains("CNPJ: 11.222.333/0001-81")
+        .contains("CTF: 1234567-8")
+        .doesNotContain("CPF:");
+
+    // 2. CPF only without CTF -> CPF displayed cleanly, no CNPJ or CTF
+    Company cpfOnlyCompany = new Company();
+    cpfOnlyCompany.setId(companyId);
+    cpfOnlyCompany.setName("Criador Pessoa Fisica");
+    cpfOnlyCompany.setCpf("52998224725");
+    cpfOnlyCompany.setTaxIdentifier("52998224725");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(cpfOnlyCompany));
+
+    String cpfText = extractPdfText(pdfService.generateSalesSummaryPdf(null, null).content());
+    assertThat(cpfText)
+        .contains("CPF: 529.982.247-25")
+        .doesNotContain("CNPJ:")
+        .doesNotContain("CTF:");
+
+    // 3. Neither CNPJ nor CPF nor CTF -> omit cleanly without placeholder dashes
+    Company noDocsCompany = new Company();
+    noDocsCompany.setId(companyId);
+    noDocsCompany.setName("Aviario Sem Docs");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(noDocsCompany));
+
+    String noDocsText = extractPdfText(pdfService.generateSalesSummaryPdf(null, null).content());
+    assertThat(noDocsText)
+        .contains("Aviario Sem Docs")
+        .doesNotContain("CNPJ:")
+        .doesNotContain("CPF:")
+        .doesNotContain("CTF:");
+  }
+
+  private static boolean hasEmbeddedImage(byte[] pdfBytes) throws Exception {
+    try (PdfReader reader = new PdfReader(pdfBytes)) {
+      PdfDictionary resources = reader.getPageN(1).getAsDict(PdfName.RESOURCES);
+      PdfDictionary xObjects = resources != null ? resources.getAsDict(PdfName.XOBJECT) : null;
+      if (xObjects == null) {
+        return false;
+      }
+      for (PdfName key : xObjects.getKeys()) {
+        PdfObject obj = PdfReader.getPdfObject(xObjects.get(key));
+        if (obj instanceof PRStream stream
+            && PdfName.IMAGE.equals(stream.getAsName(PdfName.SUBTYPE))) {
+          return true;
+        }
+      }
+      return false;
+    }
   }
 
   private static String extractPdfText(byte[] pdfBytes) throws Exception {

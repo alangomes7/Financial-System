@@ -10,10 +10,20 @@ public class InstallmentMapper {
 
   public InstallmentResponse toResponse(
       Installment installment, InstallmentFinancialSummary summary) {
+    return toResponse(installment, summary, null, null);
+  }
+
+  public InstallmentResponse toResponse(
+      Installment installment,
+      InstallmentFinancialSummary summary,
+      Integer saleNumber,
+      Integer totalInstallments) {
     return new InstallmentResponse(
         installment.getId(),
         installment.getSaleId(),
+        saleNumber,
         installment.getInstallmentNumber(),
+        totalInstallments,
         installment.getAmount(),
         summary.paidAmount(),
         summary.outstandingBalance(),

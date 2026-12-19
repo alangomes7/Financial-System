@@ -9,7 +9,9 @@ import java.util.UUID;
 public record InstallmentResponse(
     UUID id,
     UUID saleId,
+    Integer saleNumber,
     Integer installmentNumber,
+    Integer totalInstallments,
     BigDecimal amount,
     BigDecimal paidAmount,
     BigDecimal outstandingBalance,
@@ -17,4 +19,33 @@ public record InstallmentResponse(
     boolean overdue,
     LocalDate dueDate,
     Instant createdAt,
-    Instant updatedAt) {}
+    Instant updatedAt) {
+
+  public InstallmentResponse(
+      UUID id,
+      UUID saleId,
+      Integer installmentNumber,
+      BigDecimal amount,
+      BigDecimal paidAmount,
+      BigDecimal outstandingBalance,
+      InstallmentStatus status,
+      boolean overdue,
+      LocalDate dueDate,
+      Instant createdAt,
+      Instant updatedAt) {
+    this(
+        id,
+        saleId,
+        null,
+        installmentNumber,
+        null,
+        amount,
+        paidAmount,
+        outstandingBalance,
+        status,
+        overdue,
+        dueDate,
+        createdAt,
+        updatedAt);
+  }
+}

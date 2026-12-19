@@ -1,6 +1,9 @@
 package br.com.financial.dashboard.dto;
 
 import br.com.financial.payment.dto.PaymentResponse;
+import br.com.financial.reconciliation.dto.CustomerCreditResponse;
+import br.com.financial.reconciliation.dto.CustomerDebitResponse;
+import br.com.financial.reconciliation.dto.PaymentReconciliationAdjustmentResponse;
 import br.com.financial.sale.dto.SaleResponse;
 import java.math.BigDecimal;
 import java.util.List;
@@ -19,4 +22,9 @@ public record CustomerFinancialHistoryResponse(
     long overdueInstallmentsCount,
     BigDecimal overdueAmount,
     List<SaleResponse> sales,
-    List<PaymentResponse> payments) {}
+    List<PaymentResponse> payments,
+    BigDecimal totalAvailableCredits,
+    BigDecimal totalOutstandingDebits,
+    List<CustomerCreditResponse> credits,
+    List<CustomerDebitResponse> debits,
+    List<PaymentReconciliationAdjustmentResponse> reconciliationAdjustments) {}

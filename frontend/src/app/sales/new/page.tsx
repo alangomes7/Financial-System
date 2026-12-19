@@ -3,11 +3,21 @@
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  PackagePlus,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { FormField, inputClassName } from "@/components/ui/FormField";
+import { QuickAddCustomerModal } from "@/components/quick-add/QuickAddCustomerModal";
+import { QuickAddProductModal } from "@/components/quick-add/QuickAddProductModal";
 import { customersApi, inventoryApi, productsApi, salesApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -28,6 +38,7 @@ interface DraftItemRow {
   key: string;
   productId: string;
   quantity: number;
+  unitPrice: string;
 }
 
 import {
@@ -75,6 +86,8 @@ function NewSaleContent() {
   const [validating, setValidating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
+  const [quickProductTargetKey, setQuickProductTargetKey] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -99,6 +112,7 @@ function NewSaleContent() {
               key: `${Date.now()}`,
               productId: prods[0].id,
               quantity: 1,
+              unitPrice: Number(prods[0].price).toFixed(2),
             },
           ]);
         }
@@ -122,11 +136,10 @@ function NewSaleContent() {
 
   const estimatedSubtotal = useMemo(() => {
     return items.reduce((acc, row) => {
-      const p = productMap.get(row.productId);
-      if (!p) return acc;
-      return acc + Number(p.price) * (Number(row.quantity) || 0);
+      const price = Math.max(0, Number(row.unitPrice) || 0);
+      return acc + price * (Number(row.quantity) || 0);
     }, 0);
-  }, [items, productMap]);
+  }, [items]);
 
   const discountVal = Math.max(0, Number(discountAmount) || 0);
   const estimatedTotal = Math.max(0, estimatedSubtotal - discountVal);
@@ -182,6 +195,7 @@ function NewSaleContent() {
         key: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         productId: products[0].id,
         quantity: 1,
+        unitPrice: Number(products[0].price).toFixed(2),
       },
     ]);
     setValidationResults(null);
@@ -195,6 +209,62 @@ function NewSaleContent() {
   const updateItemRow = (key: string, patch: Partial<DraftItemRow>) => {
     setItems((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
     setValidationResults(null);
+  };
+
+  const handleCustomerQuickCreated = async (created: CustomerResponse) => {
+    setCustomers((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
+    setCustomerId(created.id);
+    setFieldErrors((prev) => {
+      if (!prev.customerId) return prev;
+      const next = { ...prev };
+      delete next.customerId;
+      return next;
+    });
+    try {
+      const refreshed = await customersApi.list();
+      setCustomers(
+        refreshed.some((c) => c.id === created.id) ? refreshed : [...refreshed, created]
+      );
+    } catch {
+      // Keep optimistic list with newly created customer
+    }
+  };
+
+  const handleProductQuickCreated = async (created: ProductResponse) => {
+    const targetKey = quickProductTargetKey;
+    const defaultPrice = Number(created.price).toFixed(2);
+    setProducts((prev) => (prev.some((p) => p.id === created.id) ? prev : [...prev, created]));
+    setItems((prev) => {
+      if (targetKey && targetKey !== "__new__" && prev.some((r) => r.key === targetKey)) {
+        return prev.map((r) =>
+          r.key === targetKey ? { ...r, productId: created.id, unitPrice: defaultPrice } : r
+        );
+      }
+      const emptyRow = prev.find((r) => !r.productId);
+      if (emptyRow) {
+        return prev.map((r) =>
+          r.key === emptyRow.key ? { ...r, productId: created.id, unitPrice: defaultPrice } : r
+        );
+      }
+      return [
+        ...prev,
+        {
+          key: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          productId: created.id,
+          quantity: 1,
+          unitPrice: defaultPrice,
+        },
+      ];
+    });
+    setValidationResults(null);
+    try {
+      const refreshed = await productsApi.list();
+      setProducts(
+        refreshed.some((p) => p.id === created.id) ? refreshed : [...refreshed, created]
+      );
+    } catch {
+      // Keep optimistic list with newly created product
+    }
   };
 
   const handleValidateStock = async () => {
@@ -242,6 +312,7 @@ function NewSaleContent() {
         items: items.map((i) => ({
           productId: i.productId,
           quantity: Math.max(1, Number(i.quantity) || 1),
+          unitPrice: Math.max(0, Number(i.unitPrice) || 0),
         })),
         installmentCount: Math.max(1, Math.min(120, Number(installmentCount) || 1)),
         firstDueDate,
@@ -286,19 +357,31 @@ function NewSaleContent() {
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField label={t.sales.customer} error={fieldErrors.customerId} required>
-                  <select
-                    required
-                    value={customerId}
-                    onChange={(e) => setCustomerId(e.target.value)}
-                    className={inputClassName}
-                  >
-                    <option value="">{t.sales.selectCustomer}</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({formatCpf(c.cpf)})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-2">
+                    <select
+                      required
+                      value={customerId}
+                      onChange={(e) => setCustomerId(e.target.value)}
+                      className={`${inputClassName} min-w-0 flex-1`}
+                    >
+                      <option value="">{t.sales.selectCustomer}</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({formatCpf(c.cpf)})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setQuickCustomerOpen(true)}
+                      title={t.quickAdd.addCustomerTooltip}
+                      aria-label={t.quickAdd.addCustomer}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      <span className="hidden sm:inline">{t.quickAdd.addCustomer}</span>
+                    </button>
+                  </div>
                 </FormField>
 
                 <FormField label={t.sales.saleDate} hint={t.common.optional}>
@@ -328,7 +411,16 @@ function NewSaleContent() {
                 <h2 className="text-base font-bold text-slate-900">
                   {t.sales.itemsTitle}
                 </h2>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuickProductTargetKey("__new__")}
+                    title={t.quickAdd.addProductTooltip}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50"
+                  >
+                    <PackagePlus className="h-3.5 w-3.5" />
+                    <span>{t.quickAdd.addProduct}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleValidateStock()}
@@ -342,7 +434,7 @@ function NewSaleContent() {
                     type="button"
                     onClick={addItemRow}
                     disabled={products.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>{t.sales.addItem}</span>
@@ -353,7 +445,11 @@ function NewSaleContent() {
               <div className="space-y-3">
                 {items.map((row) => {
                   const prod = productMap.get(row.productId);
-                  const lineSubtotal = prod ? Number(prod.price) * (row.quantity || 0) : 0;
+                  const numericUnitPrice = Math.max(0, Number(row.unitPrice) || 0);
+                  const lineSubtotal = numericUnitPrice * (row.quantity || 0);
+                  const priceDiffers =
+                    prod !== undefined &&
+                    Math.abs(numericUnitPrice - Number(prod.price)) > 0.001;
                   const valRes = validationResults?.find(
                     (v) => v.productId === row.productId
                   );
@@ -364,14 +460,21 @@ function NewSaleContent() {
                       className="rounded-xl border border-slate-200 bg-slate-50/50 p-3"
                     >
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-center">
-                        <div className="sm:col-span-6">
+                        <div className="flex items-center gap-1.5 sm:col-span-5">
                           <select
                             required
                             value={row.productId}
-                            onChange={(e) =>
-                              updateItemRow(row.key, { productId: e.target.value })
-                            }
-                            className={inputClassName}
+                            onChange={(e) => {
+                              const nextProductId = e.target.value;
+                              const nextProduct = productMap.get(nextProductId);
+                              updateItemRow(row.key, {
+                                productId: nextProductId,
+                                unitPrice: nextProduct
+                                  ? Number(nextProduct.price).toFixed(2)
+                                  : "",
+                              });
+                            }}
+                            className={`${inputClassName} min-w-0 flex-1`}
                           >
                             <option value="">{t.sales.selectProduct}</option>
                             {products.map((p) => (
@@ -381,9 +484,39 @@ function NewSaleContent() {
                               </option>
                             ))}
                           </select>
+                          <button
+                            type="button"
+                            onClick={() => setQuickProductTargetKey(row.key)}
+                            title={t.quickAdd.addProductTooltip}
+                            aria-label={t.quickAdd.addProduct}
+                            className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 transition hover:bg-indigo-100"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
                         </div>
 
                         <div className="flex items-center gap-2 sm:col-span-3">
+                          <label className="text-xs font-semibold text-slate-500 sm:hidden">
+                            {t.sales.saleUnitPrice}:
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            required
+                            aria-label={t.sales.saleUnitPrice}
+                            placeholder={t.sales.saleUnitPrice}
+                            value={row.unitPrice}
+                            onChange={(e) =>
+                              updateItemRow(row.key, {
+                                unitPrice: e.target.value,
+                              })
+                            }
+                            className={`${inputClassName} tabular-nums`}
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-2 sm:col-span-2">
                           <label className="text-xs font-semibold text-slate-500 sm:hidden">
                             {t.sales.qty}:
                           </label>
@@ -392,6 +525,7 @@ function NewSaleContent() {
                             min={1}
                             step={1}
                             required
+                            aria-label={t.sales.qty}
                             value={row.quantity}
                             onChange={(e) =>
                               updateItemRow(row.key, {
@@ -402,7 +536,7 @@ function NewSaleContent() {
                           />
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 sm:col-span-3 sm:justify-end">
+                        <div className="flex items-center justify-between gap-2 sm:col-span-2 sm:justify-end">
                           <span className="tabular-nums text-sm font-bold text-slate-900">
                             {formatCurrency(lineSubtotal)}
                           </span>
@@ -418,6 +552,15 @@ function NewSaleContent() {
                           )}
                         </div>
                       </div>
+
+                      {priceDiffers && prod && (
+                        <p className="mt-1.5 text-xs text-slate-500">
+                          {t.sales.referencePrice}:{" "}
+                          <span className="tabular-nums font-medium">
+                            {formatCurrency(prod.price)}
+                          </span>
+                        </p>
+                      )}
 
                       {valRes && (
                         <p
@@ -580,6 +723,18 @@ function NewSaleContent() {
           </div>
         </form>
       )}
+
+      <QuickAddCustomerModal
+        open={quickCustomerOpen}
+        onClose={() => setQuickCustomerOpen(false)}
+        onCreated={(created) => void handleCustomerQuickCreated(created)}
+      />
+
+      <QuickAddProductModal
+        open={quickProductTargetKey !== null}
+        onClose={() => setQuickProductTargetKey(null)}
+        onCreated={(created) => void handleProductQuickCreated(created)}
+      />
     </AppShell>
   );
 }

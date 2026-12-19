@@ -1,25 +1,44 @@
 package br.com.financial.settings.service;
 
 import br.com.financial.common.exception.BadRequestException;
-import br.com.financial.notification.entity.NotificationChannel;
+import br.com.financial.common.exception.ResourceNotFoundException;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.settings.dto.CompanySettingsResponse;
+import br.com.financial.settings.dto.UpdateCompanyBrandingRequest;
 import br.com.financial.settings.dto.UpdateCompanySettingsRequest;
 import br.com.financial.settings.entity.CompanySettings;
 import br.com.financial.settings.repository.CompanySettingsRepository;
+import br.com.financial.storage.FileStorageService;
+import br.com.financial.storage.FileValidationService;
+import br.com.financial.storage.FileValidationService.ValidatedUpload;
+import br.com.financial.storage.StorageCategory;
+import br.com.financial.storage.StoredFile;
+import br.com.financial.storage.TransactionalStorageCleaner;
 import java.time.DateTimeException;
 import java.time.ZoneId;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @RequiredArgsConstructor
 public class CompanySettingsService {
 
+  private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9A-Fa-f]{6}$");
+
   private final CompanySettingsRepository companySettingsRepository;
   private final TenantAccessGuard tenantAccessGuard;
+  private final FileStorageService fileStorageService;
+  private final FileValidationService fileValidationService;
+  private final TransactionalStorageCleaner transactionalStorageCleaner;
+
+  public record CompanyLogoDownload(Resource resource, String contentType) {}
 
   @Transactional
   public CompanySettingsResponse getCurrentSettings() {
@@ -34,19 +53,79 @@ public class CompanySettingsService {
     ZoneId zoneId = parseZoneId(request.timezone());
 
     CompanySettings settings = getOrCreateDefaults(companyId);
-    settings.setAutomaticRemindersEnabled(request.automaticRemindersEnabled());
-    settings.setReminderDaysBefore(request.reminderDaysBefore());
-    settings.setReminderDaysAfter(request.reminderDaysAfter());
-    settings.setMaxRemindersPerInstallment(request.maxRemindersPerInstallment());
-    settings.setMinimumReminderIntervalDays(request.minimumReminderIntervalDays());
     settings.setTimezone(zoneId.getId());
-    if (request.defaultReminderChannel() != null) {
-      settings.setDefaultReminderChannel(request.defaultReminderChannel());
-    } else if (settings.getDefaultReminderChannel() == null) {
-      settings.setDefaultReminderChannel(NotificationChannel.WHATSAPP);
-    }
 
     settings = companySettingsRepository.save(settings);
+    return toResponse(settings);
+  }
+
+  @Transactional
+  public CompanySettingsResponse updateCurrentBranding(UpdateCompanyBrandingRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    CompanySettings settings = getOrCreateDefaults(companyId);
+    settings.setBrandPrimaryColor(normalizeHexColor(request.brandPrimaryColor(), "primary"));
+    settings.setBrandSecondaryColor(normalizeHexColor(request.brandSecondaryColor(), "secondary"));
+    settings.setBrandAccentColor(normalizeHexColor(request.brandAccentColor(), "accent"));
+    settings = companySettingsRepository.save(settings);
+    return toResponse(settings);
+  }
+
+  @Transactional
+  public CompanySettingsResponse uploadCompanyLogo(MultipartFile file) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    ValidatedUpload validated = fileValidationService.validateCompanyLogo(file);
+    CompanySettings settings = getOrCreateDefaults(companyId);
+    String previousKey = settings.getLogoStorageKey();
+
+    StoredFile stored =
+        fileStorageService.store(
+            companyId,
+            StorageCategory.COMPANY_LOGOS,
+            validated.sanitizedFileName(),
+            validated.detectedContentType(),
+            validated.bytes());
+    transactionalStorageCleaner.deleteOnRollback(stored.storageKey());
+
+    settings.setLogoStorageKey(stored.storageKey());
+    settings.setLogoContentType(stored.contentType());
+    settings = companySettingsRepository.save(settings);
+
+    if (StringUtils.hasText(previousKey) && !previousKey.equals(stored.storageKey())) {
+      transactionalStorageCleaner.deleteAfterCommit(previousKey);
+    }
+    return toResponse(settings);
+  }
+
+  @Transactional(readOnly = true)
+  public CompanyLogoDownload loadCompanyLogo() {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    CompanySettings settings =
+        companySettingsRepository
+            .findByCompanyId(companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Company logo not configured"));
+    if (!StringUtils.hasText(settings.getLogoStorageKey())
+        || !fileStorageService.exists(settings.getLogoStorageKey())) {
+      throw new ResourceNotFoundException("Company logo not configured");
+    }
+    String contentType =
+        StringUtils.hasText(settings.getLogoContentType())
+            ? settings.getLogoContentType()
+            : "image/png";
+    return new CompanyLogoDownload(
+        fileStorageService.loadAsResource(settings.getLogoStorageKey()), contentType);
+  }
+
+  @Transactional
+  public CompanySettingsResponse deleteCompanyLogo() {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    CompanySettings settings = getOrCreateDefaults(companyId);
+    String previousKey = settings.getLogoStorageKey();
+    settings.setLogoStorageKey(null);
+    settings.setLogoContentType(null);
+    settings = companySettingsRepository.save(settings);
+    if (StringUtils.hasText(previousKey)) {
+      transactionalStorageCleaner.deleteAfterCommit(previousKey);
+    }
     return toResponse(settings);
   }
 
@@ -81,19 +160,29 @@ public class CompanySettingsService {
     }
   }
 
+  private static String normalizeHexColor(String raw, String fieldLabel) {
+    if (!StringUtils.hasText(raw)) {
+      return null;
+    }
+    String trimmed = raw.trim();
+    if (!HEX_COLOR_PATTERN.matcher(trimmed).matches()) {
+      throw new BadRequestException(
+          "Invalid " + fieldLabel + " brand color; expected #RRGGBB hex format");
+    }
+    return trimmed.toUpperCase(Locale.ROOT);
+  }
+
   private static CompanySettingsResponse toResponse(CompanySettings settings) {
+    boolean hasLogo = StringUtils.hasText(settings.getLogoStorageKey());
     return new CompanySettingsResponse(
         settings.getId(),
         settings.getCompanyId(),
-        settings.isAutomaticRemindersEnabled(),
-        settings.getReminderDaysBefore(),
-        settings.getReminderDaysAfter(),
-        settings.getMaxRemindersPerInstallment(),
-        settings.getMinimumReminderIntervalDays(),
         settings.getTimezone(),
-        settings.getDefaultReminderChannel() != null
-            ? settings.getDefaultReminderChannel()
-            : NotificationChannel.WHATSAPP,
+        hasLogo,
+        hasLogo ? "/api/settings/branding/logo" : null,
+        settings.getBrandPrimaryColor(),
+        settings.getBrandSecondaryColor(),
+        settings.getBrandAccentColor(),
         settings.getCreatedAt(),
         settings.getUpdatedAt());
   }

@@ -16,14 +16,30 @@ public class CompanyMapper {
     if (dto == null) {
       return null;
     }
+    String postalCode = normalizePostalCode(dto.postalCode());
+    String street = trimToNull(dto.street());
+    String number = trimToNull(dto.number());
+    String complement = trimToNull(dto.complement());
+    String neighborhood = trimToNull(dto.neighborhood());
+    String city = trimToNull(dto.city());
+    String state = normalizeState(dto.state());
+    if (postalCode == null
+        && street == null
+        && number == null
+        && complement == null
+        && neighborhood == null
+        && city == null
+        && state == null) {
+      return null;
+    }
     CompanyAddress address = new CompanyAddress();
-    address.setPostalCode(normalizePostalCode(dto.postalCode()));
-    address.setStreet(trimToNull(dto.street()));
-    address.setNumber(trimToNull(dto.number()));
-    address.setComplement(trimToNull(dto.complement()));
-    address.setNeighborhood(trimToNull(dto.neighborhood()));
-    address.setCity(trimToNull(dto.city()));
-    address.setState(normalizeState(dto.state()));
+    address.setPostalCode(postalCode);
+    address.setStreet(street);
+    address.setNumber(number);
+    address.setComplement(complement);
+    address.setNeighborhood(neighborhood);
+    address.setCity(city);
+    address.setState(state);
     return address;
   }
 
@@ -41,9 +57,23 @@ public class CompanyMapper {
               address.getCity(),
               address.getState());
     }
+    String cnpj = company.getCnpj();
+    String cpf = company.getCpf();
+    if (cnpj == null && cpf == null && StringUtils.hasText(company.getTaxIdentifier())) {
+      String digits = company.getTaxIdentifier().replaceAll("\\D", "");
+      if (digits.length() == 14) {
+        cnpj = digits;
+      } else if (digits.length() == 11) {
+        cpf = digits;
+      }
+    }
+
     return new CompanyResponse(
         company.getId(),
         company.getTaxIdentifier(),
+        cnpj,
+        cpf,
+        company.getCtfNumber(),
         company.getName(),
         company.getEmail(),
         company.getPhone(),

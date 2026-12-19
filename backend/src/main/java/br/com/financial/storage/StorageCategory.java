@@ -2,7 +2,7 @@ package br.com.financial.storage;
 
 public enum StorageCategory {
   CUSTOMER_PHOTOS("customers/photos"),
-  REMINDER_ATTACHMENTS("reminders/attachments");
+  COMPANY_LOGOS("companies/logos");
 
   private final String path;
 

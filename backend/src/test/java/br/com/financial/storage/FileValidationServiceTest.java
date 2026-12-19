@@ -19,7 +19,6 @@ class FileValidationServiceTest {
   void setUp() {
     StorageProperties props = new StorageProperties();
     props.setMaxFileSizeBytes(512_000L);
-    props.setMaxReminderAttachmentSizeBytes(10_485_760L);
     validationService = new FileValidationService(props);
   }
 
@@ -41,14 +40,6 @@ class FileValidationServiceTest {
         new MockMultipartFile("file", "photo.webp", "image/webp", TestFileFixtures.webpBytes(256));
     assertThat(validationService.validateCustomerPhoto(webp).detectedContentType())
         .isEqualTo("image/webp");
-
-    MockMultipartFile pdf =
-        new MockMultipartFile(
-            "files", "../../folder/boleto.pdf", "application/pdf", TestFileFixtures.pdfBytes(10_485_760));
-    ValidatedUpload pdfRes = validationService.validateReminderAttachment(pdf);
-    assertThat(pdfRes.detectedContentType()).isEqualTo("application/pdf");
-    assertThat(pdfRes.sanitizedFileName()).isEqualTo("boleto.pdf");
-    assertThat(pdfRes.size()).isEqualTo(10_485_760L);
   }
 
   @Test
@@ -60,13 +51,6 @@ class FileValidationServiceTest {
         .isInstanceOf(BadRequestException.class)
         .hasMessageContaining("500 KB");
 
-    MockMultipartFile oversizedPdf =
-        new MockMultipartFile(
-            "files", "huge.pdf", "application/pdf", TestFileFixtures.pdfBytes(10_485_761));
-    assertThatThrownBy(() -> validationService.validateReminderAttachment(oversizedPdf))
-        .isInstanceOf(BadRequestException.class)
-        .hasMessageContaining("10 MB");
-
     MockMultipartFile empty =
         new MockMultipartFile("file", "empty.png", "image/png", new byte[0]);
     assertThatThrownBy(() -> validationService.validateCustomerPhoto(empty))
@@ -77,16 +61,6 @@ class FileValidationServiceTest {
         new MockMultipartFile(
             "file", "doc.pdf", "application/pdf", TestFileFixtures.pdfBytes(100));
     assertThatThrownBy(() -> validationService.validateCustomerPhoto(pdfAsPhoto))
-        .isInstanceOf(BadRequestException.class);
-
-    // Spoofed executable/plain-text renamed to .pdf or .png must fail magic-byte inspection
-    MockMultipartFile spoofedPdf =
-        new MockMultipartFile(
-            "files",
-            "script.pdf",
-            "application/pdf",
-            "MZ-not-a-pdf".getBytes(StandardCharsets.UTF_8));
-    assertThatThrownBy(() -> validationService.validateReminderAttachment(spoofedPdf))
         .isInstanceOf(BadRequestException.class);
 
     MockMultipartFile svg =

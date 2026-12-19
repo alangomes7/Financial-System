@@ -2,6 +2,7 @@ package br.com.financial.sale.service;
 
 import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ResourceNotFoundException;
+import br.com.financial.company.repository.CompanyRepository;
 import br.com.financial.customer.repository.CustomerRepository;
 import br.com.financial.installment.entity.Installment;
 import br.com.financial.installment.repository.InstallmentRepository;
@@ -15,6 +16,7 @@ import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.payment.repository.PaymentRepository;
 import br.com.financial.product.entity.Product;
 import br.com.financial.product.repository.ProductRepository;
+import br.com.financial.sale.dto.CancelSaleRequest;
 import br.com.financial.sale.dto.CreateSaleItemRequest;
 import br.com.financial.sale.dto.CreateSaleRequest;
 import br.com.financial.sale.dto.SaleResponse;
@@ -25,6 +27,8 @@ import br.com.financial.sale.entity.SaleStatus;
 import br.com.financial.sale.mapper.SaleMapper;
 import br.com.financial.sale.repository.SaleItemRepository;
 import br.com.financial.sale.repository.SaleRepository;
+import br.com.financial.security.AuthenticatedPrincipal;
+import br.com.financial.security.PasswordConfirmationService;
 import br.com.financial.security.TenantAccessGuard;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -52,6 +56,7 @@ public class SaleService {
   private final SaleItemRepository saleItemRepository;
   private final InstallmentRepository installmentRepository;
   private final PaymentRepository paymentRepository;
+  private final CompanyRepository companyRepository;
   private final CustomerRepository customerRepository;
   private final ProductRepository productRepository;
   private final SaleCalculationService saleCalculationService;
@@ -60,11 +65,16 @@ public class SaleService {
   private final InventoryService inventoryService;
   private final SaleMapper saleMapper;
   private final TenantAccessGuard tenantAccessGuard;
+  private final PasswordConfirmationService passwordConfirmationService;
   private final Clock clock;
 
   @Transactional
   public SaleResponse createSale(CreateSaleRequest request) {
     UUID companyId = tenantAccessGuard.requireTenantId();
+
+    companyRepository
+        .findByIdForUpdate(companyId)
+        .orElseThrow(() -> new ResourceNotFoundException("Company not found"));
 
     customerRepository
         .findByIdAndCompanyIdAndDeletedAtIsNull(request.customerId(), companyId)
@@ -87,11 +97,17 @@ public class SaleService {
             ? BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY)
             : request.discountAmount().setScale(2, RoundingMode.UNNECESSARY);
 
+    List<BigDecimal> unitPrices = new ArrayList<>(request.items().size());
     List<BigDecimal> subtotals = new ArrayList<>(request.items().size());
     for (CreateSaleItemRequest itemRequest : request.items()) {
       Product product = productsById.get(itemRequest.productId());
+      BigDecimal effectiveUnitPrice =
+          itemRequest.unitPrice() != null
+              ? itemRequest.unitPrice().setScale(2, RoundingMode.HALF_UP)
+              : product.getPrice().setScale(2, RoundingMode.UNNECESSARY);
+      unitPrices.add(effectiveUnitPrice);
       subtotals.add(
-          saleCalculationService.calculateSubtotal(itemRequest.quantity(), product.getPrice()));
+          saleCalculationService.calculateSubtotal(itemRequest.quantity(), effectiveUnitPrice));
     }
 
     BigDecimal totalAmount = saleCalculationService.calculateTotal(subtotals, discountAmount);
@@ -107,6 +123,7 @@ public class SaleService {
     Sale sale = new Sale();
     sale.setCompanyId(companyId);
     sale.setCustomerId(request.customerId());
+    sale.setSaleNumber(saleRepository.findMaxSaleNumberByCompanyId(companyId) + 1);
     sale.setSaleDate(request.saleDate() != null ? request.saleDate() : Instant.now(clock));
     sale.setTotalAmount(totalAmount);
     sale.setDiscountAmount(discountAmount);
@@ -125,7 +142,7 @@ public class SaleService {
       saleItem.setProductId(product.getId());
       saleItem.setProductName(product.getName());
       saleItem.setQuantity(itemRequest.quantity());
-      saleItem.setUnitPrice(product.getPrice().setScale(2, RoundingMode.UNNECESSARY));
+      saleItem.setUnitPrice(unitPrices.get(i));
       saleItem.setSubtotal(subtotals.get(i));
       saleItems.add(saleItem);
     }
@@ -224,7 +241,16 @@ public class SaleService {
 
   @Transactional
   public SaleResponse cancelSale(UUID saleId) {
+    return cancelSale(saleId, null);
+  }
+
+  @Transactional
+  public SaleResponse cancelSale(UUID saleId, CancelSaleRequest request) {
     UUID companyId = tenantAccessGuard.requireTenantId();
+    AuthenticatedPrincipal actor =
+        passwordConfirmationService.verifyCurrentUserPassword(
+            request != null ? request.password() : null);
+
     Sale sale =
         saleRepository
             .findByIdAndCompanyIdForUpdate(saleId, companyId)
@@ -242,7 +268,20 @@ public class SaleService {
         && paymentRepository.existsByCompanyIdAndInstallmentIdInAndStatus(
             companyId, installmentIds, PaymentStatus.CONFIRMED)) {
       throw new ConflictException(
-          "Cannot cancel a sale with confirmed payments; cancel or refund payments first");
+          "This sale cannot be canceled because it has confirmed payments. Review the financial history before proceeding.");
+    }
+
+    if (request == null || !Boolean.FALSE.equals(request.excludePendingPayments())) {
+      BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
+      for (Installment inst : installments) {
+        if (inst.getOriginalAmount() == null) {
+          inst.setOriginalAmount(inst.getAmount());
+        }
+        inst.setAmount(zero);
+      }
+      if (!installments.isEmpty()) {
+        installmentRepository.saveAll(installments);
+      }
     }
 
     List<SaleItem> saleItems =
@@ -252,8 +291,20 @@ public class SaleService {
       inventoryService.restoreStockForSale(companyId, sale.getId(), aggregateQuantities(saleItems));
     }
 
+    Instant now = Instant.now(clock);
     sale.setStatus(SaleStatus.CANCELLED);
-    sale.setCancelledAt(Instant.now(clock));
+    sale.setCancelledAt(now);
+
+    StringBuilder auditEntry = new StringBuilder();
+    auditEntry.append("[CANCELLED ").append(now).append(" by ").append(actor.email()).append("]");
+    if (request != null && StringUtils.hasText(request.reason())) {
+      auditEntry.append(" Reason: ").append(request.reason().trim());
+    }
+    sale.setNotes(
+        StringUtils.hasText(sale.getNotes())
+            ? sale.getNotes() + "\n" + auditEntry
+            : auditEntry.toString());
+
     sale = saleRepository.save(sale);
 
     return buildEnrichedResponse(sale, saleItems, installments, Map.of(), LocalDate.now(clock));
@@ -277,6 +328,12 @@ public class SaleService {
 
   @Transactional(readOnly = true)
   public List<SaleResponse> listSales(UUID customerId, SaleStatus status) {
+    return listSales(customerId, status, false);
+  }
+
+  @Transactional(readOnly = true)
+  public List<SaleResponse> listSales(
+      UUID customerId, SaleStatus status, boolean includeCancelled) {
     UUID companyId = tenantAccessGuard.requireTenantId();
 
     List<Sale> sales;
@@ -294,6 +351,10 @@ public class SaleService {
               companyId, status);
     } else {
       sales = saleRepository.findAllByCompanyIdOrderBySaleDateDescCreatedAtDesc(companyId);
+    }
+
+    if (status == null && !includeCancelled) {
+      sales = sales.stream().filter(s -> s.getStatus() != SaleStatus.CANCELLED).toList();
     }
 
     if (sales.isEmpty()) {

@@ -12,6 +12,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import org.springframework.util.StringUtils;
 
 public final class BrazilianFormatters {
@@ -203,5 +204,66 @@ public final class BrazilianFormatters {
       return second.trim();
     }
     return null;
+  }
+
+  public static String formatRefNumber(Integer sequentialNumber, UUID fallbackId) {
+    if (sequentialNumber != null && sequentialNumber > 0) {
+      return String.format(Locale.ROOT, "#%03d", sequentialNumber);
+    }
+    if (fallbackId != null) {
+      return "#" + fallbackId.toString().substring(0, 8).toUpperCase(Locale.ROOT);
+    }
+    return "#—";
+  }
+
+  public static String formatSaleInstallmentLabelPtBr(
+      Integer saleNumber,
+      UUID saleId,
+      Integer installmentNumber,
+      Integer totalInstallments) {
+    String saleRef = "Venda " + formatRefNumber(saleNumber, saleId);
+    if (installmentNumber == null) {
+      return saleRef;
+    }
+    String totalPart = totalInstallments != null && totalInstallments > 0 ? "/" + totalInstallments : "";
+    return saleRef + " — Parcela " + installmentNumber + totalPart;
+  }
+
+  public static String formatReservationInstallmentLabelPtBr(
+      Integer reservationNumber,
+      UUID reservationId,
+      Integer installmentNumber,
+      Integer totalInstallments) {
+    String resRef = "Reserva " + formatRefNumber(reservationNumber, reservationId);
+    if (installmentNumber == null) {
+      return resRef;
+    }
+    String totalPart = totalInstallments != null && totalInstallments > 0 ? "/" + totalInstallments : "";
+    return resRef + " — Parcela " + installmentNumber + totalPart;
+  }
+
+  public static String formatSalePaymentLabelPtBr(
+      Integer saleNumber, UUID saleId, Integer paymentNumber, Integer expectedPayments) {
+    String saleRef = "Venda " + formatRefNumber(saleNumber, saleId);
+    if (paymentNumber == null) {
+      return saleRef;
+    }
+    String totalPart =
+        expectedPayments != null && expectedPayments > 0 ? "/" + expectedPayments : "";
+    return saleRef + " — Pagamento " + paymentNumber + totalPart;
+  }
+
+  public static String formatReservationPaymentLabelPtBr(
+      Integer reservationNumber,
+      UUID reservationId,
+      Integer paymentNumber,
+      Integer expectedPayments) {
+    String resRef = "Reserva " + formatRefNumber(reservationNumber, reservationId);
+    if (paymentNumber == null) {
+      return resRef;
+    }
+    String totalPart =
+        expectedPayments != null && expectedPayments > 0 ? "/" + expectedPayments : "";
+    return resRef + " — Pagamento " + paymentNumber + totalPart;
   }
 }

@@ -7,11 +7,18 @@ import br.com.financial.company.repository.CompanyRepository;
 import br.com.financial.customer.entity.Customer;
 import br.com.financial.customer.repository.CustomerRepository;
 import br.com.financial.installment.dto.InstallmentResponse;
+import br.com.financial.installment.entity.Installment;
 import br.com.financial.installment.entity.InstallmentStatus;
 import br.com.financial.payment.entity.Payment;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.payment.repository.PaymentRepository;
+import br.com.financial.payment.service.PaymentSequenceCalculator;
+import br.com.financial.payment.service.PaymentSequenceCalculator.PaymentPosition;
+import br.com.financial.pdf.PdfBrandingRenderer;
+import br.com.financial.pdf.PdfBrandingRenderer.BrandedFooterPageEvent;
+import br.com.financial.pdf.PdfBrandingService;
+import br.com.financial.pdf.PdfBrandingTheme;
 import br.com.financial.sale.dto.SaleItemResponse;
 import br.com.financial.sale.dto.SaleResponse;
 import br.com.financial.sale.entity.SaleFinancialStatus;
@@ -30,12 +37,8 @@ import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.BaseFont;
-import com.lowagie.text.pdf.ColumnText;
-import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
-import com.lowagie.text.pdf.PdfPageEventHelper;
-import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
@@ -64,8 +67,6 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class SaleSummaryPdfService {
 
-  private static final Color INDIGO_DARK = new Color(49, 46, 129);
-  private static final Color INDIGO_SOFT = new Color(238, 242, 255);
   private static final Color SLATE_900 = new Color(15, 23, 42);
   private static final Color SLATE_700 = new Color(51, 65, 85);
   private static final Color SLATE_500 = new Color(100, 116, 139);
@@ -75,15 +76,8 @@ public class SaleSummaryPdfService {
   private static final Color AMBER_700 = new Color(180, 83, 9);
   private static final Color ROSE_700 = new Color(190, 18, 60);
 
-  private static final Font FONT_TITLE = font(16, Font.BOLD, Color.WHITE);
-  private static final Font FONT_HEADER_SUB = font(9, Font.NORMAL, new Color(224, 231, 255));
-  private static final Font FONT_COMPANY_NAME = font(13, Font.BOLD, Color.WHITE);
-  private static final Font FONT_SECTION = font(11, Font.BOLD, INDIGO_DARK);
   private static final Font FONT_LABEL = font(8, Font.BOLD, SLATE_500);
   private static final Font FONT_VALUE = font(9.5f, Font.NORMAL, SLATE_900);
-  private static final Font FONT_VALUE_BOLD = font(9.5f, Font.BOLD, SLATE_900);
-  private static final Font FONT_KPI_VALUE = font(11.5f, Font.BOLD, SLATE_900);
-  private static final Font FONT_TH = font(8.5f, Font.BOLD, SLATE_700);
   private static final Font FONT_TD = font(8.5f, Font.NORMAL, SLATE_900);
   private static final Font FONT_TD_BOLD = font(8.5f, Font.BOLD, SLATE_900);
   private static final Font FONT_SMALL_MUTED = font(8, Font.NORMAL, SLATE_500);
@@ -95,6 +89,7 @@ public class SaleSummaryPdfService {
   private final CustomerRepository customerRepository;
   private final PaymentRepository paymentRepository;
   private final CompanySettingsService companySettingsService;
+  private final PdfBrandingService pdfBrandingService;
   private final TenantAccessGuard tenantAccessGuard;
   private final Clock clock;
 
@@ -105,6 +100,7 @@ public class SaleSummaryPdfService {
     UUID companyId = tenantAccessGuard.requireTenantId();
     Company company = loadCompany(companyId);
     ZoneId zoneId = resolveCompanyZone(companyId);
+    PdfBrandingTheme theme = pdfBrandingService.resolveTheme(companyId);
     Instant generatedAt = Instant.now(clock);
 
     SaleResponse sale = saleService.getSale(saleId);
@@ -133,27 +129,32 @@ public class SaleSummaryPdfService {
 
     byte[] bytes =
         renderPdf(
+            company,
+            theme,
             generatedAt,
             zoneId,
             document -> {
-              addCompanyHeader(
+              PdfBrandingRenderer.addBrandedCompanyHeader(
                   document,
                   company,
+                  theme,
                   "Resumo Detalhado da Venda",
-                  "Referência #" + shortRef(sale.id()),
+                  "Referência " + BrazilianFormatters.formatRefNumber(sale.saleNumber(), sale.id()),
                   generatedAt,
                   zoneId);
 
               addCustomerSection(
                   document,
+                  theme,
                   customer,
-                  "Cliente vinculado à venda #" + shortRef(sale.id()));
+                  "Cliente vinculado à venda "
+                      + BrazilianFormatters.formatRefNumber(sale.saleNumber(), sale.id()));
 
-              addSingleSaleOverview(document, sale, zoneId);
-              addSaleItemsTable(document, sale.items());
-              addInstallmentsTable(document, sale.installments(), zoneId);
-              addPaymentsTable(document, payments, installmentNumberById, zoneId);
-              addSingleSaleSummaryBlock(document, sale, payments);
+              addSingleSaleOverview(document, theme, sale, zoneId);
+              addSaleItemsTable(document, theme, sale.items());
+              addInstallmentsTable(document, theme, sale, zoneId);
+              addPaymentsTable(document, theme, sale, payments, installmentNumberById, zoneId);
+              addSingleSaleSummaryBlock(document, theme, sale, payments);
             });
 
     String dateSuffix = FILE_DATE_FORMAT.format(generatedAt.atZone(zoneId).toLocalDate());
@@ -166,6 +167,7 @@ public class SaleSummaryPdfService {
     UUID companyId = tenantAccessGuard.requireTenantId();
     Company company = loadCompany(companyId);
     ZoneId zoneId = resolveCompanyZone(companyId);
+    PdfBrandingTheme theme = pdfBrandingService.resolveTheme(companyId);
     Instant generatedAt = Instant.now(clock);
 
     Customer filterCustomer = null;
@@ -214,26 +216,30 @@ public class SaleSummaryPdfService {
 
     byte[] bytes =
         renderPdf(
+            company,
+            theme,
             generatedAt,
             zoneId,
             document -> {
-              addCompanyHeader(
+              PdfBrandingRenderer.addBrandedCompanyHeader(
                   document,
                   company,
+                  theme,
                   "Relatório de Resumo de Vendas",
                   subtitle,
                   generatedAt,
                   zoneId);
 
               if (finalDedicatedCustomer != null) {
-                addCustomerSection(document, finalDedicatedCustomer, null);
+                addCustomerSection(document, theme, finalDedicatedCustomer, null);
               } else {
-                addMultiCustomerNote(document, customersById.size());
+                addMultiCustomerNote(document, theme, customersById.size());
               }
 
-              addSalesSummarySection(document, sales);
+              addSalesSummarySection(document, theme, sales);
               addDetailedSalesSection(
                   document,
+                  theme,
                   sales,
                   customersById,
                   confirmedPaymentsByInstallment,
@@ -284,12 +290,20 @@ public class SaleSummaryPdfService {
     void write(Document document) throws DocumentException;
   }
 
-  private byte[] renderPdf(Instant generatedAt, ZoneId zoneId, PdfContentWriter writer) {
+  private byte[] renderPdf(
+      Company company,
+      PdfBrandingTheme theme,
+      Instant generatedAt,
+      ZoneId zoneId,
+      PdfContentWriter writer) {
     try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
       Document document = new Document(PageSize.A4, 34f, 34f, 32f, 44f);
       PdfWriter pdfWriter = PdfWriter.getInstance(document, baos);
       pdfWriter.setPageEvent(
-          new FooterPageEvent(BrazilianFormatters.formatDateTime(generatedAt, zoneId)));
+          new BrandedFooterPageEvent(
+              company.getName(),
+              BrazilianFormatters.formatDateTime(generatedAt, zoneId),
+              theme));
       document.open();
       writer.write(document);
       document.close();
@@ -299,98 +313,17 @@ public class SaleSummaryPdfService {
     }
   }
 
-  private void addCompanyHeader(
-      Document document,
-      Company company,
-      String reportTitle,
-      String reportSubtitle,
-      Instant generatedAt,
-      ZoneId zoneId)
+  private void addCustomerSection(
+      Document document, PdfBrandingTheme theme, Customer customer, String fallbackNote)
       throws DocumentException {
-    PdfPTable banner = new PdfPTable(new float[] {65f, 35f});
-    banner.setWidthPercentage(100);
-    banner.setSpacingAfter(12f);
-
-    PdfPCell leftCell = new PdfPCell();
-    leftCell.setBackgroundColor(INDIGO_DARK);
-    leftCell.setBorder(Rectangle.NO_BORDER);
-    leftCell.setPadding(12f);
-
-    Paragraph companyName = new Paragraph(company.getName(), FONT_COMPANY_NAME);
-    companyName.setSpacingAfter(3f);
-    leftCell.addElement(companyName);
-
-    String docLabel =
-        company.getTaxIdentifier() != null && company.getTaxIdentifier().replaceAll("\\D", "").length() == 11
-            ? "CPF"
-            : "CNPJ";
-    Paragraph taxIdLine =
-        new Paragraph(
-            docLabel + ": " + BrazilianFormatters.formatTaxIdentifier(company.getTaxIdentifier()),
-            FONT_HEADER_SUB);
-    taxIdLine.setSpacingAfter(2f);
-    leftCell.addElement(taxIdLine);
-
-    List<String> contactParts = new ArrayList<>();
-    if (StringUtils.hasText(company.getEmail())) {
-      contactParts.add(company.getEmail().trim());
-    }
-    String formattedPhone = BrazilianFormatters.formatPhone(company.getPhone());
-    if (formattedPhone != null) {
-      contactParts.add(formattedPhone);
-    }
-    if (!contactParts.isEmpty()) {
-      Paragraph contactLine = new Paragraph(String.join(" · ", contactParts), FONT_HEADER_SUB);
-      contactLine.setSpacingAfter(2f);
-      leftCell.addElement(contactLine);
-    }
-
-    String formattedAddress = BrazilianFormatters.formatCompanyAddress(company.getAddress());
-    if (formattedAddress != null) {
-      leftCell.addElement(new Paragraph(formattedAddress, FONT_HEADER_SUB));
-    }
-
-    PdfPCell rightCell = new PdfPCell();
-    rightCell.setBackgroundColor(INDIGO_DARK);
-    rightCell.setBorder(Rectangle.NO_BORDER);
-    rightCell.setPadding(12f);
-    rightCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
-    rightCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
-
-    Paragraph titlePara = new Paragraph(reportTitle, FONT_TITLE);
-    titlePara.setAlignment(Element.ALIGN_RIGHT);
-    titlePara.setSpacingAfter(4f);
-    rightCell.addElement(titlePara);
-
-    if (StringUtils.hasText(reportSubtitle)) {
-      Paragraph subPara = new Paragraph(reportSubtitle, FONT_HEADER_SUB);
-      subPara.setAlignment(Element.ALIGN_RIGHT);
-      subPara.setSpacingAfter(4f);
-      rightCell.addElement(subPara);
-    }
-
-    Paragraph genPara =
-        new Paragraph(
-            "Emitido em: " + BrazilianFormatters.formatDateTime(generatedAt, zoneId),
-            FONT_HEADER_SUB);
-    genPara.setAlignment(Element.ALIGN_RIGHT);
-    rightCell.addElement(genPara);
-
-    banner.addCell(leftCell);
-    banner.addCell(rightCell);
-    document.add(banner);
-  }
-
-  private void addCustomerSection(Document document, Customer customer, String fallbackNote)
-      throws DocumentException {
-    addSectionTitle(document, "Dados do Cliente");
+    addSectionTitle(document, theme, "Dados do Cliente");
 
     PdfPTable card = new PdfPTable(new float[] {50f, 50f});
     card.setWidthPercentage(100);
     card.setSpacingAfter(12f);
 
     if (customer == null) {
-      PdfPCell cell = createBoxCell();
+      PdfPCell cell = createBoxCell(theme);
       cell.setColspan(2);
       cell.addElement(
           new Paragraph(
@@ -427,12 +360,13 @@ public class SaleSummaryPdfService {
     document.add(card);
   }
 
-  private void addMultiCustomerNote(Document document, int customerCount) throws DocumentException {
-    addSectionTitle(document, "Dados dos Clientes");
+  private void addMultiCustomerNote(
+      Document document, PdfBrandingTheme theme, int customerCount) throws DocumentException {
+    addSectionTitle(document, theme, "Dados dos Clientes");
     PdfPTable box = new PdfPTable(1);
     box.setWidthPercentage(100);
     box.setSpacingAfter(12f);
-    PdfPCell cell = createBoxCell();
+    PdfPCell cell = createBoxCell(theme);
     String text =
         customerCount == 0
             ? "Nenhum cliente associado às vendas do filtro atual."
@@ -444,15 +378,19 @@ public class SaleSummaryPdfService {
     document.add(box);
   }
 
-  private void addSingleSaleOverview(Document document, SaleResponse sale, ZoneId zoneId)
+  private void addSingleSaleOverview(
+      Document document, PdfBrandingTheme theme, SaleResponse sale, ZoneId zoneId)
       throws DocumentException {
-    addSectionTitle(document, "Informações da Venda");
+    addSectionTitle(document, theme, "Informações da Venda");
 
     PdfPTable grid = new PdfPTable(new float[] {25f, 25f, 25f, 25f});
     grid.setWidthPercentage(100);
     grid.setSpacingAfter(8f);
 
-    grid.addCell(createKeyValueCell("Código da Venda", "#" + shortRef(sale.id())));
+    grid.addCell(
+        createKeyValueCell(
+            "Código da Venda",
+            BrazilianFormatters.formatRefNumber(sale.saleNumber(), sale.id())));
     grid.addCell(
         createKeyValueCell(
             "Data da Venda", BrazilianFormatters.formatDate(sale.saleDate(), zoneId)));
@@ -486,19 +424,20 @@ public class SaleSummaryPdfService {
     }
   }
 
-  private void addSaleItemsTable(Document document, List<SaleItemResponse> items)
+  private void addSaleItemsTable(
+      Document document, PdfBrandingTheme theme, List<SaleItemResponse> items)
       throws DocumentException {
-    addSectionTitle(document, "Produtos e Quantidades");
+    addSectionTitle(document, theme, "Produtos e Quantidades");
 
     PdfPTable table = new PdfPTable(new float[] {50f, 12f, 19f, 19f});
     table.setWidthPercentage(100);
     table.setHeaderRows(1);
     table.setSpacingAfter(12f);
 
-    table.addCell(createHeaderCell("Produto", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Qtd.", Element.ALIGN_RIGHT));
-    table.addCell(createHeaderCell("Preço Unit.", Element.ALIGN_RIGHT));
-    table.addCell(createHeaderCell("Subtotal", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Produto", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Qtd.", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Preço Unit.", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Subtotal", Element.ALIGN_RIGHT));
 
     if (items.isEmpty()) {
       PdfPCell empty = createDataCell("Nenhum item registrado.", Element.ALIGN_LEFT, false);
@@ -526,32 +465,37 @@ public class SaleSummaryPdfService {
   }
 
   private void addInstallmentsTable(
-      Document document, List<InstallmentResponse> installments, ZoneId zoneId)
+      Document document, PdfBrandingTheme theme, SaleResponse sale, ZoneId zoneId)
       throws DocumentException {
-    addSectionTitle(document, "Parcelas e Condições de Pagamento");
+    addSectionTitle(document, theme, "Parcelas e Condições de Pagamento");
 
-    PdfPTable table = new PdfPTable(new float[] {10f, 18f, 18f, 18f, 18f, 18f});
+    List<InstallmentResponse> installments = sale.installments();
+    PdfPTable table = new PdfPTable(new float[] {25f, 13f, 16f, 15f, 15f, 16f});
     table.setWidthPercentage(100);
     table.setHeaderRows(1);
     table.setSpacingAfter(12f);
 
-    table.addCell(createHeaderCell("Parcela", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Vencimento", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Status", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Valor", Element.ALIGN_RIGHT));
-    table.addCell(createHeaderCell("Pago", Element.ALIGN_RIGHT));
-    table.addCell(createHeaderCell("Saldo", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Parcela", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Vencimento", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Status", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Valor", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Pago", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Saldo", Element.ALIGN_RIGHT));
 
     if (installments.isEmpty()) {
       PdfPCell empty = createDataCell("Nenhuma parcela gerada.", Element.ALIGN_LEFT, false);
       empty.setColspan(6);
       table.addCell(empty);
     } else {
+      int totalInstallments = installments.size();
       for (int i = 0; i < installments.size(); i++) {
         InstallmentResponse inst = installments.get(i);
         boolean shaded = i % 2 == 1;
+        String instLabel =
+            BrazilianFormatters.formatSaleInstallmentLabelPtBr(
+                sale.saleNumber(), sale.id(), inst.installmentNumber(), totalInstallments);
         table.addCell(
-            createDataCell("#" + inst.installmentNumber(), Element.ALIGN_LEFT, shaded, FONT_TD_BOLD));
+            createDataCell(instLabel, Element.ALIGN_LEFT, shaded, FONT_TD_BOLD));
         table.addCell(
             createDataCell(
                 BrazilianFormatters.formatDate(inst.dueDate()), Element.ALIGN_LEFT, shaded));
@@ -581,41 +525,67 @@ public class SaleSummaryPdfService {
 
   private void addPaymentsTable(
       Document document,
+      PdfBrandingTheme theme,
+      SaleResponse sale,
       List<Payment> payments,
       Map<UUID, Integer> installmentNumberById,
       ZoneId zoneId)
       throws DocumentException {
-    addSectionTitle(document, "Pagamentos Confirmados");
+    addSectionTitle(document, theme, "Pagamentos Confirmados");
 
-    PdfPTable table = new PdfPTable(new float[] {20f, 14f, 22f, 24f, 20f});
+    PdfPTable table = new PdfPTable(new float[] {11f, 27f, 13f, 13f, 21f, 15f});
     table.setWidthPercentage(100);
     table.setHeaderRows(1);
     table.setSpacingAfter(12f);
 
-    table.addCell(createHeaderCell("Data", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Parcela", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Forma", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Referência", Element.ALIGN_LEFT));
-    table.addCell(createHeaderCell("Valor", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Data", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Pagamento", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Parcela", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Forma", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Referência", Element.ALIGN_LEFT));
+    table.addCell(createHeaderCell(theme, "Valor", Element.ALIGN_RIGHT));
 
     if (payments.isEmpty()) {
       PdfPCell empty =
           createDataCell("Nenhum pagamento confirmado registrado.", Element.ALIGN_LEFT, false);
-      empty.setColspan(5);
+      empty.setColspan(6);
       table.addCell(empty);
     } else {
+      List<Installment> syntheticInsts =
+          sale.installments().stream()
+              .map(
+                  ir -> {
+                    Installment inst = new Installment();
+                    inst.setId(ir.id());
+                    inst.setAmount(ir.amount());
+                    return inst;
+                  })
+              .toList();
+      Map<UUID, PaymentPosition> paymentPositions =
+          PaymentSequenceCalculator.computeForSale(syntheticInsts, payments);
+      int totalInstallments = sale.installments().size();
       for (int i = 0; i < payments.size(); i++) {
         Payment p = payments.get(i);
         boolean shaded = i % 2 == 1;
+        PaymentPosition pos = paymentPositions.get(p.getId());
+        String paymentLabel =
+            BrazilianFormatters.formatSalePaymentLabelPtBr(
+                sale.saleNumber(),
+                sale.id(),
+                pos != null ? pos.paymentNumber() : null,
+                pos != null ? pos.expectedPayments() : null);
         Integer instNum = installmentNumberById.get(p.getInstallmentId());
+        String instLabel =
+            instNum != null
+                ? "Parcela " + instNum + (totalInstallments > 0 ? "/" + totalInstallments : "")
+                : "—";
         table.addCell(
             createDataCell(
                 BrazilianFormatters.formatDate(p.getPaymentDate(), zoneId),
                 Element.ALIGN_LEFT,
                 shaded));
-        table.addCell(
-            createDataCell(
-                instNum != null ? "#" + instNum : "—", Element.ALIGN_LEFT, shaded));
+        table.addCell(createDataCell(paymentLabel, Element.ALIGN_LEFT, shaded, FONT_TD_BOLD));
+        table.addCell(createDataCell(instLabel, Element.ALIGN_LEFT, shaded));
         table.addCell(
             createDataCell(formatPaymentMethod(p.getPaymentMethod()), Element.ALIGN_LEFT, shaded));
         table.addCell(
@@ -638,8 +608,9 @@ public class SaleSummaryPdfService {
   }
 
   private void addSingleSaleSummaryBlock(
-      Document document, SaleResponse sale, List<Payment> payments) throws DocumentException {
-    addSectionTitle(document, "Resumo da Venda");
+      Document document, PdfBrandingTheme theme, SaleResponse sale, List<Payment> payments)
+      throws DocumentException {
+    addSectionTitle(document, theme, "Resumo da Venda");
     long paidInstallments =
         sale.installments().stream()
             .filter(i -> i.status() == InstallmentStatus.PAID)
@@ -651,21 +622,25 @@ public class SaleSummaryPdfService {
 
     summary.addCell(
         createKpiCell(
+            theme,
             "Parcelas Quitadas",
             paidInstallments + " de " + sale.installments().size(),
             SLATE_900));
     summary.addCell(
         createKpiCell(
+            theme,
             "Total da Venda",
             BrazilianFormatters.formatCurrency(sale.totalAmount()),
-            INDIGO_DARK));
+            theme.accentHighlight()));
     summary.addCell(
         createKpiCell(
+            theme,
             "Total Recebido",
             BrazilianFormatters.formatCurrency(sale.paidAmount()),
             EMERALD_700));
     summary.addCell(
         createKpiCell(
+            theme,
             "Saldo em Aberto",
             BrazilianFormatters.formatCurrency(sale.outstandingBalance()),
             sale.outstandingBalance().compareTo(BigDecimal.ZERO) > 0 ? AMBER_700 : SLATE_900));
@@ -685,9 +660,10 @@ public class SaleSummaryPdfService {
     document.add(paymentCountNote);
   }
 
-  private void addSalesSummarySection(Document document, List<SaleResponse> sales)
+  private void addSalesSummarySection(
+      Document document, PdfBrandingTheme theme, List<SaleResponse> sales)
       throws DocumentException {
-    addSectionTitle(document, "Resumo Geral das Vendas");
+    addSectionTitle(document, theme, "Resumo Geral das Vendas");
 
     BigDecimal totalSalesAmount = BigDecimal.ZERO;
     BigDecimal totalReceived = BigDecimal.ZERO;
@@ -717,19 +693,22 @@ public class SaleSummaryPdfService {
     kpis.setWidthPercentage(100);
     kpis.setSpacingAfter(8f);
 
-    kpis.addCell(createKpiCell("Total de Vendas", String.valueOf(sales.size()), SLATE_900));
+    kpis.addCell(createKpiCell(theme, "Total de Vendas", String.valueOf(sales.size()), SLATE_900));
     kpis.addCell(
         createKpiCell(
+            theme,
             "Valor Total das Vendas",
             BrazilianFormatters.formatCurrency(totalSalesAmount),
-            INDIGO_DARK));
+            theme.accentHighlight()));
     kpis.addCell(
         createKpiCell(
+            theme,
             "Total Recebido",
             BrazilianFormatters.formatCurrency(totalReceived),
             EMERALD_700));
     kpis.addCell(
         createKpiCell(
+            theme,
             "Total em Aberto",
             BrazilianFormatters.formatCurrency(totalOutstanding),
             totalOutstanding.compareTo(BigDecimal.ZERO) > 0 ? AMBER_700 : SLATE_900));
@@ -740,11 +719,11 @@ public class SaleSummaryPdfService {
     groupTable.setHeaderRows(1);
     groupTable.setSpacingAfter(12f);
 
-    groupTable.addCell(createHeaderCell("Vendas por Status", Element.ALIGN_LEFT));
-    groupTable.addCell(createHeaderCell("Qtd.", Element.ALIGN_RIGHT));
-    groupTable.addCell(createHeaderCell("Total", Element.ALIGN_RIGHT));
-    groupTable.addCell(createHeaderCell("Recebido", Element.ALIGN_RIGHT));
-    groupTable.addCell(createHeaderCell("Em Aberto", Element.ALIGN_RIGHT));
+    groupTable.addCell(createHeaderCell(theme, "Vendas por Status", Element.ALIGN_LEFT));
+    groupTable.addCell(createHeaderCell(theme, "Qtd.", Element.ALIGN_RIGHT));
+    groupTable.addCell(createHeaderCell(theme, "Total", Element.ALIGN_RIGHT));
+    groupTable.addCell(createHeaderCell(theme, "Recebido", Element.ALIGN_RIGHT));
+    groupTable.addCell(createHeaderCell(theme, "Em Aberto", Element.ALIGN_RIGHT));
 
     int row = 0;
     for (SaleFinancialStatus st :
@@ -783,13 +762,14 @@ public class SaleSummaryPdfService {
 
   private void addDetailedSalesSection(
       Document document,
+      PdfBrandingTheme theme,
       List<SaleResponse> sales,
       Map<UUID, Customer> customersById,
       Map<UUID, List<Payment>> confirmedPaymentsByInstallment,
       boolean includeCustomerColumn,
       ZoneId zoneId)
       throws DocumentException {
-    addSectionTitle(document, "Detalhamento das Vendas (" + sales.size() + ")");
+    addSectionTitle(document, theme, "Detalhamento das Vendas (" + sales.size() + ")");
 
     if (sales.isEmpty()) {
       Paragraph empty =
@@ -809,15 +789,15 @@ public class SaleSummaryPdfService {
       card.setSpacingAfter(8f);
 
       PdfPCell header = new PdfPCell();
-      header.setBackgroundColor(INDIGO_SOFT);
-      header.setBorderColor(SLATE_200);
+      header.setBackgroundColor(theme.softTint());
+      header.setBorderColor(theme.borderAccent());
       header.setPadding(7f);
 
       Phrase titlePhrase = new Phrase();
       titlePhrase.add(
           new Chunk(
-              "Venda #"
-                  + shortRef(sale.id())
+              "Venda "
+                  + BrazilianFormatters.formatRefNumber(sale.saleNumber(), sale.id())
                   + "  ·  "
                   + BrazilianFormatters.formatDate(sale.saleDate(), zoneId)
                   + "  ·  ",
@@ -894,8 +874,10 @@ public class SaleSummaryPdfService {
           sale.installments().stream()
               .map(
                   inst ->
-                      "#"
+                      "Parcela "
                           + inst.installmentNumber()
+                          + "/"
+                          + sale.installments().size()
                           + " ("
                           + BrazilianFormatters.formatDate(inst.dueDate())
                           + " - "
@@ -938,17 +920,18 @@ public class SaleSummaryPdfService {
     }
   }
 
-  private void addSectionTitle(Document document, String title) throws DocumentException {
-    Paragraph p = new Paragraph(title, FONT_SECTION);
+  private void addSectionTitle(Document document, PdfBrandingTheme theme, String title)
+      throws DocumentException {
+    Paragraph p = new Paragraph(title, theme.sectionFont());
     p.setSpacingBefore(4f);
     p.setSpacingAfter(5f);
     document.add(p);
   }
 
-  private static PdfPCell createBoxCell() {
+  private static PdfPCell createBoxCell(PdfBrandingTheme theme) {
     PdfPCell cell = new PdfPCell();
-    cell.setBorderColor(SLATE_200);
-    cell.setBackgroundColor(SLATE_50);
+    cell.setBorderColor(theme.borderAccent());
+    cell.setBackgroundColor(theme.softTint());
     cell.setPadding(8f);
     return cell;
   }
@@ -972,10 +955,11 @@ public class SaleSummaryPdfService {
     return cell;
   }
 
-  private static PdfPCell createKpiCell(String label, String value, Color valueColor) {
+  private static PdfPCell createKpiCell(
+      PdfBrandingTheme theme, String label, String value, Color valueColor) {
     PdfPCell cell = new PdfPCell();
-    cell.setBorderColor(SLATE_200);
-    cell.setBackgroundColor(SLATE_50);
+    cell.setBorderColor(theme.borderAccent());
+    cell.setBackgroundColor(theme.softTint());
     cell.setPadding(8f);
     Paragraph l = new Paragraph(label.toUpperCase(Locale.ROOT), FONT_LABEL);
     l.setSpacingAfter(3f);
@@ -984,10 +968,11 @@ public class SaleSummaryPdfService {
     return cell;
   }
 
-  private static PdfPCell createHeaderCell(String text, int align) {
-    PdfPCell cell = new PdfPCell(new Phrase(text, FONT_TH));
-    cell.setBackgroundColor(SLATE_50);
-    cell.setBorderColor(SLATE_200);
+  private static PdfPCell createHeaderCell(
+      PdfBrandingTheme theme, String text, int align) {
+    PdfPCell cell = new PdfPCell(new Phrase(text, theme.tableHeaderFont()));
+    cell.setBackgroundColor(theme.tableHeaderBg());
+    cell.setBorderColor(theme.borderAccent());
     cell.setPadding(6f);
     cell.setHorizontalAlignment(align);
     return cell;
@@ -1106,68 +1091,5 @@ public class SaleSummaryPdfService {
     BigDecimal totalAmount = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
     BigDecimal paidAmount = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
     BigDecimal outstandingAmount = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
-  }
-
-  private static final class FooterPageEvent extends PdfPageEventHelper {
-    private final String generatedAtText;
-    private PdfTemplate totalTemplate;
-    private BaseFont baseFont;
-
-    private FooterPageEvent(String generatedAtText) {
-      this.generatedAtText = generatedAtText;
-    }
-
-    @Override
-    public void onOpenDocument(PdfWriter writer, Document document) {
-      totalTemplate = writer.getDirectContent().createTemplate(30, 12);
-      try {
-        baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.CP1252, BaseFont.NOT_EMBEDDED);
-      } catch (Exception ex) {
-        throw new IllegalStateException("Unable to initialize PDF footer font", ex);
-      }
-    }
-
-    @Override
-    public void onEndPage(PdfWriter writer, Document document) {
-      PdfContentByte cb = writer.getDirectContent();
-      float bottom = document.bottom() - 18f;
-      float left = document.left();
-      float right = document.right();
-
-      cb.setColorStroke(SLATE_200);
-      cb.setLineWidth(0.5f);
-      cb.moveTo(left, bottom + 10f);
-      cb.lineTo(right, bottom + 10f);
-      cb.stroke();
-
-      ColumnText.showTextAligned(
-          cb,
-          Element.ALIGN_LEFT,
-          new Phrase("Financial System · Gerado em " + generatedAtText, FONT_SMALL_MUTED),
-          left,
-          bottom,
-          0);
-
-      String pageLabel = "Página " + writer.getPageNumber() + " de ";
-      float textWidth = baseFont.getWidthPoint(pageLabel, 8f);
-      float x = right - 24f;
-      cb.beginText();
-      cb.setFontAndSize(baseFont, 8f);
-      cb.setColorFill(SLATE_500);
-      cb.setTextMatrix(x - textWidth, bottom);
-      cb.showText(pageLabel);
-      cb.endText();
-      cb.addTemplate(totalTemplate, x, bottom);
-    }
-
-    @Override
-    public void onCloseDocument(PdfWriter writer, Document document) {
-      totalTemplate.beginText();
-      totalTemplate.setFontAndSize(baseFont, 8f);
-      totalTemplate.setColorFill(SLATE_500);
-      totalTemplate.setTextMatrix(0, 0);
-      totalTemplate.showText(String.valueOf(writer.getPageNumber()));
-      totalTemplate.endText();
-    }
   }
 }

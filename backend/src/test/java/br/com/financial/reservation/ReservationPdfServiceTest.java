@@ -12,6 +12,8 @@ import br.com.financial.customer.entity.CustomerAddress;
 import br.com.financial.customer.repository.CustomerRepository;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
+import br.com.financial.pdf.PdfBrandingService;
+import br.com.financial.pdf.PdfBrandingTheme;
 import br.com.financial.reservation.dto.ReservationItemResponse;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
@@ -22,6 +24,11 @@ import br.com.financial.sale.service.SaleSummaryPdfService.GeneratedPdf;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.settings.entity.CompanySettings;
 import br.com.financial.settings.service.CompanySettingsService;
+import br.com.financial.support.TestFileFixtures;
+import com.lowagie.text.pdf.PRStream;
+import com.lowagie.text.pdf.PdfDictionary;
+import com.lowagie.text.pdf.PdfName;
+import com.lowagie.text.pdf.PdfObject;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import java.math.BigDecimal;
@@ -42,6 +49,7 @@ class ReservationPdfServiceTest {
   private CompanyRepository companyRepository;
   private CustomerRepository customerRepository;
   private CompanySettingsService companySettingsService;
+  private PdfBrandingService pdfBrandingService;
   private TenantAccessGuard tenantAccessGuard;
   private ReservationPdfService pdfService;
 
@@ -54,6 +62,7 @@ class ReservationPdfServiceTest {
     companyRepository = mock(CompanyRepository.class);
     customerRepository = mock(CustomerRepository.class);
     companySettingsService = mock(CompanySettingsService.class);
+    pdfBrandingService = mock(PdfBrandingService.class);
     tenantAccessGuard = mock(TenantAccessGuard.class);
 
     Clock fixedClock = Clock.fixed(Instant.parse("2026-07-20T15:00:00Z"), ZoneOffset.UTC);
@@ -63,6 +72,7 @@ class ReservationPdfServiceTest {
             companyRepository,
             customerRepository,
             companySettingsService,
+            pdfBrandingService,
             tenantAccessGuard,
             fixedClock);
 
@@ -75,6 +85,8 @@ class ReservationPdfServiceTest {
     settings.setTimezone("America/Sao_Paulo");
     when(companySettingsService.resolveSettingsOrDefault(companyId)).thenReturn(settings);
     when(companySettingsService.resolveZoneId(settings)).thenReturn(ZoneId.of("America/Sao_Paulo"));
+    when(pdfBrandingService.resolveTheme(companyId))
+        .thenReturn(PdfBrandingTheme.resolve(null, null, null, null));
   }
 
   @Test
@@ -224,6 +236,154 @@ class ReservationPdfServiceTest {
     assertThat(normalizedText).contains("Calopsita Mansa");
     assertThat(normalizedText).contains("R$ 1.000,00");
     assertThat(normalizedText).contains("Pendente");
+    assertThat(hasEmbeddedImage(generated.content())).isFalse();
+  }
+
+  @Test
+  void shouldEmbedTransparentPngLogoAndBrandColorsInReservationPdf() throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("Criadouro Identidade Visual");
+    company.setTaxIdentifier("45997418000153");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.empty());
+
+    UUID reservationId = UUID.randomUUID();
+    ReservationResponse reservation =
+        new ReservationResponse(
+            reservationId,
+            1,
+            customerId,
+            "Helena Prado",
+            null,
+            null,
+            Instant.parse("2026-07-05T14:00:00Z"),
+            null,
+            new BigDecimal("1500.00"),
+            BigDecimal.ZERO,
+            new BigDecimal("1500.00"),
+            BigDecimal.ZERO,
+            0,
+            ReservationStatus.PENDING,
+            null,
+            null,
+            null,
+            Instant.parse("2026-07-05T14:00:00Z"),
+            Instant.parse("2026-07-05T14:00:00Z"),
+            List.of(
+                new ReservationItemResponse(
+                    UUID.randomUUID(),
+                    UUID.randomUUID(),
+                    "Cacatua Alba",
+                    1,
+                    new BigDecimal("1500.00"))),
+            List.of(),
+            List.of());
+    when(reservationService.getReservation(reservationId)).thenReturn(reservation);
+
+    byte[] transparentLogo = TestFileFixtures.transparentPngBytes(120, 80);
+    when(pdfBrandingService.resolveTheme(companyId))
+        .thenReturn(PdfBrandingTheme.resolve("#7F1D1D", "#991B1B", "#D97706", transparentLogo));
+
+    GeneratedPdf generated = pdfService.generateReservationPdf(reservationId);
+    String text = extractPdfText(generated.content());
+    assertThat(text).contains("Criadouro Identidade Visual").contains("Reserva #001");
+    assertThat(hasEmbeddedImage(generated.content())).isTrue();
+  }
+
+  @Test
+  void shouldRenderCompanyCnpjPriorityWithOptionalCtfOrCpfFallbackOrOmissionInReservationPdf()
+      throws Exception {
+    UUID reservationId = UUID.randomUUID();
+    ReservationResponse reservation =
+        new ReservationResponse(
+            reservationId,
+            2,
+            customerId,
+            "Helena Prado",
+            null,
+            null,
+            Instant.parse("2026-07-05T14:00:00Z"),
+            null,
+            new BigDecimal("1500.00"),
+            BigDecimal.ZERO,
+            new BigDecimal("1500.00"),
+            BigDecimal.ZERO,
+            0,
+            ReservationStatus.PENDING,
+            null,
+            null,
+            null,
+            Instant.parse("2026-07-05T14:00:00Z"),
+            Instant.parse("2026-07-05T14:00:00Z"),
+            List.of(),
+            List.of(),
+            List.of());
+    when(reservationService.getReservation(reservationId)).thenReturn(reservation);
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.empty());
+
+    // 1. CNPJ + CPF + CTF -> CNPJ + CTF shown, CPF never shown
+    Company cnpjAndCtfCompany = new Company();
+    cnpjAndCtfCompany.setId(companyId);
+    cnpjAndCtfCompany.setName("Criadouro Completo");
+    cnpjAndCtfCompany.setCnpj("45997418000153");
+    cnpjAndCtfCompany.setCpf("52998224725");
+    cnpjAndCtfCompany.setTaxIdentifier("45997418000153");
+    cnpjAndCtfCompany.setCtfNumber("987654-3");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(cnpjAndCtfCompany));
+
+    String fullText = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
+    assertThat(fullText)
+        .contains("CNPJ: 45.997.418/0001-53")
+        .contains("CTF: 987654-3")
+        .doesNotContain("CPF:");
+
+    // 2. CPF-only without CTF
+    Company cpfOnlyCompany = new Company();
+    cpfOnlyCompany.setId(companyId);
+    cpfOnlyCompany.setName("Criadouro Individual");
+    cpfOnlyCompany.setCpf("52998224725");
+    cpfOnlyCompany.setTaxIdentifier("52998224725");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(cpfOnlyCompany));
+
+    String cpfText = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
+    assertThat(cpfText)
+        .contains("CPF: 529.982.247-25")
+        .doesNotContain("CNPJ:")
+        .doesNotContain("CTF:");
+
+    // 3. Neither CNPJ/CPF nor CTF
+    Company noDocsCompany = new Company();
+    noDocsCompany.setId(companyId);
+    noDocsCompany.setName("Criadouro Minimal");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(noDocsCompany));
+
+    String noDocsText = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
+    assertThat(noDocsText)
+        .contains("Criadouro Minimal")
+        .doesNotContain("CNPJ:")
+        .doesNotContain("CPF:")
+        .doesNotContain("CTF:");
+  }
+
+  private static boolean hasEmbeddedImage(byte[] pdfBytes) throws Exception {
+    try (PdfReader reader = new PdfReader(pdfBytes)) {
+      PdfDictionary resources = reader.getPageN(1).getAsDict(PdfName.RESOURCES);
+      PdfDictionary xObjects = resources != null ? resources.getAsDict(PdfName.XOBJECT) : null;
+      if (xObjects == null) {
+        return false;
+      }
+      for (PdfName key : xObjects.getKeys()) {
+        PdfObject obj = PdfReader.getPdfObject(xObjects.get(key));
+        if (obj instanceof PRStream stream
+            && PdfName.IMAGE.equals(stream.getAsName(PdfName.SUBTYPE))) {
+          return true;
+        }
+      }
+      return false;
+    }
   }
 
   private static String extractPdfText(byte[] bytes) throws Exception {

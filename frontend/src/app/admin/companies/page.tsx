@@ -15,7 +15,14 @@ import { FormField, inputClassName } from "@/components/ui/FormField";
 import { AddressFields } from "@/components/ui/AddressFields";
 import { adminCompaniesApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { cleanAddressDto, formatDateTime, formatPhone, formatTaxId } from "@/lib/format";
+import {
+  cleanAddressDto,
+  formatCompanyPdfIdentificationLine,
+  formatDateTime,
+  formatPhone,
+  isValidCtfNumber,
+  onlyDigits,
+} from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
 import type { AddressDto, CompanyResponse, CompanyStatus } from "@/types/api";
@@ -45,7 +52,9 @@ function AdminCompaniesContent() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CompanyResponse | null>(null);
-  const [taxIdentifier, setTaxIdentifier] = useState("");
+  const [cnpj, setCnpj] = useState("");
+  const [cpf, setCpf] = useState("");
+  const [ctfNumber, setCtfNumber] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -79,7 +88,9 @@ function AdminCompaniesContent() {
 
   const openCreateModal = useCallback(() => {
     setEditing(null);
-    setTaxIdentifier("");
+    setCnpj("");
+    setCpf("");
+    setCtfNumber("");
     setName("");
     setEmail("");
     setPhone("");
@@ -98,7 +109,9 @@ function AdminCompaniesContent() {
 
   const openEditModal = (c: CompanyResponse) => {
     setEditing(c);
-    setTaxIdentifier(c.taxIdentifier);
+    setCnpj(c.cnpj || (onlyDigits(c.taxIdentifier).length === 14 ? c.taxIdentifier : ""));
+    setCpf(c.cpf || (onlyDigits(c.taxIdentifier).length === 11 ? c.taxIdentifier : ""));
+    setCtfNumber(c.ctfNumber || "");
     setName(c.name);
     setEmail(c.email);
     setPhone(c.phone || "");
@@ -116,12 +129,30 @@ function AdminCompaniesContent() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setFieldErrors({});
+
+    const cnpjDigits = onlyDigits(cnpj);
+    const cpfDigits = onlyDigits(cpf);
+    const trimmedCtf = ctfNumber.trim();
+    if (!cnpjDigits && !cpfDigits) {
+      toast.error(t.settings.atLeastOneTaxIdRequired);
+      setFieldErrors({ cnpj: t.settings.atLeastOneTaxIdRequired });
+      return;
+    }
+    if (trimmedCtf && !isValidCtfNumber(trimmedCtf)) {
+      toast.error(t.settings.ctfInvalid);
+      setFieldErrors({ ctfNumber: t.settings.ctfInvalid });
+      return;
+    }
+
+    setSubmitting(true);
     try {
       if (editing) {
         await adminCompaniesApi.update(editing.id, {
-          taxIdentifier: taxIdentifier.trim(),
+          taxIdentifier: cnpjDigits || cpfDigits,
+          cnpj: cnpjDigits || null,
+          cpf: cpfDigits || null,
+          ctfNumber: trimmedCtf || null,
           name: name.trim(),
           email: email.trim(),
           phone: phone.trim() || null,
@@ -130,7 +161,10 @@ function AdminCompaniesContent() {
         toast.success(t.admin.companyUpdatedToast);
       } else {
         await adminCompaniesApi.create({
-          taxIdentifier: taxIdentifier.trim(),
+          taxIdentifier: cnpjDigits || cpfDigits,
+          cnpj: cnpjDigits || null,
+          cpf: cpfDigits || null,
+          ctfNumber: trimmedCtf || null,
           name: name.trim(),
           email: email.trim(),
           phone: phone.trim() || null,
@@ -275,7 +309,7 @@ function AdminCompaniesContent() {
                         <p className="text-xs text-slate-400">{c.email}</p>
                       </td>
                       <td className="tabular-nums px-4 py-3.5 text-slate-600">
-                        {formatTaxId(c.taxIdentifier)}
+                        {formatCompanyPdfIdentificationLine(c) || "—"}
                       </td>
                       <td className="px-4 py-3.5 text-slate-600">{c.accountEmail}</td>
                       <td className="px-4 py-3.5 text-slate-600">{formatPhone(c.phone)}</td>
@@ -337,7 +371,7 @@ function AdminCompaniesContent() {
                   <div>
                     <p className="font-semibold text-slate-900">{c.name}</p>
                     <p className="tabular-nums text-xs text-slate-500">
-                      {formatTaxId(c.taxIdentifier)}
+                      {formatCompanyPdfIdentificationLine(c) || "—"}
                     </p>
                   </div>
                   <EnumBadge category="companyStatus" value={c.status} />
@@ -407,6 +441,10 @@ function AdminCompaniesContent() {
         }
       >
         <form id="company-form" onSubmit={handleSave} className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            {t.settings.identificationHint}
+          </div>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <FormField label={t.settings.companyName} error={fieldErrors.name} required>
               <input
@@ -419,17 +457,39 @@ function AdminCompaniesContent() {
               />
             </FormField>
             <FormField
-              label={t.settings.taxIdentifier}
-              error={fieldErrors.taxIdentifier}
-              required
+              label={t.settings.ctfNumber}
+              hint={t.settings.ctfHint}
+              error={fieldErrors.ctfNumber}
             >
               <input
                 type="text"
-                required
+                maxLength={30}
+                placeholder={t.settings.ctfPlaceholder}
+                value={ctfNumber}
+                onChange={(e) => setCtfNumber(e.target.value)}
+                className={inputClassName}
+              />
+            </FormField>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField label={t.settings.cnpj} error={fieldErrors.cnpj || fieldErrors.taxIdentifier}>
+              <input
+                type="text"
                 maxLength={18}
-                placeholder="CPF / CNPJ"
-                value={taxIdentifier}
-                onChange={(e) => setTaxIdentifier(e.target.value)}
+                placeholder="00.000.000/0000-00"
+                value={cnpj}
+                onChange={(e) => setCnpj(e.target.value)}
+                className={inputClassName}
+              />
+            </FormField>
+            <FormField label={t.settings.cpf} error={fieldErrors.cpf}>
+              <input
+                type="text"
+                maxLength={14}
+                placeholder="000.000.000-00"
+                value={cpf}
+                onChange={(e) => setCpf(e.target.value)}
                 className={inputClassName}
               />
             </FormField>

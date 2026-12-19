@@ -37,25 +37,6 @@ export type ReservationStatus =
   | "DELIVERED"
   | "CANCELLED";
 
-export type NotificationChannel = "WHATSAPP" | "EXTERNAL" | "EMAIL" | "SMS";
-
-export type NotificationStatus =
-  | "PENDING"
-  | "PROCESSING"
-  | "SENT"
-  | "DELIVERED"
-  | "READ"
-  | "FAILED"
-  | "CANCELLED";
-
-export type ReminderTriggerType = "MANUAL" | "AUTOMATIC";
-
-export type WhatsAppIntegrationStatus =
-  | "PENDING"
-  | "CONNECTED"
-  | "DISCONNECTED"
-  | "ERROR";
-
 export interface FieldValidationError {
   field: string;
   message: string;
@@ -113,6 +94,9 @@ export type CustomerAddressDto = AddressDto;
 export interface CompanyResponse {
   id: string;
   taxIdentifier: string;
+  cnpj?: string | null;
+  cpf?: string | null;
+  ctfNumber?: string | null;
   name: string;
   email: string;
   phone: string | null;
@@ -126,7 +110,10 @@ export interface CompanyResponse {
 }
 
 export interface CreateCompanyRequest {
-  taxIdentifier: string;
+  taxIdentifier?: string | null;
+  cnpj?: string | null;
+  cpf?: string | null;
+  ctfNumber?: string | null;
   name: string;
   email: string;
   phone?: string | null;
@@ -136,26 +123,38 @@ export interface CreateCompanyRequest {
 }
 
 export interface UpdateCompanyRequest {
-  taxIdentifier: string;
+  taxIdentifier?: string | null;
+  cnpj?: string | null;
+  cpf?: string | null;
+  ctfNumber?: string | null;
   name: string;
   email: string;
   phone?: string | null;
   address?: CompanyAddressDto | null;
 }
 
+export type CustomerType = "INDIVIDUAL" | "COMPANY";
+
 export interface CustomerResponse {
   id: string;
   cpf: string;
+  customerType?: CustomerType;
+  documentNumber?: string;
   name: string;
   photo: string | null;
   whatsapp: string | null;
   address: CustomerAddressDto | null;
+  active?: boolean;
+  deletedAt?: string | null;
+  hasHistoricalRecords?: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface CreateCustomerRequest {
   cpf: string;
+  customerType?: CustomerType;
+  documentNumber?: string;
   name: string;
   photo?: string | null;
   whatsapp?: string | null;
@@ -164,6 +163,8 @@ export interface CreateCustomerRequest {
 
 export interface UpdateCustomerRequest {
   cpf: string;
+  customerType?: CustomerType;
+  documentNumber?: string;
   name: string;
   photo?: string | null;
   whatsapp?: string | null;
@@ -175,6 +176,9 @@ export interface ProductResponse {
   name: string;
   quantity: number;
   price: number;
+  active?: boolean;
+  deletedAt?: string | null;
+  hasHistoricalRecords?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -229,6 +233,7 @@ export interface StockValidationResult {
 export interface CreateSaleItemRequest {
   productId: string;
   quantity: number;
+  unitPrice?: number;
 }
 
 export interface CreateSaleRequest {
@@ -256,7 +261,9 @@ export interface SaleItemResponse {
 export interface InstallmentResponse {
   id: string;
   saleId: string;
+  saleNumber?: number | null;
   installmentNumber: number;
+  totalInstallments?: number | null;
   amount: number;
   paidAmount: number;
   outstandingBalance: number;
@@ -269,6 +276,7 @@ export interface InstallmentResponse {
 
 export interface SaleResponse {
   id: string;
+  saleNumber?: number | null;
   customerId: string;
   saleDate: string;
   totalAmount: number;
@@ -301,6 +309,16 @@ export interface CreatePaymentRequest {
   paymentDate?: string | null;
   transactionReference?: string | null;
   notes?: string | null;
+  carryForwardUnderpayment?: boolean;
+}
+
+export interface UpdatePaymentRequest {
+  amount: number;
+  paymentMethod: PaymentMethod;
+  paymentDate?: string | null;
+  transactionReference?: string | null;
+  notes?: string | null;
+  carryForwardUnderpayment?: boolean;
 }
 
 export interface PaymentActionRequest {
@@ -310,6 +328,12 @@ export interface PaymentActionRequest {
 export interface PaymentResponse {
   id: string;
   installmentId: string;
+  saleId?: string | null;
+  saleNumber?: number | null;
+  installmentNumber?: number | null;
+  totalInstallments?: number | null;
+  paymentNumber?: number | null;
+  expectedPayments?: number | null;
   amount: number;
   paymentMethod: PaymentMethod;
   paymentDate: string;
@@ -319,147 +343,27 @@ export interface PaymentResponse {
   createdAt: string;
 }
 
-export interface ReminderAttachmentRequest {
-  fileName: string;
-  fileUrl: string;
-  fileType: string;
-  fileSize: number;
-}
-
-export interface ReminderAttachmentResponse {
-  id: string;
-  fileName: string;
-  fileUrl: string;
-  fileType: string;
-  fileSize: number;
-  createdAt: string;
-}
-
-export interface ReminderDeliveryResponse {
-  id: string;
-  attemptNumber: number;
-  providerName: string;
-  status: NotificationStatus;
-  externalMessageId: string | null;
-  providerResponse: string | null;
-  errorMessage: string | null;
-  retryable: boolean;
-  attemptedAt: string;
-  deliveredAt: string | null;
-  readAt: string | null;
-}
-
-export interface ReminderResponse {
-  id: string;
-  customerId: string;
-  installmentId: string | null;
-  channel: NotificationChannel;
-  external: boolean;
-  triggerType: ReminderTriggerType;
-  status: NotificationStatus;
-  message: string;
-  scheduledAt: string | null;
-  sentAt: string | null;
-  deliveredAt: string | null;
-  readAt: string | null;
-  cancelledAt: string | null;
-  externalMessageId: string | null;
-  errorMessage: string | null;
-  retryCount: number;
-  maxRetries: number;
-  nextRetryAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-  attachments: ReminderAttachmentResponse[];
-  deliveries: ReminderDeliveryResponse[];
-}
-
-export interface CreateReminderRequest {
-  customerId: string;
-  installmentId?: string | null;
-  channel?: NotificationChannel | null;
-  message: string;
-  scheduledAt?: string | null;
-  attachments?: ReminderAttachmentRequest[];
-  sendImmediately: boolean;
-}
-
-export interface UpdateReminderRequest {
-  message: string;
-  scheduledAt?: string | null;
-  attachments?: ReminderAttachmentRequest[];
-  channel?: NotificationChannel | null;
-}
-
-export interface MarkReminderSentRequest {
-  notes?: string | null;
-}
-
-export interface AutomaticReminderGenerationResponse {
-  generatedCount: number;
-}
-
 export interface CompanySettingsResponse {
   id: string;
   companyId: string;
-  automaticRemindersEnabled: boolean;
-  reminderDaysBefore: number;
-  reminderDaysAfter: number;
-  maxRemindersPerInstallment: number;
-  minimumReminderIntervalDays: number;
   timezone: string;
-  defaultReminderChannel: NotificationChannel;
+  hasLogo?: boolean;
+  logoUrl?: string | null;
+  brandPrimaryColor?: string | null;
+  brandSecondaryColor?: string | null;
+  brandAccentColor?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface UpdateCompanyBrandingRequest {
+  brandPrimaryColor?: string | null;
+  brandSecondaryColor?: string | null;
+  brandAccentColor?: string | null;
 }
 
 export interface UpdateCompanySettingsRequest {
-  automaticRemindersEnabled: boolean;
-  reminderDaysBefore: number;
-  reminderDaysAfter: number;
-  maxRemindersPerInstallment: number;
-  minimumReminderIntervalDays: number;
   timezone: string;
-  defaultReminderChannel: NotificationChannel;
-}
-
-export interface ConnectWhatsAppRequest {
-  wabaId: string;
-  phoneNumberId: string;
-  displayPhoneNumber?: string | null;
-  accessToken: string;
-  tokenExpiresAt?: string | null;
-}
-
-export interface RotateWhatsAppTokenRequest {
-  accessToken: string;
-  tokenExpiresAt?: string | null;
-}
-
-export interface WhatsAppIntegrationResponse {
-  id: string;
-  wabaId: string;
-  phoneNumberId: string;
-  displayPhoneNumber: string | null;
-  status: WhatsAppIntegrationStatus;
-  tokenConfigured: boolean;
-  tokenExpiresAt: string | null;
-  tokenStatus: string | null;
-  verifiedAt: string | null;
-  lastError: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface WhatsAppSetupInstructionsResponse {
-  webhookCallbackPath: string;
-  apiVersion: string;
-  embeddedSignupAppId: string;
-  embeddedSignupConfigId: string;
-  connected: boolean;
-  connectionStatus: string;
-  requiredPermissions: string[];
-  steps: string[];
 }
 
 export interface FinancialSummaryResponse {
@@ -477,9 +381,11 @@ export interface FinancialSummaryResponse {
 export interface OverdueInstallmentResponse {
   installmentId: string;
   saleId: string;
+  saleNumber?: number | null;
   customerId: string;
   customerName: string;
   installmentNumber: number;
+  totalInstallments?: number | null;
   dueDate: string;
   daysOverdue: number;
   amount: number;
@@ -526,6 +432,84 @@ export interface InventoryReportResponse {
   products: InventoryReportItemResponse[];
 }
 
+export type FinancialSourceType = "SALE" | "RESERVATION";
+export type CustomerCreditStatus = "AVAILABLE" | "PARTIALLY_CONSUMED" | "CONSUMED" | "REVERSED";
+export type CustomerDebitStatus = "OPEN" | "PARTIALLY_PAID" | "SETTLED" | "REVERSED";
+export type ReconciliationAdjustmentType =
+  | "OVERPAYMENT_APPLIED"
+  | "UNDERPAYMENT_CARRY_FORWARD"
+  | "CREDIT_GENERATED"
+  | "CREDIT_UPDATED"
+  | "CREDIT_REVERSED"
+  | "CREDIT_APPLIED"
+  | "DEBIT_GENERATED"
+  | "DEBIT_UPDATED"
+  | "DEBIT_SETTLED"
+  | "DEBIT_REVERSED";
+
+export interface CustomerCreditResponse {
+  id: string;
+  customerId: string;
+  sourceType: FinancialSourceType;
+  sourceId: string;
+  originalAmount: number;
+  availableAmount: number;
+  consumedAmount: number;
+  status: CustomerCreditStatus;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerDebitResponse {
+  id: string;
+  customerId: string;
+  sourceType: FinancialSourceType;
+  sourceId: string;
+  originalAmount: number;
+  paidAmount: number;
+  remainingBalance: number;
+  status: CustomerDebitStatus;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentReconciliationAdjustmentResponse {
+  id: string;
+  customerId: string;
+  sourceType: FinancialSourceType;
+  sourceId: string;
+  paymentId: string | null;
+  installmentId: string | null;
+  adjustmentType: ReconciliationAdjustmentType;
+  amount: number;
+  description: string | null;
+  createdAt: string;
+}
+
+export interface CustomerReconciliationSummaryResponse {
+  customerId: string;
+  totalAvailableCredits: number;
+  totalOutstandingDebits: number;
+  credits: CustomerCreditResponse[];
+  debits: CustomerDebitResponse[];
+  adjustments: PaymentReconciliationAdjustmentResponse[];
+}
+
+export interface ApplyCustomerCreditRequest {
+  targetType: FinancialSourceType;
+  targetId: string;
+  targetInstallmentId?: string | null;
+  amount: number;
+  notes?: string | null;
+}
+
+export interface SettleCustomerDebitRequest {
+  amount: number;
+  notes?: string | null;
+}
+
 export interface CustomerFinancialHistoryResponse {
   customerId: string;
   customerName: string;
@@ -540,6 +524,11 @@ export interface CustomerFinancialHistoryResponse {
   overdueAmount: number;
   sales: SaleResponse[];
   payments: PaymentResponse[];
+  totalAvailableCredits?: number;
+  totalOutstandingDebits?: number;
+  credits?: CustomerCreditResponse[];
+  debits?: CustomerDebitResponse[];
+  reconciliationAdjustments?: PaymentReconciliationAdjustmentResponse[];
 }
 
 export interface DesktopSetupStatusResponse {
@@ -550,7 +539,10 @@ export interface DesktopSetupStatusResponse {
 }
 
 export interface DesktopFirstRunSetupRequest {
-  taxIdentifier: string;
+  taxIdentifier?: string | null;
+  cnpj?: string | null;
+  cpf?: string | null;
+  ctfNumber?: string | null;
   name: string;
   email: string;
   phone?: string | null;
@@ -570,6 +562,18 @@ export interface BackupInfoResponse {
   tableCounts: Record<string, number>;
   compatible: boolean;
   compatibilityNote: string;
+  encrypted?: boolean;
+  attachmentCount?: number;
+}
+
+export interface BackupScheduleConfig {
+  enabled: boolean;
+  frequency: "DAILY" | "WEEKLY" | "MONTHLY";
+  destinationDir?: string | null;
+  retentionCount: number;
+  lastAutoBackupAt?: string | null;
+  lastStatus?: string | null;
+  lastError?: string | null;
 }
 
 export interface StageRestoreResponse {
@@ -586,9 +590,30 @@ export interface ReservationItemResponse {
   unitPrice: number;
 }
 
+export interface ReservationInstallmentResponse {
+  id: string;
+  reservationId: string;
+  reservationNumber?: number | null;
+  installmentNumber: number;
+  totalInstallments?: number | null;
+  amount: number;
+  paidAmount: number;
+  outstandingBalance: number;
+  status: InstallmentStatus;
+  dueDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ReservationPaymentResponse {
   id: string;
   reservationId: string;
+  reservationNumber?: number | null;
+  reservationInstallmentId?: string | null;
+  installmentNumber?: number | null;
+  totalInstallments?: number | null;
+  paymentNumber?: number | null;
+  expectedPayments?: number | null;
   amount: number;
   paymentMethod: PaymentMethod;
   paymentDate: string;
@@ -600,6 +625,7 @@ export interface ReservationPaymentResponse {
 
 export interface ReservationResponse {
   id: string;
+  reservationNumber?: number | null;
   customerId: string;
   customerName: string;
   customerCpf: string | null;
@@ -618,6 +644,7 @@ export interface ReservationResponse {
   createdAt: string;
   updatedAt: string;
   items: ReservationItemResponse[];
+  installments?: ReservationInstallmentResponse[];
   payments: ReservationPaymentResponse[];
 }
 
@@ -646,6 +673,14 @@ export interface CreateReservationRequest {
   expectedDeliveryDate?: string | null;
   totalAmount: number;
   notes?: string | null;
+  installmentCount?: number | null;
+  firstDueDate?: string | null;
+  paymentDay?: number | null;
+}
+
+export interface AddReservationInstallmentRequest {
+  amount: number;
+  dueDate?: string | null;
 }
 
 export interface UpdateReservationRequest {
@@ -655,11 +690,23 @@ export interface UpdateReservationRequest {
 }
 
 export interface CreateReservationPaymentRequest {
+  reservationInstallmentId?: string | null;
   amount: number;
   paymentMethod: PaymentMethod;
   paymentDate?: string | null;
   transactionReference?: string | null;
   notes?: string | null;
+  carryForwardUnderpayment?: boolean;
+}
+
+export interface UpdateReservationPaymentRequest {
+  reservationInstallmentId?: string | null;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  paymentDate?: string | null;
+  transactionReference?: string | null;
+  notes?: string | null;
+  carryForwardUnderpayment?: boolean;
 }
 
 export interface ReservationPaymentActionRequest {

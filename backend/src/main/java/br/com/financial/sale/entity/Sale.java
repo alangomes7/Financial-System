@@ -32,6 +32,9 @@ public class Sale {
   @Column(name = "customer_id", nullable = false, updatable = false)
   private UUID customerId;
 
+  @Column(name = "sale_number", nullable = false, updatable = false)
+  private Integer saleNumber;
+
   @Column(name = "sale_date", nullable = false)
   private Instant saleDate;
 

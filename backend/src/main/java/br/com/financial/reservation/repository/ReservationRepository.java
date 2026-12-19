@@ -5,6 +5,7 @@ import br.com.financial.reservation.entity.ReservationStatus;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -14,6 +15,11 @@ import org.springframework.data.repository.query.Param;
 public interface ReservationRepository extends JpaRepository<Reservation, UUID> {
 
   Optional<Reservation> findByIdAndCompanyId(UUID id, UUID companyId);
+
+  boolean existsByCompanyIdAndCustomerId(UUID companyId, UUID customerId);
+
+  @Query("SELECT DISTINCT r.customerId FROM Reservation r WHERE r.companyId = :companyId")
+  Set<UUID> findDistinctCustomerIdsByCompanyId(@Param("companyId") UUID companyId);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("SELECT r FROM Reservation r WHERE r.id = :id AND r.companyId = :companyId")
@@ -31,4 +37,8 @@ public interface ReservationRepository extends JpaRepository<Reservation, UUID> 
   List<Reservation>
       findAllByCompanyIdAndCustomerIdAndStatusOrderByReservationDateDescCreatedAtDesc(
           UUID companyId, UUID customerId, ReservationStatus status);
+
+  @Query(
+      "SELECT COALESCE(MAX(r.reservationNumber), 0) FROM Reservation r WHERE r.companyId = :companyId")
+  int findMaxReservationNumberByCompanyId(@Param("companyId") UUID companyId);
 }

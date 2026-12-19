@@ -1,10 +1,7 @@
 package br.com.financial.settings.entity;
 
-import br.com.financial.notification.entity.NotificationChannel;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
@@ -29,27 +26,23 @@ public class CompanySettings {
   @Column(name = "company_id", nullable = false, updatable = false)
   private UUID companyId;
 
-  @Column(name = "automatic_reminders_enabled", nullable = false)
-  private boolean automaticRemindersEnabled = false;
-
-  @Column(name = "reminder_days_before", nullable = false)
-  private Integer reminderDaysBefore = 3;
-
-  @Column(name = "reminder_days_after", nullable = false)
-  private Integer reminderDaysAfter = 3;
-
-  @Column(name = "max_reminders_per_installment", nullable = false)
-  private Integer maxRemindersPerInstallment = 3;
-
-  @Column(name = "minimum_reminder_interval_days", nullable = false)
-  private Integer minimumReminderIntervalDays = 2;
-
   @Column(name = "timezone", nullable = false, length = 64)
   private String timezone = "America/Sao_Paulo";
 
-  @Enumerated(EnumType.STRING)
-  @Column(name = "default_reminder_channel", nullable = false, length = 20)
-  private NotificationChannel defaultReminderChannel = NotificationChannel.WHATSAPP;
+  @Column(name = "logo_storage_key", length = 500)
+  private String logoStorageKey;
+
+  @Column(name = "logo_content_type", length = 100)
+  private String logoContentType;
+
+  @Column(name = "brand_primary_color", length = 7)
+  private String brandPrimaryColor;
+
+  @Column(name = "brand_secondary_color", length = 7)
+  private String brandSecondaryColor;
+
+  @Column(name = "brand_accent_color", length = 7)
+  private String brandAccentColor;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;

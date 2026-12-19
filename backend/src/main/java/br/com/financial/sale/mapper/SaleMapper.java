@@ -36,12 +36,18 @@ public class SaleMapper {
       List<InstallmentFinancialSummary> installmentSummaries,
       SaleFinancialSummary saleFinancialSummary) {
     List<InstallmentResponse> installmentResponses = new java.util.ArrayList<>(installments.size());
+    int totalInstallments = installments.size();
     for (int i = 0; i < installments.size(); i++) {
       installmentResponses.add(
-          installmentMapper.toResponse(installments.get(i), installmentSummaries.get(i)));
+          installmentMapper.toResponse(
+              installments.get(i),
+              installmentSummaries.get(i),
+              sale.getSaleNumber(),
+              totalInstallments));
     }
     return new SaleResponse(
         sale.getId(),
+        sale.getSaleNumber(),
         sale.getCustomerId(),
         sale.getSaleDate(),
         sale.getTotalAmount(),

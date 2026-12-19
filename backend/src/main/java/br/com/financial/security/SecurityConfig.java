@@ -77,8 +77,6 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers("/api/desktop/backups/**")
                     .hasRole("COMPANY_ACCOUNT")
-                    .requestMatchers("/api/webhooks/whatsapp")
-                    .permitAll()
                     .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
                     .permitAll()
                     .requestMatchers("/api/admin/**")
@@ -93,9 +91,7 @@ public class SecurityConfig {
                         "/api/installments/**",
                         "/api/payments/**",
                         "/api/dashboard/**",
-                        "/api/reminders/**",
-                        "/api/settings/**",
-                        "/api/whatsapp/**")
+                        "/api/settings/**")
                     .hasRole("COMPANY_ACCOUNT")
                     .anyRequest()
                     .authenticated())

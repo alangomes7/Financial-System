@@ -7,6 +7,7 @@ import type { NavItem } from "@/lib/navigation";
 import { useLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { isDesktopMode, quitDesktopApp } from "@/lib/desktop-runtime";
+import { isValidHexColor } from "@/lib/file-validation";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { TopCascadeMenu } from "./TopCascadeMenu";
 
@@ -17,10 +18,16 @@ interface TopBarProps {
 
 export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
   const { t } = useLocale();
-  const { session, company, logout } = useAuth();
+  const { session, company, companySettings, companyLogoUrl, logout } = useAuth();
 
   const homeHref =
     session?.accountType === "SYSTEM_ADMIN" ? "/admin/companies" : "/dashboard";
+  const brandColor =
+    session?.accountType === "COMPANY_ACCOUNT" &&
+    companySettings?.brandPrimaryColor &&
+    isValidHexColor(companySettings.brandPrimaryColor)
+      ? companySettings.brandPrimaryColor
+      : null;
 
   return (
     <header className="no-print sticky top-0 z-30 flex h-16 w-full items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xs sm:px-6">
@@ -37,9 +44,21 @@ export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
 
         {/* Mobile Brand Link */}
         <Link href={homeHref} className="flex items-center gap-2 lg:hidden">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
-            FC
-          </div>
+          {session?.accountType === "COMPANY_ACCOUNT" && companyLogoUrl ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={companyLogoUrl}
+              alt={company?.name || "Logo"}
+              className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+            />
+          ) : (
+            <div
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white"
+              style={brandColor ? { backgroundColor: brandColor } : undefined}
+            >
+              FC
+            </div>
+          )}
           <span className="truncate text-sm font-bold text-slate-900">
             {company?.name || t.brand.name}
           </span>
@@ -52,16 +71,41 @@ export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
       <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
         <LanguageSwitcher compact />
 
-        <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 sm:flex">
-          <div className="h-2 w-2 rounded-full bg-emerald-500" />
-          <div className="max-w-[170px]">
-            <p className="truncate text-xs font-semibold text-slate-800">
-              {session?.accountType === "SYSTEM_ADMIN"
-                ? t.enums.accountType.SYSTEM_ADMIN
-                : company?.name || session?.email}
-            </p>
+        {session?.accountType === "SYSTEM_ADMIN" ? (
+          <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 sm:flex">
+            <div className="h-2 w-2 rounded-full bg-emerald-500" />
+            <div className="max-w-[170px]">
+              <p className="truncate text-xs font-semibold text-slate-800">
+                {t.enums.accountType.SYSTEM_ADMIN}
+              </p>
+            </div>
           </div>
-        </div>
+        ) : (
+          <Link
+            href="/company-profile"
+            title={t.nav.companyProfile}
+            className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 transition hover:border-indigo-300 hover:bg-indigo-50/50 sm:flex"
+          >
+            {companyLogoUrl ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={companyLogoUrl}
+                alt={company?.name || "Logo"}
+                className="h-5 w-5 rounded bg-white object-contain"
+              />
+            ) : (
+              <div
+                className="h-2 w-2 rounded-full bg-emerald-500"
+                style={brandColor ? { backgroundColor: brandColor } : undefined}
+              />
+            )}
+            <div className="max-w-[170px]">
+              <p className="truncate text-xs font-semibold text-slate-800">
+                {company?.name || session?.email}
+              </p>
+            </div>
+          </Link>
+        )}
 
         <button
           type="button"

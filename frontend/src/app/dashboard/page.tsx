@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
-  BellRing,
   BookmarkCheck,
   Boxes,
   CheckCircle2,
@@ -25,7 +24,12 @@ import {
 } from "@/components/payments/RegisterPaymentModal";
 import { dashboardApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { formatCurrency, formatDate, getMonthShortName } from "@/lib/format";
+import {
+  formatCurrency,
+  formatDate,
+  formatSaleInstallmentLabel,
+  getMonthShortName,
+} from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
 import type {
@@ -414,8 +418,16 @@ export default function DashboardPage() {
                           </span>
                         </div>
                         <p className="text-xs text-slate-500">
-                          {t.dashboard.installmentNum} #{item.installmentNumber} ·{" "}
-                          {t.dashboard.dueDate}: {formatDate(item.dueDate, locale)}
+                          {formatSaleInstallmentLabel(
+                            {
+                              saleNumber: item.saleNumber,
+                              saleId: item.saleId,
+                              installmentNumber: item.installmentNumber,
+                              totalInstallments: item.totalInstallments,
+                            },
+                            locale
+                          )}{" "}
+                          · {t.dashboard.dueDate}: {formatDate(item.dueDate, locale)}
                         </p>
                       </div>
 
@@ -436,6 +448,15 @@ export default function DashboardPage() {
                               setPayTarget({
                                 installmentId: item.installmentId,
                                 installmentNumber: item.installmentNumber,
+                                installmentLabel: formatSaleInstallmentLabel(
+                                  {
+                                    saleNumber: item.saleNumber,
+                                    saleId: item.saleId,
+                                    installmentNumber: item.installmentNumber,
+                                    totalInstallments: item.totalInstallments,
+                                  },
+                                  locale
+                                ),
                                 outstandingBalance: item.outstandingBalance,
                                 customerName: item.customerName,
                               })
@@ -445,13 +466,6 @@ export default function DashboardPage() {
                             <CreditCard className="h-3.5 w-3.5" />
                             <span>{t.dashboard.payNow}</span>
                           </button>
-                          <Link
-                            href={`/reminders?action=new&customerId=${item.customerId}&installmentId=${item.installmentId}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <BellRing className="h-3.5 w-3.5" />
-                            <span>{t.dashboard.remind}</span>
-                          </Link>
                         </div>
                       </div>
                     </div>

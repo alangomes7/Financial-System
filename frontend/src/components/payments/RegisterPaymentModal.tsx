@@ -13,6 +13,7 @@ import { FormField, inputClassName } from "@/components/ui/FormField";
 export interface PayableInstallmentTarget {
   installmentId: string;
   installmentNumber: number;
+  installmentLabel?: string;
   outstandingBalance: number;
   customerName?: string;
 }
@@ -43,6 +44,7 @@ export function RegisterPaymentModal({
   const [paymentDate, setPaymentDate] = useState("");
   const [transactionReference, setTransactionReference] = useState("");
   const [notes, setNotes] = useState("");
+  const [carryForward, setCarryForward] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -53,9 +55,16 @@ export function RegisterPaymentModal({
       setPaymentDate("");
       setTransactionReference("");
       setNotes("");
+      setCarryForward(false);
       setFieldErrors({});
     }
   }, [target]);
+
+  const numericAmount = Number(amount);
+  const expectedAmount = target ? Number(target.outstandingBalance) : 0;
+  const diff = Number.isFinite(numericAmount) && numericAmount > 0 ? numericAmount - expectedAmount : 0;
+  const isOverpayment = Boolean(target) && diff > 0.005;
+  const isUnderpayment = Boolean(target) && numericAmount > 0 && diff < -0.005;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,6 +78,7 @@ export function RegisterPaymentModal({
         paymentDate: toIsoInstantFromLocalInput(paymentDate),
         transactionReference: transactionReference.trim() || null,
         notes: notes.trim() || null,
+        carryForwardUnderpayment: isUnderpayment ? carryForward : false,
       });
       toast.success(t.payments.paymentRegisteredToast);
       onClose();
@@ -92,7 +102,7 @@ export function RegisterPaymentModal({
       title={t.payments.registerPaymentTitle}
       subtitle={
         target
-          ? `${target.customerName ? `${target.customerName} · ` : ""}${t.installments.installmentNumber}${target.installmentNumber} · ${t.payments.maxPayable}: ${formatCurrency(target.outstandingBalance)}`
+          ? `${target.customerName ? `${target.customerName} · ` : ""}${target.installmentLabel ?? `${t.installments.installmentNumber}${target.installmentNumber}`} · ${t.reconciliation.expectedAmount}: ${formatCurrency(target.outstandingBalance)}`
           : undefined
       }
       footer={
@@ -123,7 +133,6 @@ export function RegisterPaymentModal({
               type="number"
               step="0.01"
               min="0.01"
-              max={target ? Number(target.outstandingBalance) : undefined}
               required
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -149,6 +158,41 @@ export function RegisterPaymentModal({
             </select>
           </FormField>
         </div>
+
+        {isOverpayment ? (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+            <p className="font-semibold">{t.reconciliation.overpaymentTitle}</p>
+            <p className="mt-0.5 text-emerald-800">
+              {t.reconciliation.overpaymentHint.replace(
+                "{amount}",
+                formatCurrency(Math.abs(diff))
+              )}
+            </p>
+          </div>
+        ) : null}
+
+        {isUnderpayment ? (
+          <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            <div>
+              <p className="font-semibold">{t.reconciliation.underpaymentTitle}</p>
+              <p className="mt-0.5 text-amber-800">
+                {t.reconciliation.underpaymentHint.replace(
+                  "{amount}",
+                  formatCurrency(Math.abs(diff))
+                )}
+              </p>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 font-medium text-amber-950">
+              <input
+                type="checkbox"
+                checked={carryForward}
+                onChange={(e) => setCarryForward(e.target.checked)}
+                className="h-4 w-4 rounded border-amber-400 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span>{t.reconciliation.carryForwardLabel}</span>
+            </label>
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <FormField label={t.payments.paymentDate} hint={t.common.optional}>

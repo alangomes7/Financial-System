@@ -19,4 +19,15 @@ public record CreatePaymentRequest(
     @NotNull(message = "Payment method is required") PaymentMethod paymentMethod,
     Instant paymentDate,
     @Size(max = 150) String transactionReference,
-    @Size(max = 2000) String notes) {}
+    @Size(max = 2000) String notes,
+    Boolean carryForwardUnderpayment) {
+
+  public CreatePaymentRequest(
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      String transactionReference,
+      String notes) {
+    this(amount, paymentMethod, paymentDate, transactionReference, notes, Boolean.FALSE);
+  }
+}

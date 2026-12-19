@@ -16,6 +16,7 @@ export type NavIconName =
   | "BellRing"
   | "MessageCircle"
   | "Settings"
+  | "Palette"
   | "Building2"
   | "Shield";
 
@@ -146,43 +147,13 @@ export const COMPANY_NAV_ITEMS: NavItem[] = [
     ],
   },
   {
-    id: "communication",
-    labelKey: "communication",
-    icon: "MessageSquare",
-    children: [
-      {
-        id: "comm-reminders",
-        labelKey: "reminders",
-        icon: "BellRing",
-        href: "/reminders",
-        children: [
-          { id: "rem-all", labelKey: "allReminders", href: "/reminders" },
-          { id: "rem-new", labelKey: "newReminder", href: "/reminders?action=new" },
-          { id: "rem-pending", labelKey: "pendingReminders", href: "/reminders?status=PENDING" },
-          { id: "rem-failed", labelKey: "failedReminders", href: "/reminders?status=FAILED" },
-        ],
-      },
-      {
-        id: "comm-whatsapp",
-        labelKey: "whatsapp",
-        icon: "MessageCircle",
-        href: "/settings?tab=whatsapp",
-        children: [
-          { id: "wa-conn", labelKey: "whatsappConnection", href: "/settings?tab=whatsapp" },
-          { id: "wa-setup", labelKey: "whatsappSetup", href: "/settings?tab=whatsapp#setup" },
-        ],
-      },
-    ],
-  },
-  {
     id: "settings",
     labelKey: "settings",
     icon: "Settings",
     href: "/settings",
     children: [
-      { id: "settings-profile", labelKey: "companyProfile", href: "/settings?tab=profile" },
-      { id: "settings-reminders", labelKey: "reminderRules", href: "/settings?tab=reminders" },
-      { id: "settings-whatsapp", labelKey: "whatsappIntegration", href: "/settings?tab=whatsapp" },
+      { id: "settings-profile", labelKey: "companyProfile", icon: "Building2", href: "/company-profile" },
+      { id: "settings-branding", labelKey: "brandingPdf", icon: "Palette", href: "/settings?tab=branding" },
     ],
   },
 ];

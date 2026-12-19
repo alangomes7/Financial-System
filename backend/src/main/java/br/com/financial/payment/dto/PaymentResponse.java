@@ -9,10 +9,77 @@ import java.util.UUID;
 public record PaymentResponse(
     UUID id,
     UUID installmentId,
+    UUID saleId,
+    Integer saleNumber,
+    Integer installmentNumber,
+    Integer totalInstallments,
+    Integer paymentNumber,
+    Integer expectedPayments,
     BigDecimal amount,
     PaymentMethod paymentMethod,
     Instant paymentDate,
     PaymentStatus status,
     String transactionReference,
     String notes,
-    Instant createdAt) {}
+    Instant createdAt) {
+
+  public PaymentResponse(
+      UUID id,
+      UUID installmentId,
+      UUID saleId,
+      Integer saleNumber,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      PaymentStatus status,
+      String transactionReference,
+      String notes,
+      Instant createdAt) {
+    this(
+        id,
+        installmentId,
+        saleId,
+        saleNumber,
+        installmentNumber,
+        totalInstallments,
+        null,
+        null,
+        amount,
+        paymentMethod,
+        paymentDate,
+        status,
+        transactionReference,
+        notes,
+        createdAt);
+  }
+
+  public PaymentResponse(
+      UUID id,
+      UUID installmentId,
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      PaymentStatus status,
+      String transactionReference,
+      String notes,
+      Instant createdAt) {
+    this(
+        id,
+        installmentId,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        amount,
+        paymentMethod,
+        paymentDate,
+        status,
+        transactionReference,
+        notes,
+        createdAt);
+  }
+}

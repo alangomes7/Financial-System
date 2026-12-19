@@ -1,0 +1,14 @@
+package br.com.financial.reconciliation.entity;
+
+public enum ReconciliationAdjustmentType {
+  OVERPAYMENT_APPLIED,
+  UNDERPAYMENT_CARRY_FORWARD,
+  CREDIT_GENERATED,
+  CREDIT_UPDATED,
+  CREDIT_REVERSED,
+  CREDIT_APPLIED,
+  DEBIT_GENERATED,
+  DEBIT_UPDATED,
+  DEBIT_SETTLED,
+  DEBIT_REVERSED
+}

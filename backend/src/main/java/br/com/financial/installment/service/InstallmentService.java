@@ -17,9 +17,11 @@ import br.com.financial.security.TenantAccessGuard;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +63,9 @@ public class InstallmentService {
     List<UUID> installmentIds = installments.stream().map(Installment::getId).toList();
     Map<UUID, BigDecimal> paidTotals =
         paymentRepository.findConfirmedPaidTotalsMap(companyId, installmentIds);
+    Map<UUID, Integer> saleNumbersBySaleId = loadSaleNumbersBySaleId(companyId, installments);
+    Map<UUID, Integer> totalInstallmentsBySaleId =
+        loadTotalInstallmentsBySaleId(companyId, installments);
     LocalDate today = LocalDate.now(clock);
 
     return installments.stream()
@@ -72,7 +77,11 @@ public class InstallmentService {
                       paidTotals.getOrDefault(installment.getId(), BigDecimal.ZERO),
                       installment.getDueDate(),
                       today);
-              return installmentMapper.toResponse(installment, summary);
+              return installmentMapper.toResponse(
+                  installment,
+                  summary,
+                  saleNumbersBySaleId.get(installment.getSaleId()),
+                  totalInstallmentsBySaleId.get(installment.getSaleId()));
             })
         .filter(response -> status == null || response.status() == status)
         .filter(response -> !Boolean.TRUE.equals(overdueOnly) || response.overdue())
@@ -87,12 +96,7 @@ public class InstallmentService {
             .findByIdAndCompanyId(id, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Installment not found"));
 
-    BigDecimal paid =
-        paymentRepository.sumConfirmedAmountByCompanyIdAndInstallmentId(companyId, id);
-    InstallmentFinancialSummary summary =
-        financialStatusService.calculateInstallmentStatus(
-            installment.getAmount(), paid, installment.getDueDate(), LocalDate.now(clock));
-    return installmentMapper.toResponse(installment, summary);
+    return buildSingleResponse(companyId, installment);
   }
 
   @Transactional
@@ -116,11 +120,51 @@ public class InstallmentService {
     installment.setDueDate(request.dueDate());
     installment = installmentRepository.save(installment);
 
+    return buildSingleResponse(companyId, installment);
+  }
+
+  private InstallmentResponse buildSingleResponse(UUID companyId, Installment installment) {
     BigDecimal paid =
-        paymentRepository.sumConfirmedAmountByCompanyIdAndInstallmentId(companyId, id);
+        paymentRepository.sumConfirmedAmountByCompanyIdAndInstallmentId(
+            companyId, installment.getId());
     InstallmentFinancialSummary summary =
         financialStatusService.calculateInstallmentStatus(
             installment.getAmount(), paid, installment.getDueDate(), LocalDate.now(clock));
-    return installmentMapper.toResponse(installment, summary);
+    Integer saleNumber =
+        saleRepository
+            .findByIdAndCompanyId(installment.getSaleId(), companyId)
+            .map(Sale::getSaleNumber)
+            .orElse(null);
+    int totalInstallments =
+        installmentRepository
+            .findAllByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
+                companyId, installment.getSaleId())
+            .size();
+    return installmentMapper.toResponse(
+        installment, summary, saleNumber, totalInstallments > 0 ? totalInstallments : null);
+  }
+
+  private Map<UUID, Integer> loadSaleNumbersBySaleId(
+      UUID companyId, List<Installment> installments) {
+    List<UUID> saleIds = installments.stream().map(Installment::getSaleId).distinct().toList();
+    Map<UUID, Integer> map = new HashMap<>();
+    for (UUID sId : saleIds) {
+      saleRepository
+          .findByIdAndCompanyId(sId, companyId)
+          .ifPresent(s -> map.put(s.getId(), s.getSaleNumber()));
+    }
+    return map;
+  }
+
+  private Map<UUID, Integer> loadTotalInstallmentsBySaleId(
+      UUID companyId, List<Installment> installments) {
+    List<UUID> saleIds = installments.stream().map(Installment::getSaleId).distinct().toList();
+    if (saleIds.isEmpty()) {
+      return Map.of();
+    }
+    return installmentRepository
+        .findAllByCompanyIdAndSaleIdInOrderBySaleIdAscInstallmentNumberAsc(companyId, saleIds)
+        .stream()
+        .collect(Collectors.groupingBy(Installment::getSaleId, Collectors.summingInt(ignored -> 1)));
   }
 }

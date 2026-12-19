@@ -37,8 +37,9 @@ public class ProductController {
 
   @GetMapping
   public ResponseEntity<List<ProductResponse>> listProducts(
-      @RequestParam(required = false) String search) {
-    return ResponseEntity.ok(productService.listProducts(search));
+      @RequestParam(required = false) String search,
+      @RequestParam(defaultValue = "false") boolean includeInactive) {
+    return ResponseEntity.ok(productService.listProducts(search, includeInactive));
   }
 
   @GetMapping("/{id}")
@@ -50,6 +51,11 @@ public class ProductController {
   public ResponseEntity<ProductResponse> updateProduct(
       @PathVariable UUID id, @Valid @RequestBody UpdateProductRequest request) {
     return ResponseEntity.ok(productService.updateProduct(id, request));
+  }
+
+  @PostMapping("/{id}/deactivate")
+  public ResponseEntity<ProductResponse> deactivateProduct(@PathVariable UUID id) {
+    return ResponseEntity.ok(productService.deactivateProduct(id));
   }
 
   @DeleteMapping("/{id}")

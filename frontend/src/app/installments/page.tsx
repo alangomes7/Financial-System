@@ -3,7 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BellRing, CalendarClock, CreditCard, ExternalLink } from "lucide-react";
+import { CalendarClock, CreditCard, ExternalLink } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -15,7 +15,7 @@ import {
 } from "@/components/payments/RegisterPaymentModal";
 import { installmentsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatSaleInstallmentLabel } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
 import type { InstallmentResponse, InstallmentStatus } from "@/types/api";
@@ -129,7 +129,20 @@ function InstallmentsContent() {
                   {installments.map((inst) => (
                     <tr key={inst.id} className="hover:bg-slate-50/70">
                       <td className="tabular-nums px-5 py-3.5 font-semibold text-slate-900">
-                        #{inst.installmentNumber}
+                        <Link
+                          href={`/sales/detail?id=${inst.saleId}`}
+                          className="hover:text-indigo-600"
+                        >
+                          {formatSaleInstallmentLabel(
+                            {
+                              saleNumber: inst.saleNumber,
+                              saleId: inst.saleId,
+                              installmentNumber: inst.installmentNumber,
+                              totalInstallments: inst.totalInstallments,
+                            },
+                            locale
+                          )}
+                        </Link>
                       </td>
                       <td className="px-4 py-3.5 text-slate-700">
                         {formatDate(inst.dueDate, locale)}
@@ -154,29 +167,29 @@ function InstallmentsContent() {
                       <td className="px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1.5">
                           {Number(inst.outstandingBalance) > 0 && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPayTarget({
-                                    installmentId: inst.id,
-                                    installmentNumber: inst.installmentNumber,
-                                    outstandingBalance: inst.outstandingBalance,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                              >
-                                <CreditCard className="h-3.5 w-3.5" />
-                                <span>{t.installments.registerPayment}</span>
-                              </button>
-                              <Link
-                                href={`/reminders?action=new&installmentId=${inst.id}`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <BellRing className="h-3.5 w-3.5" />
-                                <span>{t.installments.sendReminder}</span>
-                              </Link>
-                            </>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPayTarget({
+                                  installmentId: inst.id,
+                                  installmentNumber: inst.installmentNumber,
+                                  installmentLabel: formatSaleInstallmentLabel(
+                                    {
+                                      saleNumber: inst.saleNumber,
+                                      saleId: inst.saleId,
+                                      installmentNumber: inst.installmentNumber,
+                                      totalInstallments: inst.totalInstallments,
+                                    },
+                                    locale
+                                  ),
+                                  outstandingBalance: inst.outstandingBalance,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                            >
+                              <CreditCard className="h-3.5 w-3.5" />
+                              <span>{t.installments.registerPayment}</span>
+                            </button>
                           )}
                           <Link
                             href={`/sales/detail?id=${inst.saleId}`}
@@ -203,7 +216,15 @@ function InstallmentsContent() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-semibold text-slate-900">
-                      {t.installments.installmentNumber}#{inst.installmentNumber}
+                      {formatSaleInstallmentLabel(
+                        {
+                          saleNumber: inst.saleNumber,
+                          saleId: inst.saleId,
+                          installmentNumber: inst.installmentNumber,
+                          totalInstallments: inst.totalInstallments,
+                        },
+                        locale
+                      )}
                     </p>
                     <p className="text-xs text-slate-500">
                       {t.installments.dueDate}: {formatDate(inst.dueDate, locale)}
@@ -227,6 +248,15 @@ function InstallmentsContent() {
                         setPayTarget({
                           installmentId: inst.id,
                           installmentNumber: inst.installmentNumber,
+                          installmentLabel: formatSaleInstallmentLabel(
+                            {
+                              saleNumber: inst.saleNumber,
+                              saleId: inst.saleId,
+                              installmentNumber: inst.installmentNumber,
+                              totalInstallments: inst.totalInstallments,
+                            },
+                            locale
+                          ),
                           outstandingBalance: inst.outstandingBalance,
                         })
                       }

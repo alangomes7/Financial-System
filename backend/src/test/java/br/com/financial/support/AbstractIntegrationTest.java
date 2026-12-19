@@ -7,20 +7,15 @@ import br.com.financial.company.repository.CompanyRepository;
 import br.com.financial.customer.repository.CustomerRepository;
 import br.com.financial.installment.repository.InstallmentRepository;
 import br.com.financial.inventory.repository.StockMovementRepository;
-import br.com.financial.notification.provider.MockNotificationProvider;
 import br.com.financial.payment.repository.PaymentRepository;
 import br.com.financial.product.repository.ProductRepository;
-import br.com.financial.reminder.repository.ReminderAttachmentRepository;
-import br.com.financial.reminder.repository.ReminderDeliveryRepository;
-import br.com.financial.reminder.repository.ReminderRepository;
+import br.com.financial.reservation.repository.ReservationInstallmentRepository;
 import br.com.financial.reservation.repository.ReservationItemRepository;
 import br.com.financial.reservation.repository.ReservationPaymentRepository;
 import br.com.financial.reservation.repository.ReservationRepository;
 import br.com.financial.sale.repository.SaleItemRepository;
 import br.com.financial.sale.repository.SaleRepository;
 import br.com.financial.settings.repository.CompanySettingsRepository;
-import br.com.financial.whatsapp.repository.WebhookEventRepository;
-import br.com.financial.whatsapp.repository.WhatsAppIntegrationRepository;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -86,26 +81,15 @@ public abstract class AbstractIntegrationTest {
   @Autowired protected SaleItemRepository saleItemRepository;
   @Autowired protected InstallmentRepository installmentRepository;
   @Autowired protected PaymentRepository paymentRepository;
-  @Autowired protected ReminderDeliveryRepository reminderDeliveryRepository;
-  @Autowired protected ReminderAttachmentRepository reminderAttachmentRepository;
-  @Autowired protected ReminderRepository reminderRepository;
   @Autowired protected ReservationPaymentRepository reservationPaymentRepository;
+  @Autowired protected ReservationInstallmentRepository reservationInstallmentRepository;
   @Autowired protected ReservationItemRepository reservationItemRepository;
   @Autowired protected ReservationRepository reservationRepository;
   @Autowired protected CompanySettingsRepository companySettingsRepository;
-  @Autowired protected WebhookEventRepository webhookEventRepository;
-  @Autowired protected WhatsAppIntegrationRepository whatsAppIntegrationRepository;
-  @Autowired protected MockNotificationProvider mockNotificationProvider;
 
   @BeforeEach
   void cleanDatabase() {
     deleteDirectoryContents(STORAGE_TEST_DIR);
-    mockNotificationProvider.reset();
-    webhookEventRepository.deleteAllInBatch();
-    whatsAppIntegrationRepository.deleteAllInBatch();
-    reminderDeliveryRepository.deleteAllInBatch();
-    reminderAttachmentRepository.deleteAllInBatch();
-    reminderRepository.deleteAllInBatch();
     companySettingsRepository.deleteAllInBatch();
     paymentRepository.deleteAllInBatch();
     stockMovementRepository.deleteAllInBatch();
@@ -113,6 +97,7 @@ public abstract class AbstractIntegrationTest {
     saleItemRepository.deleteAllInBatch();
     saleRepository.deleteAllInBatch();
     reservationPaymentRepository.deleteAllInBatch();
+    reservationInstallmentRepository.deleteAllInBatch();
     reservationItemRepository.deleteAllInBatch();
     reservationRepository.deleteAllInBatch();
     productRepository.deleteAllInBatch();

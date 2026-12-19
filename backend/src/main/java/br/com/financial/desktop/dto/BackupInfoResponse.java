@@ -12,4 +12,6 @@ public record BackupInfoResponse(
     String schemaVersion,
     Map<String, Long> tableCounts,
     boolean compatible,
-    String compatibilityNote) {}
+    String compatibilityNote,
+    boolean encrypted,
+    int attachmentCount) {}

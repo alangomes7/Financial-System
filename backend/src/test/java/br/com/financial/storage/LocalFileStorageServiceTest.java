@@ -66,17 +66,17 @@ class LocalFileStorageServiceTest {
     StoredFile oldFile =
         storage.store(
             companyId,
-            StorageCategory.REMINDER_ATTACHMENTS,
-            "old.pdf",
-            "application/pdf",
-            TestFileFixtures.pdfBytes(100));
+            StorageCategory.COMPANY_LOGOS,
+            "old.png",
+            "image/png",
+            TestFileFixtures.pngBytes(100));
     StoredFile freshFile =
         storage.store(
             companyId,
-            StorageCategory.REMINDER_ATTACHMENTS,
-            "fresh.pdf",
-            "application/pdf",
-            TestFileFixtures.pdfBytes(100));
+            StorageCategory.COMPANY_LOGOS,
+            "fresh.png",
+            "image/png",
+            TestFileFixtures.pngBytes(100));
 
     Path oldPath = storage.resolveSafePath(oldFile.storageKey());
     Files.setLastModifiedTime(

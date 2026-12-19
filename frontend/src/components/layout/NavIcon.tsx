@@ -15,6 +15,7 @@ import {
   BellRing,
   MessageCircle,
   Settings,
+  Palette,
   Building2,
   Shield,
   BookmarkCheck,
@@ -36,6 +37,7 @@ const ICON_MAP: Record<NavIconName, React.ComponentType<{ className?: string }>>
   BellRing,
   MessageCircle,
   Settings,
+  Palette,
   Building2,
   Shield,
 };

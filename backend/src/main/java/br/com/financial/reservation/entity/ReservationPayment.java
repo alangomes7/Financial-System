@@ -33,21 +33,24 @@ public class ReservationPayment {
   @Column(name = "reservation_id", nullable = false, updatable = false)
   private UUID reservationId;
 
-  @Column(name = "amount", nullable = false, updatable = false, precision = 12, scale = 2)
+  @Column(name = "reservation_installment_id")
+  private UUID reservationInstallmentId;
+
+  @Column(name = "amount", nullable = false, precision = 12, scale = 2)
   private BigDecimal amount;
 
   @Enumerated(EnumType.STRING)
-  @Column(name = "payment_method", nullable = false, updatable = false, length = 30)
+  @Column(name = "payment_method", nullable = false, length = 30)
   private PaymentMethod paymentMethod;
 
-  @Column(name = "payment_date", nullable = false, updatable = false)
+  @Column(name = "payment_date", nullable = false)
   private Instant paymentDate;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "status", nullable = false, length = 20)
   private PaymentStatus status = PaymentStatus.CONFIRMED;
 
-  @Column(name = "transaction_reference", updatable = false, length = 150)
+  @Column(name = "transaction_reference", length = 150)
   private String transactionReference;
 
   @Column(name = "notes", columnDefinition = "TEXT")

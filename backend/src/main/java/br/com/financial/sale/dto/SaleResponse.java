@@ -10,6 +10,7 @@ import java.util.UUID;
 
 public record SaleResponse(
     UUID id,
+    Integer saleNumber,
     UUID customerId,
     Instant saleDate,
     BigDecimal totalAmount,
@@ -44,6 +45,7 @@ public record SaleResponse(
       List<InstallmentResponse> installments) {
     this(
         id,
+        null,
         customerId,
         saleDate,
         totalAmount,

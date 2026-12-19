@@ -12,8 +12,7 @@ public class StorageProperties {
   private String provider = "local";
   private String localBaseDir = "./data/storage";
   private long maxFileSizeBytes = 512_000L;
-  private long maxReminderAttachmentSizeBytes = 10_485_760L;
-  private int maxReminderAttachments = 5;
+  private long maxCompanyLogoSizeBytes = 2_097_152L;
   private boolean orphanCleanupEnabled = true;
   private long orphanCleanupIntervalMs = 86_400_000L;
   private long orphanGracePeriodHours = 24L;

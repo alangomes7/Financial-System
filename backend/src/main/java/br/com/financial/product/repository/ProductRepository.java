@@ -15,11 +15,18 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
 
   Optional<Product> findByIdAndCompanyIdAndDeletedAtIsNull(UUID id, UUID companyId);
 
+  Optional<Product> findByIdAndCompanyId(UUID id, UUID companyId);
+
   boolean existsByIdAndCompanyId(UUID id, UUID companyId);
 
   List<Product> findAllByCompanyIdAndDeletedAtIsNullOrderByCreatedAtDesc(UUID companyId);
 
+  List<Product> findAllByCompanyIdOrderByCreatedAtDesc(UUID companyId);
+
   List<Product> findAllByCompanyIdAndDeletedAtIsNullAndNameContainingIgnoreCaseOrderByCreatedAtDesc(
+      UUID companyId, String name);
+
+  List<Product> findAllByCompanyIdAndNameContainingIgnoreCaseOrderByCreatedAtDesc(
       UUID companyId, String name);
 
   List<Product> findAllByIdInAndCompanyIdAndDeletedAtIsNull(

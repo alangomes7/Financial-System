@@ -16,20 +16,12 @@ import br.com.financial.customer.dto.CreateCustomerRequest;
 import br.com.financial.customer.dto.CustomerResponse;
 import br.com.financial.inventory.dto.CreateStockMovementRequest;
 import br.com.financial.inventory.entity.StockMovementType;
-import br.com.financial.notification.entity.NotificationChannel;
-import br.com.financial.notification.entity.NotificationStatus;
-import br.com.financial.notification.service.NotificationService;
 import br.com.financial.payment.dto.CreatePaymentRequest;
 import br.com.financial.payment.dto.PaymentActionRequest;
 import br.com.financial.payment.dto.PaymentResponse;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.product.dto.CreateProductRequest;
 import br.com.financial.product.dto.ProductResponse;
-import br.com.financial.reminder.dto.CreateReminderRequest;
-import br.com.financial.reminder.dto.MarkReminderSentRequest;
-import br.com.financial.reminder.dto.ReminderDeliveryResponse;
-import br.com.financial.reminder.dto.ReminderResponse;
-import br.com.financial.reminder.repository.ReminderRepository;
 import br.com.financial.sale.dto.CreateSaleItemRequest;
 import br.com.financial.sale.dto.CreateSaleRequest;
 import br.com.financial.sale.dto.SaleResponse;
@@ -37,7 +29,6 @@ import br.com.financial.settings.dto.UpdateCompanySettingsRequest;
 import br.com.financial.support.AbstractSqliteIntegrationTest;
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -49,8 +40,6 @@ import org.springframework.test.web.servlet.MvcResult;
 
 class SqliteCoreWorkflowsIntegrationTest extends AbstractSqliteIntegrationTest {
 
-  @Autowired private ReminderRepository reminderRepository;
-  @Autowired private NotificationService notificationService;
   @Autowired private Clock clock;
 
   @Test
@@ -333,7 +322,7 @@ class SqliteCoreWorkflowsIntegrationTest extends AbstractSqliteIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.lowStockCount").value(1));
 
-    // Settings + EXTERNAL reminder + REQUIRES_NEW Mock dispatch on SQLite
+    // Settings update on SQLite
     mockMvc
         .perform(
             put("/api/settings")
@@ -341,63 +330,9 @@ class SqliteCoreWorkflowsIntegrationTest extends AbstractSqliteIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     objectMapper.writeValueAsString(
-                        new UpdateCompanySettingsRequest(
-                            true, 3, 3, 5, 2, "America/Sao_Paulo", NotificationChannel.EXTERNAL))))
+                        new UpdateCompanySettingsRequest("America/Sao_Paulo"))))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.defaultReminderChannel").value("EXTERNAL"));
-
-    ReminderResponse externalReminder =
-        createReminder(
-            alphaTokens.accessToken(),
-            alice.id(),
-            inst1Id,
-            NotificationChannel.EXTERNAL,
-            "Please pay installment #1",
-            null);
-
-    mockMvc
-        .perform(
-            post("/api/reminders/{id}/mark-sent", externalReminder.id())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        new MarkReminderSentRequest("Sent offline"))))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("SENT"));
-
-    ReminderResponse dueWhatsAppReminder =
-        createReminder(
-            alphaTokens.accessToken(),
-            alice.id(),
-            inst1Id,
-            NotificationChannel.WHATSAPP,
-            "Scheduled WhatsApp reminder",
-            Instant.now(clock).minusSeconds(30));
-
-    List<UUID> dueIds =
-        reminderRepository.findDueOrRetryableReminderIds(Instant.now(clock), 10);
-    assertThat(dueIds).contains(dueWhatsAppReminder.id());
-
-    // Exercises Propagation.REQUIRES_NEW against SQLite Hikari pool + WAL
-    var delivery = notificationService.processReminder(null, dueWhatsAppReminder.id(), false);
-    assertThat(delivery).isPresent();
-    assertThat(delivery.get().getStatus()).isEqualTo(NotificationStatus.SENT);
-
-    List<ReminderDeliveryResponse> deliveries =
-        objectMapper.readValue(
-            mockMvc
-                .perform(
-                    get("/api/reminders/{id}/deliveries", dueWhatsAppReminder.id())
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaTokens.accessToken()))
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString(),
-            objectMapper
-                .getTypeFactory()
-                .constructCollectionType(List.class, ReminderDeliveryResponse.class));
-    assertThat(deliveries).hasSize(1);
+        .andExpect(jsonPath("$.timezone").value("America/Sao_Paulo"));
 
     // Cross-tenant isolation check
     mockMvc
@@ -529,34 +464,5 @@ class SqliteCoreWorkflowsIntegrationTest extends AbstractSqliteIntegrationTest {
             .andExpect(status().isCreated())
             .andReturn();
     return objectMapper.readValue(res.getResponse().getContentAsString(), PaymentResponse.class);
-  }
-
-  private ReminderResponse createReminder(
-      String token,
-      UUID customerId,
-      UUID installmentId,
-      NotificationChannel channel,
-      String message,
-      Instant scheduledAt)
-      throws Exception {
-    MvcResult res =
-        mockMvc
-            .perform(
-                post("/api/reminders")
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(
-                        objectMapper.writeValueAsString(
-                            new CreateReminderRequest(
-                                customerId,
-                                installmentId,
-                                channel,
-                                message,
-                                scheduledAt,
-                                null,
-                                false))))
-            .andExpect(status().isCreated())
-            .andReturn();
-    return objectMapper.readValue(res.getResponse().getContentAsString(), ReminderResponse.class);
   }
 }

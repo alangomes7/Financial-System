@@ -105,11 +105,7 @@ export function EnumBadge({
     | "installmentStatus"
     | "paymentMethod"
     | "paymentStatus"
-    | "stockMovementType"
-    | "notificationChannel"
-    | "notificationStatus"
-    | "reminderTriggerType"
-    | "whatsappStatus";
+    | "stockMovementType";
   value: string;
 }) {
   const { t } = useLocale();

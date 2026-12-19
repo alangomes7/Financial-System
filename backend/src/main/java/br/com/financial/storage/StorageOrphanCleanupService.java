@@ -1,7 +1,7 @@
 package br.com.financial.storage;
 
 import br.com.financial.customer.repository.CustomerRepository;
-import br.com.financial.reminder.repository.ReminderAttachmentRepository;
+import br.com.financial.settings.repository.CompanySettingsRepository;
 import br.com.financial.storage.FileStorageService.StoredObjectInfo;
 import java.time.Clock;
 import java.time.Duration;
@@ -22,7 +22,7 @@ public class StorageOrphanCleanupService {
 
   private final FileStorageService fileStorageService;
   private final CustomerRepository customerRepository;
-  private final ReminderAttachmentRepository reminderAttachmentRepository;
+  private final CompanySettingsRepository companySettingsRepository;
   private final StorageProperties storageProperties;
   private final Clock clock;
 
@@ -49,7 +49,7 @@ public class StorageOrphanCleanupService {
 
     Set<String> referencedKeys = new HashSet<>();
     referencedKeys.addAll(customerRepository.findAllPhotoStorageKeys());
-    referencedKeys.addAll(reminderAttachmentRepository.findAllStorageKeys());
+    referencedKeys.addAll(companySettingsRepository.findAllLogoStorageKeys());
 
     int deleted = 0;
     for (StoredObjectInfo objectInfo : candidates) {

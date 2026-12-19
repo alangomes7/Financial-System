@@ -35,7 +35,7 @@ class DesktopFirstRunAndBackupIntegrationTest extends AbstractSqliteIntegrationT
         .perform(get("/api/desktop/setup/status"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.initialized").value(false))
-        .andExpect(jsonPath("$.schemaVersion").value("4"));
+        .andExpect(jsonPath("$.schemaVersion").value("7"));
 
     MvcResult initResult =
         mockMvc
@@ -174,7 +174,7 @@ class DesktopFirstRunAndBackupIntegrationTest extends AbstractSqliteIntegrationT
                         new InspectBackupRequest(createdBackup.filePath()))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.compatible").value(true))
-        .andExpect(jsonPath("$.schemaVersion").value("4"));
+        .andExpect(jsonPath("$.schemaVersion").value("7"));
 
     // Tamper with manifest sha256 in a copy -> inspect must fail with 400
     Path tamperedPath = sqliteBackupsDir.resolve("tampered.zip");

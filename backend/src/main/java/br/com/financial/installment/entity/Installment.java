@@ -37,6 +37,9 @@ public class Installment {
   @Column(name = "amount", nullable = false, precision = 12, scale = 2)
   private BigDecimal amount;
 
+  @Column(name = "original_amount", nullable = false, precision = 12, scale = 2)
+  private BigDecimal originalAmount;
+
   @Column(name = "due_date", nullable = false)
   private LocalDate dueDate;
 
@@ -54,6 +57,9 @@ public class Installment {
     }
     if (this.createdAt == null) {
       this.createdAt = now;
+    }
+    if (this.originalAmount == null) {
+      this.originalAmount = this.amount;
     }
     this.updatedAt = now;
   }

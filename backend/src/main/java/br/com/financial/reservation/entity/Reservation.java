@@ -33,6 +33,9 @@ public class Reservation {
   @Column(name = "customer_id", nullable = false, updatable = false)
   private UUID customerId;
 
+  @Column(name = "reservation_number", nullable = false, updatable = false)
+  private Integer reservationNumber;
+
   @Column(name = "reservation_date", nullable = false)
   private Instant reservationDate;
 

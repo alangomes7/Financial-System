@@ -27,6 +27,10 @@ public class CustomerMapper {
   }
 
   public CustomerResponse toResponse(Customer customer) {
+    return toResponse(customer, false);
+  }
+
+  public CustomerResponse toResponse(Customer customer, boolean hasHistoricalRecords) {
     CustomerAddressDto addressDto = null;
     if (customer.getAddress() != null) {
       CustomerAddress address = customer.getAddress();
@@ -44,13 +48,22 @@ public class CustomerMapper {
         StringUtils.hasText(customer.getPhotoStorageKey())
             ? "/api/customers/" + customer.getId() + "/photo"
             : customer.getPhoto();
+    String resolvedDoc =
+        StringUtils.hasText(customer.getDocumentNumber())
+            ? customer.getDocumentNumber()
+            : customer.getCpf();
     return new CustomerResponse(
         customer.getId(),
-        customer.getCpf(),
+        resolvedDoc,
+        customer.getCustomerType(),
+        resolvedDoc,
         customer.getName(),
         resolvedPhoto,
         customer.getWhatsapp(),
         addressDto,
+        customer.getDeletedAt() == null,
+        customer.getDeletedAt(),
+        hasHistoricalRecords,
         customer.getCreatedAt(),
         customer.getUpdatedAt());
   }
