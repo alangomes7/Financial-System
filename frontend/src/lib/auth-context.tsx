@@ -41,6 +41,7 @@ interface AuthContextValue {
   login: (credentials: LoginRequest) => Promise<void>;
   adoptSession: (res: AuthTokenResponse) => Promise<void>;
   logout: () => void;
+  updateSessionEmail: (nextEmail: string) => void;
   setCompanyProfile: (next: CompanyResponse) => void;
   refreshCompanyProfile: () => Promise<void>;
   refreshCompanyBranding: () => Promise<void>;
@@ -247,6 +248,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCompany(next);
   }, []);
 
+  const updateSessionEmail = useCallback((nextEmail: string) => {
+    const trimmed = nextEmail.trim().toLowerCase();
+    if (!trimmed) return;
+    setSession((prev) => {
+      if (!prev) return prev;
+      const updated: StoredSession = { ...prev, email: trimmed };
+      saveStoredSession(updated);
+      return updated;
+    });
+    setCompany((prev) => (prev ? { ...prev, accountEmail: trimmed } : prev));
+  }, []);
+
   const refreshCompanyProfile = useCallback(async () => {
     if (session?.accountType === "COMPANY_ACCOUNT") {
       await loadCompanyProfile();
@@ -276,6 +289,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       adoptSession,
       logout,
+      updateSessionEmail,
       setCompanyProfile,
       refreshCompanyProfile,
       refreshCompanyBranding,
@@ -289,6 +303,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       adoptSession,
       logout,
+      updateSessionEmail,
       setCompanyProfile,
       refreshCompanyProfile,
       refreshCompanyBranding,

@@ -1,14 +1,15 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
-import { LogOut, Menu, Power } from "lucide-react";
+import { KeyRound, LogOut, Menu, Power } from "lucide-react";
 import type { NavItem } from "@/lib/navigation";
 import { useLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { isDesktopMode, quitDesktopApp } from "@/lib/desktop-runtime";
 import { isValidHexColor } from "@/lib/file-validation";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
+import { UpdateOwnCredentialsModal } from "@/components/auth/UpdateOwnCredentialsModal";
 import { TopCascadeMenu } from "./TopCascadeMenu";
 
 interface TopBarProps {
@@ -19,6 +20,7 @@ interface TopBarProps {
 export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
   const { t } = useLocale();
   const { session, company, companySettings, companyLogoUrl, logout } = useAuth();
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
 
   const homeHref =
     session?.accountType === "SYSTEM_ADMIN" ? "/admin/companies" : "/dashboard";
@@ -72,14 +74,20 @@ export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
         <LanguageSwitcher compact />
 
         {session?.accountType === "SYSTEM_ADMIN" ? (
-          <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 sm:flex">
+          <button
+            type="button"
+            onClick={() => setCredentialsOpen(true)}
+            title={t.auth.updateOwnCredentialsTitle}
+            className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 transition hover:border-indigo-300 hover:bg-indigo-50/50 sm:flex"
+          >
             <div className="h-2 w-2 rounded-full bg-emerald-500" />
-            <div className="max-w-[170px]">
+            <div className="max-w-[170px] text-left">
               <p className="truncate text-xs font-semibold text-slate-800">
-                {t.enums.accountType.SYSTEM_ADMIN}
+                {session.email || t.enums.accountType.SYSTEM_ADMIN}
               </p>
             </div>
-          </div>
+            <KeyRound className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          </button>
         ) : (
           <Link
             href="/company-profile"
@@ -109,6 +117,17 @@ export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
 
         <button
           type="button"
+          onClick={() => setCredentialsOpen(true)}
+          title={t.auth.myCredentialsAction}
+          aria-label={t.auth.myCredentialsAction}
+          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">{t.auth.myCredentialsAction}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={logout}
           title={t.common.signOut}
           aria-label={t.common.signOut}
@@ -131,6 +150,11 @@ export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
           </button>
         )}
       </div>
+
+      <UpdateOwnCredentialsModal
+        open={credentialsOpen}
+        onClose={() => setCredentialsOpen(false)}
+      />
     </header>
   );
 }

@@ -35,7 +35,8 @@ public class AdminBootstrapConfig {
         return;
       }
       String normalizedEmail = properties.getEmail().trim().toLowerCase(Locale.ROOT);
-      if (systemAdminRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+      if (systemAdminRepository.count() > 0
+          || systemAdminRepository.existsByEmailIgnoreCase(normalizedEmail)) {
         return;
       }
       if (companyAccountRepository.existsByEmailIgnoreCase(normalizedEmail)) {

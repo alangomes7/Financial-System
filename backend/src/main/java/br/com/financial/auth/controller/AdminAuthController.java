@@ -2,9 +2,11 @@ package br.com.financial.auth.controller;
 
 import br.com.financial.auth.dto.AuthTokenResponse;
 import br.com.financial.auth.dto.ChangePasswordRequest;
+import br.com.financial.auth.dto.CurrentUserResponse;
 import br.com.financial.auth.dto.LoginRequest;
 import br.com.financial.auth.dto.LogoutRequest;
 import br.com.financial.auth.dto.RefreshTokenRequest;
+import br.com.financial.auth.dto.UpdateOwnCredentialsRequest;
 import br.com.financial.auth.service.AuthService;
 import br.com.financial.security.AuthenticatedPrincipal;
 import jakarta.validation.Valid;
@@ -14,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -44,6 +47,14 @@ public class AdminAuthController {
       @Valid @RequestBody ChangePasswordRequest request) {
     authService.changeAdminPassword(principal, request);
     return ResponseEntity.noContent().build();
+  }
+
+  @PutMapping("/credentials")
+  @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+  public ResponseEntity<CurrentUserResponse> updateCredentials(
+      @AuthenticationPrincipal AuthenticatedPrincipal principal,
+      @Valid @RequestBody UpdateOwnCredentialsRequest request) {
+    return ResponseEntity.ok(authService.updateOwnCredentials(principal, request));
   }
 
   @PostMapping("/logout")

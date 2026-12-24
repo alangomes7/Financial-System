@@ -84,7 +84,7 @@ class AdminBootstrapConfigTest {
     props.setEmail("dev@financial.com");
     props.setPassword("DevAdmin123!");
 
-    when(systemAdminRepository.existsByEmailIgnoreCase("dev@financial.com")).thenReturn(true);
+    when(systemAdminRepository.count()).thenReturn(1L);
 
     runBootstrap(props);
 

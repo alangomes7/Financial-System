@@ -8,7 +8,9 @@ import br.com.financial.auth.dto.CurrentUserResponse;
 import br.com.financial.auth.dto.LoginRequest;
 import br.com.financial.auth.dto.LogoutRequest;
 import br.com.financial.auth.dto.RefreshTokenRequest;
+import br.com.financial.auth.dto.UpdateOwnCredentialsRequest;
 import br.com.financial.common.exception.BadRequestException;
+import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ForbiddenException;
 import br.com.financial.common.exception.UnauthorizedException;
 import br.com.financial.company.entity.Company;
@@ -162,6 +164,108 @@ public class AuthService {
 
     admin.setPasswordHash(passwordEncoder.encode(request.newPassword()));
     systemAdminRepository.save(admin);
+  }
+
+  @Transactional
+  public CurrentUserResponse updateOwnCredentials(
+      AuthenticatedPrincipal principal, UpdateOwnCredentialsRequest request) {
+    if (principal == null) {
+      throw new UnauthorizedException("Authentication is required");
+    }
+
+    String newEmail = normalizeEmail(request.email());
+    boolean hasNewPassword =
+        request.newPassword() != null && !request.newPassword().isBlank();
+    if (request.newPassword() != null && request.newPassword().isBlank()) {
+      throw new BadRequestException("New password must not be blank");
+    }
+
+    if (principal.accountType() == AccountType.SYSTEM_ADMIN) {
+      SystemAdmin admin =
+          systemAdminRepository
+              .findById(principal.accountId())
+              .orElseThrow(() -> new UnauthorizedException("Administrator account not found"));
+
+      ensureAdminActive(admin);
+
+      if (!passwordEncoder.matches(request.currentPassword(), admin.getPasswordHash())) {
+        throw new BadRequestException("Current password is incorrect");
+      }
+
+      if (systemAdminRepository.existsByEmailIgnoreCaseAndIdNot(newEmail, admin.getId())
+          || companyAccountRepository.existsByEmailIgnoreCase(newEmail)) {
+        throw new ConflictException("An account with this email already exists");
+      }
+
+      if (hasNewPassword) {
+        if (passwordEncoder.matches(request.newPassword(), admin.getPasswordHash())) {
+          throw new BadRequestException("New password must be different from current password");
+        }
+        admin.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+      }
+
+      admin.setEmail(newEmail);
+      admin = systemAdminRepository.save(admin);
+      return new CurrentUserResponse(
+          admin.getId(), AccountType.SYSTEM_ADMIN, null, admin.getEmail());
+    }
+
+    CompanyAccount account =
+        companyAccountRepository
+            .findWithCompanyById(principal.accountId())
+            .orElseThrow(() -> new UnauthorizedException("Company account not found"));
+
+    ensureCompanyAccountActive(account);
+
+    if (!passwordEncoder.matches(request.currentPassword(), account.getPasswordHash())) {
+      throw new BadRequestException("Current password is incorrect");
+    }
+
+    if (companyAccountRepository.existsByEmailIgnoreCaseAndIdNot(newEmail, account.getId())
+        || systemAdminRepository.existsByEmailIgnoreCase(newEmail)) {
+      throw new ConflictException("An account with this email already exists");
+    }
+
+    if (hasNewPassword) {
+      if (passwordEncoder.matches(request.newPassword(), account.getPasswordHash())) {
+        throw new BadRequestException("New password must be different from current password");
+      }
+      account.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+    }
+
+    account.setEmail(newEmail);
+    account = companyAccountRepository.save(account);
+    return new CurrentUserResponse(
+        account.getId(),
+        AccountType.COMPANY_ACCOUNT,
+        account.getCompany().getId(),
+        account.getEmail());
+  }
+
+  @Transactional
+  public void changeCompanyPassword(
+      AuthenticatedPrincipal principal, ChangePasswordRequest request) {
+    if (principal == null || principal.accountType() != AccountType.COMPANY_ACCOUNT) {
+      throw new ForbiddenException("Only company accounts can change this password");
+    }
+
+    CompanyAccount account =
+        companyAccountRepository
+            .findWithCompanyById(principal.accountId())
+            .orElseThrow(() -> new UnauthorizedException("Company account not found"));
+
+    ensureCompanyAccountActive(account);
+
+    if (!passwordEncoder.matches(request.currentPassword(), account.getPasswordHash())) {
+      throw new BadRequestException("Current password is incorrect");
+    }
+
+    if (passwordEncoder.matches(request.newPassword(), account.getPasswordHash())) {
+      throw new BadRequestException("New password must be different from current password");
+    }
+
+    account.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+    companyAccountRepository.save(account);
   }
 
   public CurrentUserResponse getCurrentUser(AuthenticatedPrincipal principal) {

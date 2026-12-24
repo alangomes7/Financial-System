@@ -13,6 +13,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { FormField, inputClassName } from "@/components/ui/FormField";
 import { AddressFields } from "@/components/ui/AddressFields";
+import { UpdateOwnCredentialsModal } from "@/components/auth/UpdateOwnCredentialsModal";
 import { adminCompaniesApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -76,6 +77,7 @@ function AdminCompaniesContent() {
   const [resetConfirmPassword, setResetConfirmPassword] = useState("");
   const [resettingCredentials, setResettingCredentials] = useState(false);
   const [resetFieldErrors, setResetFieldErrors] = useState<Record<string, string>>({});
+  const [ownCredentialsOpen, setOwnCredentialsOpen] = useState(false);
 
   const loadCompanies = useCallback(async () => {
     setLoading(true);
@@ -277,14 +279,24 @@ function AdminCompaniesContent() {
         title={t.admin.title}
         subtitle={t.admin.subtitle}
         actions={
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t.admin.registerCompany}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOwnCredentialsOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+            >
+              <KeyRound className="h-4 w-4 text-indigo-600" />
+              <span>{t.admin.myAdminCredentials}</span>
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t.admin.registerCompany}</span>
+            </button>
+          </div>
         }
       />
 
@@ -385,9 +397,10 @@ function AdminCompaniesContent() {
                             type="button"
                             onClick={() => openResetCredentialsModal(c)}
                             title={t.admin.resetLogin}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-700"
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                           >
-                            <KeyRound className="h-4 w-4" />
+                            <KeyRound className="h-3.5 w-3.5" />
+                            <span>{t.admin.resetLogin}</span>
                           </button>
                           <button
                             type="button"
@@ -602,6 +615,31 @@ function AdminCompaniesContent() {
             fieldErrors={fieldErrors}
           />
 
+          {editing && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5">
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+                  {t.admin.accountCredentials}
+                </p>
+                <p className="mt-0.5 truncate text-xs text-slate-600">
+                  {t.admin.accountEmail}: <strong className="text-slate-900">{editing.accountEmail}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = editing;
+                  closeModal();
+                  openResetCredentialsModal(target);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>{t.admin.resetLogin}</span>
+              </button>
+            </div>
+          )}
+
           {!editing && (
             <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5">
               <p className="text-xs font-bold uppercase tracking-wider text-indigo-700">
@@ -743,6 +781,10 @@ function AdminCompaniesContent() {
         }
         variant={toggleTarget?.action === "activate" ? "primary" : "danger"}
         loading={toggling}
+      />
+      <UpdateOwnCredentialsModal
+        open={ownCredentialsOpen}
+        onClose={() => setOwnCredentialsOpen(false)}
       />
     </AppShell>
   );

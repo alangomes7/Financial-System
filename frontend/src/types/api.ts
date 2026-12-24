@@ -83,6 +83,12 @@ export interface CurrentUserResponse {
   email: string;
 }
 
+export interface UpdateOwnCredentialsRequest {
+  email: string;
+  currentPassword: string;
+  newPassword?: string | null;
+}
+
 export interface AddressDto {
   postalCode?: string | null;
   street?: string | null;

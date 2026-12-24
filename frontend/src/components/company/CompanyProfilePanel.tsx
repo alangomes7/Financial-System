@@ -12,6 +12,7 @@ import { useToast } from "@/lib/toast-context";
 import type { CompanyResponse, CompanySettingsResponse } from "@/types/api";
 import { CompanyInformationForm } from "./CompanyInformationForm";
 import { CompanyLogoUploader } from "./CompanyLogoUploader";
+import { OwnCredentialsSectionCard } from "@/components/auth/UpdateOwnCredentialsModal";
 
 const DEFAULT_PRIMARY_COLOR = "#312E81";
 
@@ -168,6 +169,18 @@ export function CompanyProfilePanel({
             setCompany(next);
             setCompanyProfile(next);
             onCompanyUpdated?.(next);
+          }}
+        />
+      )}
+
+      {showProfile && company && (
+        <OwnCredentialsSectionCard
+          currentEmail={company.accountEmail}
+          onEmailUpdated={(nextEmail) => {
+            const updatedCompany = { ...company, accountEmail: nextEmail };
+            setCompany(updatedCompany);
+            setCompanyProfile(updatedCompany);
+            onCompanyUpdated?.(updatedCompany);
           }}
         />
       )}

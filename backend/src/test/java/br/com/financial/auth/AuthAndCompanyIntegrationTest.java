@@ -11,6 +11,7 @@ import br.com.financial.auth.dto.AuthTokenResponse;
 import br.com.financial.auth.dto.ChangePasswordRequest;
 import br.com.financial.auth.dto.LoginRequest;
 import br.com.financial.auth.dto.RefreshTokenRequest;
+import br.com.financial.auth.dto.UpdateOwnCredentialsRequest;
 import br.com.financial.company.dto.CompanyAddressDto;
 import br.com.financial.company.dto.CompanyResponse;
 import br.com.financial.company.dto.CreateCompanyRequest;
@@ -769,5 +770,252 @@ class AuthAndCompanyIntegrationTest extends AbstractIntegrationTest {
                     objectMapper.writeValueAsString(
                         new LoginRequest("final-owner-a@example.com", "ResetPass456!"))))
         .andExpect(status().isOk());
+  }
+
+  @Test
+  void shouldAllowCompanyAndAdminToUpdateTheirOwnLoginEmailAndPassword() throws Exception {
+    seedSystemAdmin("self-admin@example.com", "AdminInit123!", true);
+
+    AuthTokenResponse adminTokens =
+        objectMapper.readValue(
+            mockMvc
+                .perform(
+                    post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            objectMapper.writeValueAsString(
+                                new LoginRequest("self-admin@example.com", "AdminInit123!"))))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            AuthTokenResponse.class);
+
+    CompanyResponse companyA =
+        objectMapper.readValue(
+            mockMvc
+                .perform(
+                    post("/api/admin/companies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            objectMapper.writeValueAsString(
+                                new CreateCompanyRequest(
+                                    "11222333000181",
+                                    "Self Update Co",
+                                    "contact-self@example.com",
+                                    null,
+                                    null,
+                                    "self-company@example.com",
+                                    "CompanyInit123!"))))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            CompanyResponse.class);
+
+    mockMvc
+        .perform(
+            post("/api/admin/companies")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new CreateCompanyRequest(
+                            "52998224725",
+                            "Other Co",
+                            "other@example.com",
+                            null,
+                            null,
+                            "other-company@example.com",
+                            "OtherInit123!"))))
+        .andExpect(status().isCreated());
+
+    AuthTokenResponse companyTokens =
+        objectMapper.readValue(
+            mockMvc
+                .perform(
+                    post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            objectMapper.writeValueAsString(
+                                new LoginRequest("self-company@example.com", "CompanyInit123!"))))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            AuthTokenResponse.class);
+
+    // 1. Unauthenticated -> 401
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "updated-company@example.com", "CompanyInit123!", null))))
+        .andExpect(status().isUnauthorized());
+
+    // 2. Company self-update: wrong current password -> 400
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "updated-company@example.com", "WrongPass!", null))))
+        .andExpect(status().isBadRequest());
+
+    // 3. Company self-update: collision with another company or admin -> 409
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "OTHER-COMPANY@example.com", "CompanyInit123!", null))))
+        .andExpect(status().isConflict());
+
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "SELF-ADMIN@example.com", "CompanyInit123!", null))))
+        .andExpect(status().isConflict());
+
+    // 4. Company self-update: change email only (keeping password) -> 200
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "  UPDATED-COMPANY@example.com  ", "CompanyInit123!", null))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountType").value("COMPANY_ACCOUNT"))
+        .andExpect(jsonPath("$.companyId").value(companyA.id().toString()))
+        .andExpect(jsonPath("$.email").value("updated-company@example.com"));
+
+    // Existing token continues working and reflects updated email on /api/auth/me & /api/company/me
+    mockMvc
+        .perform(
+            get("/api/auth/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.email").value("updated-company@example.com"));
+
+    mockMvc
+        .perform(
+            get("/api/company/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountEmail").value("updated-company@example.com"));
+
+    // 5. Company self-update: change both email and password -> 200
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "final-company@example.com",
+                            "CompanyInit123!",
+                            "CompanyNewPass789!"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.email").value("final-company@example.com"));
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("updated-company@example.com", "CompanyInit123!"))))
+        .andExpect(status().isUnauthorized());
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("final-company@example.com", "CompanyNewPass789!"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountType").value("COMPANY_ACCOUNT"));
+
+    // 6. Admin self-update: collision with company email rejected -> 409
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "FINAL-COMPANY@example.com", "AdminInit123!", null))))
+        .andExpect(status().isConflict());
+
+    // 7. Admin self-update: update own email and password -> 200
+    mockMvc
+        .perform(
+            put("/api/auth/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "  NEW-ADMIN@example.com ", "AdminInit123!", "AdminNewPass789!"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountType").value("SYSTEM_ADMIN"))
+        .andExpect(jsonPath("$.email").value("new-admin@example.com"));
+
+    mockMvc
+        .perform(
+            get("/api/auth/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.email").value("new-admin@example.com"));
+
+    // Re-running admin bootstrap after admin changed email must NOT recreate old default admin
+    AdminBootstrapProperties props = new AdminBootstrapProperties();
+    props.setEnabled(true);
+    props.setName("Platform Super User");
+    props.setEmail("self-admin@example.com");
+    props.setPassword("AdminInit123!");
+    new AdminBootstrapConfig(props, systemAdminRepository, companyAccountRepository, passwordEncoder)
+        .bootstrapSystemAdmin()
+        .run(new DefaultApplicationArguments());
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("self-admin@example.com", "AdminInit123!"))))
+        .andExpect(status().isUnauthorized());
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("new-admin@example.com", "AdminNewPass789!"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountType").value("SYSTEM_ADMIN"));
   }
 }

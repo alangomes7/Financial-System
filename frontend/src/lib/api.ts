@@ -56,6 +56,7 @@ import type {
   UpdateCustomerRequest,
   UpdateInstallmentDueDateRequest,
   UpdateInstallmentScheduleRequest,
+  UpdateOwnCredentialsRequest,
   UpdatePaymentRequest,
   UpdateProductRequest,
   CompanyPdfSettingsResponse,
@@ -104,6 +105,16 @@ export const authApi = {
       skipRefresh: true,
     }),
   me: () => apiRequest<CurrentUserResponse>("/api/auth/me"),
+  updateOwnCredentials: (data: UpdateOwnCredentialsRequest) =>
+    apiRequest<CurrentUserResponse>("/api/auth/me/credentials", {
+      method: "PUT",
+      body: data,
+    }),
+  updateAdminCredentials: (data: UpdateOwnCredentialsRequest) =>
+    apiRequest<CurrentUserResponse>("/api/admin/auth/credentials", {
+      method: "PUT",
+      body: data,
+    }),
 };
 
 export const companyApi = {
