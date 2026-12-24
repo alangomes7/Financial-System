@@ -126,4 +126,30 @@ class JwtTokenServiceTest {
     assertThatThrownBy(() -> new JwtTokenService(shortSecretProps, clock))
         .isInstanceOf(IllegalStateException.class);
   }
+
+  @Test
+  void shouldRevokeAccessAndRefreshTokensUntilExpiration() {
+    MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+    RevokedTokenService revokedTokenService = new RevokedTokenService(clock);
+    JwtTokenService service = new JwtTokenService(defaultProperties(), clock, revokedTokenService);
+
+    AuthenticatedPrincipal principal =
+        new AuthenticatedPrincipal(
+            UUID.randomUUID(), AccountType.COMPANY_ACCOUNT, UUID.randomUUID(), "user@company.com");
+    String access = service.generateAccessToken(principal);
+    String refresh = service.generateRefreshToken(principal);
+
+    assertThat(service.parseAndValidate(access, TokenType.ACCESS)).isEqualTo(principal);
+    assertThat(service.parseAndValidate(refresh, TokenType.REFRESH)).isEqualTo(principal);
+
+    service.revokeIfValid(access);
+    service.revokeIfValid(refresh);
+
+    assertThatThrownBy(() -> service.parseAndValidate(access, TokenType.ACCESS))
+        .isInstanceOf(UnauthorizedException.class)
+        .hasMessageContaining("revoked");
+    assertThatThrownBy(() -> service.parseAndValidate(refresh, TokenType.REFRESH))
+        .isInstanceOf(UnauthorizedException.class)
+        .hasMessageContaining("revoked");
+  }
 }

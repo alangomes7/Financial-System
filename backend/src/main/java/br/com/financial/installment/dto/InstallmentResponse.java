@@ -18,8 +18,42 @@ public record InstallmentResponse(
     InstallmentStatus status,
     boolean overdue,
     LocalDate dueDate,
+    boolean manualAmount,
+    String description,
     Instant createdAt,
     Instant updatedAt) {
+
+  public InstallmentResponse(
+      UUID id,
+      UUID saleId,
+      Integer saleNumber,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      BigDecimal amount,
+      BigDecimal paidAmount,
+      BigDecimal outstandingBalance,
+      InstallmentStatus status,
+      boolean overdue,
+      LocalDate dueDate,
+      Instant createdAt,
+      Instant updatedAt) {
+    this(
+        id,
+        saleId,
+        saleNumber,
+        installmentNumber,
+        totalInstallments,
+        amount,
+        paidAmount,
+        outstandingBalance,
+        status,
+        overdue,
+        dueDate,
+        false,
+        null,
+        createdAt,
+        updatedAt);
+  }
 
   public InstallmentResponse(
       UUID id,
@@ -45,6 +79,8 @@ public record InstallmentResponse(
         status,
         overdue,
         dueDate,
+        false,
+        null,
         createdAt,
         updatedAt);
   }

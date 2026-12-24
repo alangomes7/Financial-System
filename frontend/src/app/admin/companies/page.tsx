@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, CheckCircle2, Edit2, Plus, Power, PowerOff } from "lucide-react";
+import { Building2, CheckCircle2, Edit2, KeyRound, Plus, Power, PowerOff } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { KpiCard } from "@/components/ui/KpiCard";
@@ -69,6 +69,13 @@ function AdminCompaniesContent() {
     action: "activate" | "deactivate";
   } | null>(null);
   const [toggling, setToggling] = useState(false);
+
+  const [credentialsTarget, setCredentialsTarget] = useState<CompanyResponse | null>(null);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetConfirmPassword, setResetConfirmPassword] = useState("");
+  const [resettingCredentials, setResettingCredentials] = useState(false);
+  const [resetFieldErrors, setResetFieldErrors] = useState<Record<string, string>>({});
 
   const loadCompanies = useCallback(async () => {
     setLoading(true);
@@ -208,6 +215,59 @@ function AdminCompaniesContent() {
     }
   };
 
+  const openResetCredentialsModal = (c: CompanyResponse) => {
+    setCredentialsTarget(c);
+    setResetEmail(c.accountEmail);
+    setResetPassword("");
+    setResetConfirmPassword("");
+    setResetFieldErrors({});
+  };
+
+  const closeResetCredentialsModal = () => {
+    setCredentialsTarget(null);
+    setResetPassword("");
+    setResetConfirmPassword("");
+    setResetFieldErrors({});
+  };
+
+  const handleResetCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credentialsTarget) return;
+    setResetFieldErrors({});
+
+    if (resetPassword.length > 0 && resetPassword.length < 8) {
+      setResetFieldErrors({ accountPassword: t.admin.passwordTooShort });
+      toast.error(t.admin.passwordTooShort);
+      return;
+    }
+
+    if (resetPassword !== resetConfirmPassword) {
+      setResetFieldErrors({ confirmPassword: t.admin.passwordMismatch });
+      toast.error(t.admin.passwordMismatch);
+      return;
+    }
+
+    setResettingCredentials(true);
+    try {
+      await adminCompaniesApi.resetCredentials(credentialsTarget.id, {
+        accountEmail: resetEmail.trim(),
+        accountPassword: resetPassword.length > 0 ? resetPassword : null,
+      });
+      toast.success(t.admin.credentialsResetToast);
+      closeResetCredentialsModal();
+      await loadCompanies();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        toast.error(err.message);
+        setResetFieldErrors(err.getFieldErrorMap());
+      } else {
+        toast.error(t.common.unexpectedError);
+      }
+    } finally {
+      setResettingCredentials(false);
+    }
+  };
+
   const activeCount = companies.filter((c) => c.status === "ACTIVE").length;
   const inactiveCount = companies.filter((c) => c.status === "INACTIVE").length;
 
@@ -323,6 +383,14 @@ function AdminCompaniesContent() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            onClick={() => openResetCredentialsModal(c)}
+                            title={t.admin.resetLogin}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-700"
+                          >
+                            <KeyRound className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEditModal(c)}
                             title={t.common.edit}
                             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
@@ -377,7 +445,14 @@ function AdminCompaniesContent() {
                   <EnumBadge category="companyStatus" value={c.status} />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">{c.accountEmail}</p>
-                <div className="mt-3 flex justify-end gap-2">
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openResetCredentialsModal(c)}
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
+                  >
+                    {t.admin.resetLogin}
+                  </button>
                   <button
                     type="button"
                     onClick={() => openEditModal(c)}
@@ -565,6 +640,87 @@ function AdminCompaniesContent() {
               </div>
             </div>
           )}
+        </form>
+      </Modal>
+
+      {/* Reset Company Login Credentials Modal */}
+      <Modal
+        open={Boolean(credentialsTarget)}
+        onClose={closeResetCredentialsModal}
+        title={t.admin.resetLoginTitle}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={closeResetCredentialsModal}
+              disabled={resettingCredentials}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700"
+            >
+              {t.common.cancel}
+            </button>
+            <button
+              type="submit"
+              form="reset-credentials-form"
+              disabled={resettingCredentials}
+              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {resettingCredentials ? t.common.saving : t.common.save}
+            </button>
+          </>
+        }
+      >
+        <form id="reset-credentials-form" onSubmit={handleResetCredentials} className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            <p className="font-semibold text-slate-800">{credentialsTarget?.name}</p>
+            <p className="mt-0.5">{t.admin.resetLoginSubtitle}</p>
+          </div>
+
+          <FormField
+            label={t.admin.accountEmail}
+            error={resetFieldErrors.accountEmail}
+            required
+          >
+            <input
+              type="email"
+              required
+              maxLength={150}
+              value={resetEmail}
+              onChange={(e) => setResetEmail(e.target.value)}
+              className={inputClassName}
+            />
+          </FormField>
+
+          <FormField
+            label={t.admin.newAccountPassword}
+            hint={t.admin.newAccountPasswordHint}
+            error={resetFieldErrors.accountPassword}
+          >
+            <input
+              type="password"
+              minLength={8}
+              maxLength={100}
+              autoComplete="new-password"
+              value={resetPassword}
+              onChange={(e) => setResetPassword(e.target.value)}
+              className={inputClassName}
+            />
+          </FormField>
+
+          <FormField
+            label={t.admin.confirmNewPassword}
+            error={resetFieldErrors.confirmPassword}
+          >
+            <input
+              type="password"
+              minLength={8}
+              maxLength={100}
+              autoComplete="new-password"
+              value={resetConfirmPassword}
+              onChange={(e) => setResetConfirmPassword(e.target.value)}
+              className={inputClassName}
+            />
+          </FormField>
         </form>
       </Modal>
 

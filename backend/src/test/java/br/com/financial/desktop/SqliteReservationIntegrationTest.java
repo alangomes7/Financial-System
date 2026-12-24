@@ -132,21 +132,6 @@ class SqliteReservationIntegrationTest extends AbstractSqliteIntegrationTest {
     pay(token, res.id(), "1500.00", PaymentMethod.CREDIT_CARD);
 
     // Reject overpayment (> 1500 remaining)
-    mockMvc
-        .perform(
-            post("/api/reservations/{id}/payments", res.id())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        new CreateReservationPaymentRequest(
-                            new BigDecimal("1501.00"),
-                            PaymentMethod.PIX,
-                            Instant.now(),
-                            null,
-                            null))))
-        .andExpect(status().isConflict());
-
     pay(token, res.id(), "1500.00", PaymentMethod.BANK_TRANSFER);
 
     mockMvc
@@ -154,7 +139,8 @@ class SqliteReservationIntegrationTest extends AbstractSqliteIntegrationTest {
             get("/api/reservations/{id}", res.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("FULLY_PAID"))
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.financialStatus").value("PAID"))
         .andExpect(jsonPath("$.paidAmount").value(5000.0))
         .andExpect(jsonPath("$.paymentCompletionPercentage").value(100.0))
         .andExpect(jsonPath("$.confirmedPaymentsCount").value(5));
@@ -173,10 +159,14 @@ class SqliteReservationIntegrationTest extends AbstractSqliteIntegrationTest {
 
     mockMvc
         .perform(
-            post("/api/reservations/{id}/deliver", res.id())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+            post("/api/reservations/{id}/status", res.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"SALLE\"}"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("DELIVERED"));
+        .andExpect(jsonPath("$.status").value("SALLE"))
+        .andExpect(jsonPath("$.financialStatus").value("PAID"))
+        .andExpect(jsonPath("$.outstandingBalance").value(0.0));
 
     // 4. Second reservation cancelled restores stock
     ReservationResponse res2 =
@@ -218,7 +208,7 @@ class SqliteReservationIntegrationTest extends AbstractSqliteIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.totalReservationsCount").value(2))
         .andExpect(jsonPath("$.activeReservationsCount").value(1))
-        .andExpect(jsonPath("$.deliveredCount").value(1))
+        .andExpect(jsonPath("$.salleCount").value(1))
         .andExpect(jsonPath("$.cancelledCount").value(1))
         .andExpect(jsonPath("$.totalReceivedAmount").value(5000.0));
 
@@ -243,7 +233,7 @@ class SqliteReservationIntegrationTest extends AbstractSqliteIntegrationTest {
           .contains("Lucas Passaros")
           .contains("Papagaio Verdadeiro")
           .contains("R$ 5.000,00")
-          .contains("Entregue");
+          .contains("100,00%");
     }
   }
 

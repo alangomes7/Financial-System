@@ -41,6 +41,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
+    String uri = request.getRequestURI();
+    if ("POST".equalsIgnoreCase(request.getMethod())
+        && ("/api/auth/logout".equals(uri) || "/api/admin/auth/logout".equals(uri))) {
+      filterChain.doFilter(request, response);
+      return;
+    }
+
     String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
     if (authHeader == null || !authHeader.startsWith(BEARER_PREFIX)) {
       filterChain.doFilter(request, response);

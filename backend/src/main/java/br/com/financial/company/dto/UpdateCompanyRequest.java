@@ -16,11 +16,15 @@ public record UpdateCompanyRequest(
     @ValidCpf String cpf,
     @Size(max = 30) @ValidCtfNumber String ctfNumber,
     @NotBlank(message = "Company name is required") @Size(max = 150) String name,
+    @Size(max = 150) String legalName,
     @NotBlank(message = "Company email is required")
         @Email(message = "Invalid company email")
         @Size(max = 150)
         String email,
     @Size(max = 20) @ValidPhone String phone,
+    @Size(max = 20) String whatsapp,
+    @Size(max = 255) String website,
+    @Size(max = 2000) String additionalInformation,
     @Valid CompanyAddressDto address) {
 
   public UpdateCompanyRequest(
@@ -29,6 +33,6 @@ public record UpdateCompanyRequest(
       String email,
       String phone,
       CompanyAddressDto address) {
-    this(taxIdentifier, null, null, null, name, email, phone, address);
+    this(taxIdentifier, null, null, null, name, null, email, phone, null, null, null, address);
   }
 }

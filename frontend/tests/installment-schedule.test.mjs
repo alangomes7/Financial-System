@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyPaymentDayToDateString,
+  calculateFlexibleInstallmentSchedule,
   calculateMonthlyDueDate,
   extractDayOfMonth,
   generateInstallmentSchedulePreview,
   isValidPaymentDay,
+  resizeFlexibleInstallmentDrafts,
 } from "../src/lib/installment-schedule.ts";
 
 test("payment day validation accepts 1..28 and rejects 0, 29, 30, 31", () => {
@@ -61,4 +63,208 @@ test("applyPaymentDayToDateString and generateInstallmentSchedulePreview match b
     { number: 2, dueDate: "2027-02-15", amount: 33.33 },
     { number: 3, dueDate: "2027-03-15", amount: 33.33 },
   ]);
+});
+
+test("Scenario A: fully custom installments summing to R$ 10,000.00", () => {
+  const amounts = [1000, 1000, 1000, 1000, 1000, 2000, 2000, 1000];
+  const drafts = amounts.map((amt, idx) => ({
+    key: `a-${idx}`,
+    manualAmount: true,
+    amountInput: amt.toFixed(2),
+    dueDate: "",
+    description: idx === 5 ? "Balloon 1" : "",
+  }));
+
+  const res = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 10000,
+    installmentCount: 8,
+    drafts,
+  });
+
+  assert.equal(res.valid, true);
+  assert.equal(res.status, "BALANCED");
+  assert.equal(res.totalManualAmount, 10000);
+  assert.equal(res.totalAutomaticAmount, 0);
+  assert.equal(res.totalScheduledAmount, 10000);
+  assert.deepEqual(
+    res.installments.map((i) => i.amount),
+    amounts
+  );
+});
+
+test("Scenario B & C: custom initial installments + automatic final distribution (with rounding)", () => {
+  // Scenario B: 10 installments, first 5 @ 1000 -> remaining 5 @ 1000
+  const draftsB = Array.from({ length: 10 }, (_, idx) => ({
+    key: `b-${idx}`,
+    manualAmount: idx < 5,
+    amountInput: idx < 5 ? "1000.00" : "",
+    dueDate: "",
+    description: "",
+  }));
+  const resB = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 10000,
+    installmentCount: 10,
+    drafts: draftsB,
+  });
+  assert.equal(resB.valid, true);
+  assert.equal(resB.totalManualAmount, 5000);
+  assert.equal(resB.totalAutomaticAmount, 5000);
+  assert.deepEqual(
+    resB.installments.map((i) => i.amount),
+    Array(10).fill(1000)
+  );
+
+  // Scenario C: 8 installments, first 5 @ 1000 -> remaining 3 auto = 1666.67, 1666.67, 1666.66
+  const draftsC = Array.from({ length: 8 }, (_, idx) => ({
+    key: `c-${idx}`,
+    manualAmount: idx < 5,
+    amountInput: idx < 5 ? "1000.00" : "",
+    dueDate: "",
+    description: "",
+  }));
+  const resC = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 10000,
+    installmentCount: 8,
+    drafts: draftsC,
+  });
+  assert.equal(resC.valid, true);
+  assert.equal(resC.totalScheduledAmount, 10000);
+  assert.deepEqual(
+    resC.installments.map((i) => i.amount),
+    [1000, 1000, 1000, 1000, 1000, 1666.67, 1666.67, 1666.66]
+  );
+});
+
+test("Scenario D: custom final installments + automatic initial distribution", () => {
+  const draftsD = Array.from({ length: 10 }, (_, idx) => {
+    if (idx === 7) return { key: `d-${idx}`, manualAmount: true, amountInput: "500.00", dueDate: "", description: "" };
+    if (idx === 8) return { key: `d-${idx}`, manualAmount: true, amountInput: "1000.00", dueDate: "", description: "" };
+    if (idx === 9) return { key: `d-${idx}`, manualAmount: true, amountInput: "1500.00", dueDate: "", description: "" };
+    return { key: `d-${idx}`, manualAmount: false, amountInput: "", dueDate: "", description: "" };
+  });
+
+  const resD = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 10000,
+    installmentCount: 10,
+    drafts: draftsD,
+  });
+  assert.equal(resD.valid, true);
+  assert.equal(resD.totalManualAmount, 3000);
+  assert.equal(resD.totalAutomaticAmount, 7000);
+  assert.deepEqual(
+    resD.installments.map((i) => i.amount),
+    [1000, 1000, 1000, 1000, 1000, 1000, 1000, 500, 1000, 1500]
+  );
+});
+
+test("Scenario E: custom installments at both ends + middle 6 auto with exact backend rounding", () => {
+  const draftsE = Array.from({ length: 10 }, (_, idx) => {
+    if (idx === 0 || idx === 1) {
+      return { key: `e-${idx}`, manualAmount: true, amountInput: "500.00", dueDate: "", description: "" };
+    }
+    if (idx === 8) {
+      return { key: `e-${idx}`, manualAmount: true, amountInput: "1500.00", dueDate: "", description: "" };
+    }
+    if (idx === 9) {
+      return { key: `e-${idx}`, manualAmount: true, amountInput: "2000.00", dueDate: "", description: "" };
+    }
+    return { key: `e-${idx}`, manualAmount: false, amountInput: "", dueDate: "", description: "" };
+  });
+
+  const resE = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 10000,
+    installmentCount: 10,
+    drafts: draftsE,
+  });
+
+  assert.equal(resE.valid, true);
+  assert.equal(resE.totalManualAmount, 4500);
+  assert.equal(resE.totalAutomaticAmount, 5500);
+  assert.equal(resE.totalScheduledAmount, 10000);
+  assert.deepEqual(
+    resE.installments.map((i) => i.amount),
+    [500, 500, 916.67, 916.67, 916.67, 916.67, 916.67, 916.65, 1500, 2000]
+  );
+});
+
+test("middle manual configuration, return to automatic, and validation errors", () => {
+  // Middle manual + resize preserves manual entries without overwriting them
+  const initial = resizeFlexibleInstallmentDrafts([], 4, "2027-01-15", 15);
+  initial[1] = { ...initial[1], manualAmount: true, amountInput: "400.00" };
+  initial[2] = { ...initial[2], manualAmount: true, amountInput: "200.00" };
+  const grown = resizeFlexibleInstallmentDrafts(initial, 5, "2027-01-15", 15);
+  assert.equal(grown[1].manualAmount, true);
+  assert.equal(grown[1].amountInput, "400.00");
+
+  const resMid = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 1000,
+    installmentCount: 5,
+    drafts: grown,
+  });
+  assert.equal(resMid.valid, true);
+  assert.deepEqual(
+    resMid.installments.map((i) => i.amount),
+    [133.33, 400, 200, 133.33, 133.34]
+  );
+
+  // Return #3 back to automatic -> #2 manual 400 is untouched, remaining 600 / 4 = 150
+  grown[2] = { ...grown[2], manualAmount: false, amountInput: "" };
+  const resReturned = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 1000,
+    installmentCount: 5,
+    drafts: grown,
+  });
+  assert.equal(resReturned.valid, true);
+  assert.deepEqual(
+    resReturned.installments.map((i) => i.amount),
+    [150, 400, 150, 150, 150]
+  );
+
+  // Exceeding sale total -> status EXCEEDING, valid false
+  const exceeding = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 1000,
+    installmentCount: 3,
+    drafts: [
+      { key: "x1", manualAmount: true, amountInput: "700.00", dueDate: "", description: "" },
+      { key: "x2", manualAmount: true, amountInput: "500.00", dueDate: "", description: "" },
+      { key: "x3", manualAmount: false, amountInput: "", dueDate: "", description: "" },
+    ],
+  });
+  assert.equal(exceeding.valid, false);
+  assert.equal(exceeding.status, "EXCEEDING");
+
+  // Incomplete all-manual schedule -> status INCOMPLETE, valid false, allManualMismatch true
+  const incomplete = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 1000,
+    installmentCount: 2,
+    drafts: [
+      { key: "i1", manualAmount: true, amountInput: "400.00", dueDate: "", description: "" },
+      { key: "i2", manualAmount: true, amountInput: "400.00", dueDate: "", description: "" },
+    ],
+  });
+  assert.equal(incomplete.valid, false);
+  assert.equal(incomplete.status, "INCOMPLETE");
+  assert.equal(incomplete.allManualMismatch, true);
+
+  // Below already confirmed paid amount -> valid false, hasBelowPaidInstallment true
+  const belowPaid = calculateFlexibleInstallmentSchedule({
+    mode: "CUSTOM",
+    totalAmount: 1000,
+    installmentCount: 2,
+    drafts: [
+      { key: "p1", manualAmount: true, amountInput: "300.00", dueDate: "", description: "", paidAmount: 500 },
+      { key: "p2", manualAmount: false, amountInput: "", dueDate: "", description: "" },
+    ],
+  });
+  assert.equal(belowPaid.valid, false);
+  assert.equal(belowPaid.hasBelowPaidInstallment, true);
 });

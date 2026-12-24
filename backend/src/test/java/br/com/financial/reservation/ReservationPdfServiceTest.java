@@ -12,15 +12,21 @@ import br.com.financial.customer.entity.CustomerAddress;
 import br.com.financial.customer.repository.CustomerRepository;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
+import br.com.financial.pdf.GeneratedPdf;
 import br.com.financial.pdf.PdfBrandingService;
 import br.com.financial.pdf.PdfBrandingTheme;
+import br.com.financial.pdf.design.CompanyPdfSettingsResponse;
+import br.com.financial.pdf.design.PdfCanvasElement;
+import br.com.financial.pdf.design.PdfDesignDocument;
+import br.com.financial.reservation.dto.ReservationInstallmentResponse;
 import br.com.financial.reservation.dto.ReservationItemResponse;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
+import br.com.financial.reservation.entity.ReservationFinancialStatus;
+import br.com.financial.reservation.entity.ReservationOrigin;
 import br.com.financial.reservation.entity.ReservationStatus;
 import br.com.financial.reservation.service.ReservationPdfService;
 import br.com.financial.reservation.service.ReservationService;
-import br.com.financial.sale.service.SaleSummaryPdfService.GeneratedPdf;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.settings.entity.CompanySettings;
 import br.com.financial.settings.service.CompanySettingsService;
@@ -89,6 +95,55 @@ class ReservationPdfServiceTest {
         .thenReturn(PdfBrandingTheme.resolve(null, null, null, null));
   }
 
+  private ReservationResponse buildReservation(
+      UUID reservationId,
+      Integer number,
+      String customerName,
+      String customerCpf,
+      BigDecimal total,
+      BigDecimal paid,
+      BigDecimal outstanding,
+      BigDecimal pct,
+      int confirmedCount,
+      ReservationStatus status,
+      ReservationFinancialStatus financialStatus,
+      LocalDate expectedDelivery,
+      String notes,
+      List<ReservationItemResponse> items,
+      List<ReservationPaymentResponse> payments) {
+    return new ReservationResponse(
+        reservationId,
+        number,
+        null,
+        customerId,
+        customerName,
+        customerCpf,
+        null,
+        Instant.parse("2026-07-01T14:00:00Z"),
+        expectedDelivery,
+        total,
+        BigDecimal.ZERO,
+        null,
+        paid,
+        outstanding,
+        pct,
+        confirmedCount,
+        status,
+        financialStatus,
+        status.allowedTransitions(),
+        true,
+        notes,
+        null,
+        null,
+        null,
+        Instant.parse("2026-07-01T14:00:00Z"),
+        Instant.parse("2026-07-10T14:00:00Z"),
+        items,
+        List.of(),
+        payments,
+        List.of());
+  }
+
   @Test
   void shouldGenerateReservationPdfWithBrazilianFormattingAndPaymentHistory() throws Exception {
     Company company = new Company();
@@ -116,25 +171,20 @@ class ReservationPdfServiceTest {
 
     UUID reservationId = UUID.randomUUID();
     ReservationResponse reservation =
-        new ReservationResponse(
+        buildReservation(
             reservationId,
-            customerId,
+            1,
             "Mariana Costa",
             "52998224725",
-            null,
-            Instant.parse("2026-07-01T14:00:00Z"),
-            LocalDate.of(2026, 8, 15),
             new BigDecimal("5000.00"),
             new BigDecimal("1700.00"),
             new BigDecimal("3300.00"),
             new BigDecimal("34.00"),
             2,
-            ReservationStatus.PARTIALLY_PAID,
+            ReservationStatus.CONFIRMED,
+            ReservationFinancialStatus.PARTIALLY_PAID,
+            LocalDate.of(2026, 8, 15),
             "Entrega combinada apos desmame",
-            null,
-            null,
-            Instant.parse("2026-07-01T14:00:00Z"),
-            Instant.parse("2026-07-10T14:00:00Z"),
             List.of(
                 new ReservationItemResponse(
                     UUID.randomUUID(),
@@ -166,7 +216,7 @@ class ReservationPdfServiceTest {
     when(reservationService.getReservation(reservationId)).thenReturn(reservation);
 
     GeneratedPdf generated = pdfService.generateReservationPdf(reservationId);
-    assertThat(generated.fileName()).startsWith("reserva-").endsWith("-20260720.pdf");
+    assertThat(generated.fileName()).isEqualTo("Mariana Costa - Arara Caninde - 20-07-2026-12-00-00.pdf");
     assertThat(generated.content()).isNotEmpty();
 
     String normalizedText = extractPdfText(generated.content()).replace('\u00a0', ' ');
@@ -176,15 +226,133 @@ class ReservationPdfServiceTest {
     assertThat(normalizedText).contains("529.982.247-25");
     assertThat(normalizedText).contains("Arara Caninde");
     assertThat(normalizedText).contains("01/07/2026");
-    assertThat(normalizedText).contains("15/08/2026");
     assertThat(normalizedText).contains("R$ 5.000,00");
     assertThat(normalizedText).contains("R$ 1.700,00");
     assertThat(normalizedText).contains("R$ 3.300,00");
-    assertThat(normalizedText).contains("Parcialmente Paga");
+    assertThat(normalizedText).contains("Confirmada");
     assertThat(normalizedText).contains("PIX");
     assertThat(normalizedText).contains("R$ 500,00");
     assertThat(normalizedText).contains("R$ 1.200,00");
     assertThat(normalizedText).contains("34,00%");
+  }
+
+  @Test
+  void shouldRenderCustomPdfHeaderAndFooterDesign() throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("Empresa Custom PDF");
+    company.setLegalName("Custom PDF Ltda");
+    company.setTaxIdentifier("45997418000153");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.empty());
+
+    PdfDesignDocument header =
+        new PdfDesignDocument(
+            2, 523f, 64f, 28f, 36f, 28f, 36f, "#0F172A", 1f, null, 0f, "#10B981", 2f, false, 4f,
+            List.of(
+                PdfCanvasElement.text(
+                    "h1", "Custom Title", 12f, 16f, 490f, 30f, 1,
+                    "CABECALHO CUSTOM: {{company.name}}",
+                    "HELVETICA", 14f, true, false, "LEFT", "MIDDLE", "#FFFFFF")));
+    PdfDesignDocument footer =
+        new PdfDesignDocument(
+            2, 523f, 28f, 28f, 36f, 28f, 36f, "#FFFFFF", 1f, "#CBD5E1", 1f, null, 0f, false, 4f,
+            List.of(
+                PdfCanvasElement.text(
+                    "f1", "Custom Footer", 12f, 6f, 490f, 16f, 1,
+                    "RODAPE CUSTOM {{company.legal_name}} - Página {{page.number}} de {{page.total}}",
+                    "HELVETICA", 8f, false, false, "CENTER", "MIDDLE", "#475569")));
+
+    PdfBrandingTheme theme = PdfBrandingTheme.resolve(null, null, null, null);
+    theme.withPdfDesign(
+        new CompanyPdfSettingsResponse(
+            UUID.randomUUID(), companyId, "A4", "PORTRAIT", true, header, true, footer, true,
+            Instant.now()),
+        company);
+    when(pdfBrandingService.resolveTheme(companyId)).thenReturn(theme);
+
+    UUID reservationId = UUID.randomUUID();
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId, 10, "Cliente X", null,
+                new BigDecimal("500.00"), BigDecimal.ZERO, new BigDecimal("500.00"),
+                BigDecimal.ZERO, 0, ReservationStatus.SALLE, ReservationFinancialStatus.UNPAID,
+                null, null, List.of(), List.of()));
+
+    String text = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
+    assertThat(text).contains("CABECALHO CUSTOM: Empresa Custom PDF");
+    assertThat(text).contains("RODAPE CUSTOM Custom PDF Ltda - Página 1 de 1");
+  }
+
+  @Test
+  void shouldRepeatCustomHeaderAndNumberPagesAcrossMultiPageReservationPdf() throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("Empresa MultiPagina");
+    company.setTaxIdentifier("45997418000153");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.empty());
+
+    PdfDesignDocument header =
+        new PdfDesignDocument(
+            2, 523f, 60f, 28f, 36f, 28f, 36f, "#1E293B", 1f, null, 0f, "#6366F1", 2f, false, 4f,
+            List.of(
+                PdfCanvasElement.text(
+                    "mh1", "Header", 12f, 16f, 490f, 26f, 1,
+                    "HDR-MULTIPAGE {{company.name}}",
+                    "HELVETICA", 12f, true, false, "LEFT", "MIDDLE", "#FFFFFF")));
+    PdfDesignDocument footer =
+        new PdfDesignDocument(
+            2, 523f, 26f, 28f, 36f, 28f, 36f, "#FFFFFF", 1f, "#CBD5E1", 1f, null, 0f, false, 4f,
+            List.of(
+                PdfCanvasElement.text(
+                    "mf1", "Footer", 12f, 5f, 490f, 16f, 1,
+                    "Página {{page.number}} de {{page.total}}",
+                    "HELVETICA", 8f, false, false, "RIGHT", "MIDDLE", "#475569")));
+
+    PdfBrandingTheme theme = PdfBrandingTheme.resolve(null, null, null, null);
+    theme.withPdfDesign(
+        new CompanyPdfSettingsResponse(
+            UUID.randomUUID(), companyId, "A4", "PORTRAIT", true, header, true, footer, true,
+            Instant.now()),
+        company);
+    when(pdfBrandingService.resolveTheme(companyId)).thenReturn(theme);
+
+    List<ReservationItemResponse> manyItems =
+        java.util.stream.IntStream.rangeClosed(1, 40)
+            .mapToObj(
+                i ->
+                    new ReservationItemResponse(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "Produto de Exemplo #" + i,
+                        1,
+                        new BigDecimal("100.00")))
+            .toList();
+
+    UUID reservationId = UUID.randomUUID();
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId, 99, "Cliente Multi", null,
+                new BigDecimal("4000.00"), BigDecimal.ZERO, new BigDecimal("4000.00"),
+                BigDecimal.ZERO, 0, ReservationStatus.CONFIRMED, ReservationFinancialStatus.UNPAID,
+                null, null, manyItems, List.of()));
+
+    byte[] pdf = pdfService.generateReservationPdf(reservationId).content();
+    try (PdfReader reader = new PdfReader(pdf)) {
+      int total = reader.getNumberOfPages();
+      assertThat(total).isGreaterThanOrEqualTo(2);
+      PdfTextExtractor extractor = new PdfTextExtractor(reader);
+      for (int p = 1; p <= total; p++) {
+        String pageText = extractor.getTextFromPage(p).replace('\u00a0', ' ').replaceAll(" +", " ");
+        assertThat(pageText).contains("HDR-MULTIPAGE Empresa MultiPagina");
+        assertThat(pageText).contains("Página " + p + " de " + total);
+      }
+    }
   }
 
   @Test
@@ -198,35 +366,18 @@ class ReservationPdfServiceTest {
         .thenReturn(Optional.empty());
 
     UUID reservationId = UUID.randomUUID();
-    ReservationResponse reservation =
-        new ReservationResponse(
-            reservationId,
-            customerId,
-            "Cliente Sem Opcionais",
-            null,
-            null,
-            Instant.parse("2026-07-05T14:00:00Z"),
-            null,
-            new BigDecimal("1000.00"),
-            BigDecimal.ZERO,
-            new BigDecimal("1000.00"),
-            BigDecimal.ZERO,
-            0,
-            ReservationStatus.PENDING,
-            null,
-            null,
-            null,
-            Instant.parse("2026-07-05T14:00:00Z"),
-            Instant.parse("2026-07-05T14:00:00Z"),
-            List.of(
-                new ReservationItemResponse(
-                    UUID.randomUUID(),
-                    UUID.randomUUID(),
-                    "Calopsita Mansa",
-                    2,
-                    new BigDecimal("500.00"))),
-            List.of());
-    when(reservationService.getReservation(reservationId)).thenReturn(reservation);
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId, null, "Cliente Sem Opcionais", null,
+                new BigDecimal("1000.00"), BigDecimal.ZERO, new BigDecimal("1000.00"),
+                BigDecimal.ZERO, 0, ReservationStatus.PENDING, ReservationFinancialStatus.UNPAID,
+                null, null,
+                List.of(
+                    new ReservationItemResponse(
+                        UUID.randomUUID(), UUID.randomUUID(), "Calopsita Mansa", 2,
+                        new BigDecimal("500.00"))),
+                List.of()));
 
     GeneratedPdf generated = pdfService.generateReservationPdf(reservationId);
     String normalizedText = extractPdfText(generated.content()).replace('\u00a0', ' ');
@@ -250,37 +401,18 @@ class ReservationPdfServiceTest {
         .thenReturn(Optional.empty());
 
     UUID reservationId = UUID.randomUUID();
-    ReservationResponse reservation =
-        new ReservationResponse(
-            reservationId,
-            1,
-            customerId,
-            "Helena Prado",
-            null,
-            null,
-            Instant.parse("2026-07-05T14:00:00Z"),
-            null,
-            new BigDecimal("1500.00"),
-            BigDecimal.ZERO,
-            new BigDecimal("1500.00"),
-            BigDecimal.ZERO,
-            0,
-            ReservationStatus.PENDING,
-            null,
-            null,
-            null,
-            Instant.parse("2026-07-05T14:00:00Z"),
-            Instant.parse("2026-07-05T14:00:00Z"),
-            List.of(
-                new ReservationItemResponse(
-                    UUID.randomUUID(),
-                    UUID.randomUUID(),
-                    "Cacatua Alba",
-                    1,
-                    new BigDecimal("1500.00"))),
-            List.of(),
-            List.of());
-    when(reservationService.getReservation(reservationId)).thenReturn(reservation);
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId, 1, "Helena Prado", null,
+                new BigDecimal("1500.00"), BigDecimal.ZERO, new BigDecimal("1500.00"),
+                BigDecimal.ZERO, 0, ReservationStatus.PENDING, ReservationFinancialStatus.UNPAID,
+                null, null,
+                List.of(
+                    new ReservationItemResponse(
+                        UUID.randomUUID(), UUID.randomUUID(), "Cacatua Alba", 1,
+                        new BigDecimal("1500.00"))),
+                List.of()));
 
     byte[] transparentLogo = TestFileFixtures.transparentPngBytes(120, 80);
     when(pdfBrandingService.resolveTheme(companyId))
@@ -296,35 +428,16 @@ class ReservationPdfServiceTest {
   void shouldRenderCompanyCnpjPriorityWithOptionalCtfOrCpfFallbackOrOmissionInReservationPdf()
       throws Exception {
     UUID reservationId = UUID.randomUUID();
-    ReservationResponse reservation =
-        new ReservationResponse(
-            reservationId,
-            2,
-            customerId,
-            "Helena Prado",
-            null,
-            null,
-            Instant.parse("2026-07-05T14:00:00Z"),
-            null,
-            new BigDecimal("1500.00"),
-            BigDecimal.ZERO,
-            new BigDecimal("1500.00"),
-            BigDecimal.ZERO,
-            0,
-            ReservationStatus.PENDING,
-            null,
-            null,
-            null,
-            Instant.parse("2026-07-05T14:00:00Z"),
-            Instant.parse("2026-07-05T14:00:00Z"),
-            List.of(),
-            List.of(),
-            List.of());
-    when(reservationService.getReservation(reservationId)).thenReturn(reservation);
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId, 2, "Helena Prado", null,
+                new BigDecimal("1500.00"), BigDecimal.ZERO, new BigDecimal("1500.00"),
+                BigDecimal.ZERO, 0, ReservationStatus.PENDING, ReservationFinancialStatus.UNPAID,
+                null, null, List.of(), List.of()));
     when(customerRepository.findByIdAndCompanyId(customerId, companyId))
         .thenReturn(Optional.empty());
 
-    // 1. CNPJ + CPF + CTF -> CNPJ + CTF shown, CPF never shown
     Company cnpjAndCtfCompany = new Company();
     cnpjAndCtfCompany.setId(companyId);
     cnpjAndCtfCompany.setName("Criadouro Completo");
@@ -340,7 +453,6 @@ class ReservationPdfServiceTest {
         .contains("CTF: 987654-3")
         .doesNotContain("CPF:");
 
-    // 2. CPF-only without CTF
     Company cpfOnlyCompany = new Company();
     cpfOnlyCompany.setId(companyId);
     cpfOnlyCompany.setName("Criadouro Individual");
@@ -354,7 +466,6 @@ class ReservationPdfServiceTest {
         .doesNotContain("CNPJ:")
         .doesNotContain("CTF:");
 
-    // 3. Neither CNPJ/CPF nor CTF
     Company noDocsCompany = new Company();
     noDocsCompany.setId(companyId);
     noDocsCompany.setName("Criadouro Minimal");
@@ -366,6 +477,168 @@ class ReservationPdfServiceTest {
         .doesNotContain("CNPJ:")
         .doesNotContain("CPF:")
         .doesNotContain("CTF:");
+  }
+
+  @Test
+  void shouldRenderReservationBeforeConversionSalleAfterConversionAndDirectSalleWithoutReservation()
+      throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("Aviário Horizonte");
+    company.setTaxIdentifier("11222333000181");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+
+    Customer customer = new Customer();
+    customer.setId(customerId);
+    customer.setCompanyId(companyId);
+    customer.setName("Lucas Andrade");
+    customer.setCpf("52998224725");
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.of(customer));
+
+    UUID recordId = UUID.randomUUID();
+    UUID installmentId = UUID.randomUUID();
+    List<ReservationItemResponse> items =
+        List.of(
+            new ReservationItemResponse(
+                UUID.randomUUID(), UUID.randomUUID(), "Calopsita Lutino", 2, new BigDecimal("500.00")));
+    List<ReservationInstallmentResponse> installments =
+        List.of(
+            new ReservationInstallmentResponse(
+                installmentId,
+                recordId,
+                7,
+                1,
+                2,
+                new BigDecimal("500.00"),
+                new BigDecimal("500.00"),
+                BigDecimal.ZERO,
+                br.com.financial.installment.entity.InstallmentStatus.PAID,
+                LocalDate.of(2026, 7, 15),
+                Instant.parse("2026-07-01T14:00:00Z"),
+                Instant.parse("2026-07-05T14:00:00Z")),
+            new ReservationInstallmentResponse(
+                UUID.randomUUID(),
+                recordId,
+                7,
+                2,
+                2,
+                new BigDecimal("500.00"),
+                BigDecimal.ZERO,
+                new BigDecimal("500.00"),
+                br.com.financial.installment.entity.InstallmentStatus.PENDING,
+                LocalDate.of(2026, 8, 15),
+                Instant.parse("2026-07-01T14:00:00Z"),
+                Instant.parse("2026-07-01T14:00:00Z")));
+    List<ReservationPaymentResponse> payments =
+        List.of(
+            new ReservationPaymentResponse(
+                UUID.randomUUID(),
+                recordId,
+                7,
+                installmentId,
+                1,
+                2,
+                1,
+                2,
+                new BigDecimal("500.00"),
+                PaymentMethod.PIX,
+                Instant.parse("2026-07-05T15:00:00Z"),
+                PaymentStatus.CONFIRMED,
+                "PIX-77",
+                "Primeira parcela",
+                Instant.parse("2026-07-05T15:00:00Z"),
+                ReservationStatus.PENDING,
+                ReservationOrigin.RESERVATION));
+
+    // 1. Before conversion: PENDING Reservation
+    ReservationResponse pending =
+        new ReservationResponse(
+            recordId, 7, null, customerId, "Lucas Andrade", "52998224725", null,
+            Instant.parse("2026-07-01T14:00:00Z"), LocalDate.of(2026, 8, 20),
+            new BigDecimal("1000.00"), BigDecimal.ZERO, 15,
+            new BigDecimal("500.00"), new BigDecimal("500.00"), new BigDecimal("50.00"), 1,
+            ReservationStatus.PENDING, ReservationOrigin.RESERVATION,
+            ReservationFinancialStatus.PARTIALLY_PAID, ReservationStatus.PENDING.allowedTransitions(),
+            true, "Nota", null, null, null,
+            Instant.parse("2026-07-01T14:00:00Z"), Instant.parse("2026-07-05T14:00:00Z"),
+            items, installments, payments, List.of());
+    when(reservationService.getReservation(recordId)).thenReturn(pending);
+
+    GeneratedPdf beforePdf = pdfService.generateReservationPdf(recordId);
+    assertThat(beforePdf.fileName()).isEqualTo("Lucas Andrade - Calopsita Lutino - 20-07-2026-12-00-00.pdf");
+    String beforeText = extractPdfText(beforePdf.content());
+    assertThat(beforeText)
+        .contains("Comprovante de Reserva")
+        .contains("Reserva #007")
+        .contains("Informações da Reserva")
+        .containsIgnoringCase("Data da Reserva")
+        .contains("Parcelas da Reserva (2)")
+        .contains("Reserva #007 — Parcela 1/2")
+        .contains("Reserva #007 — Pagamento 1/2");
+
+    // 2. After conversion: SALLE (origin = RESERVATION, salleAt != null)
+    ReservationResponse convertedSalle =
+        new ReservationResponse(
+            recordId, 7, null, customerId, "Lucas Andrade", "52998224725", null,
+            Instant.parse("2026-07-01T14:00:00Z"), LocalDate.of(2026, 8, 20),
+            new BigDecimal("1000.00"), BigDecimal.ZERO, 15,
+            new BigDecimal("500.00"), new BigDecimal("500.00"), new BigDecimal("50.00"), 1,
+            ReservationStatus.SALLE, ReservationOrigin.RESERVATION,
+            ReservationFinancialStatus.PARTIALLY_PAID, ReservationStatus.SALLE.allowedTransitions(),
+            true, "Nota", Instant.parse("2026-07-02T14:00:00Z"),
+            Instant.parse("2026-07-12T16:30:00Z"), null,
+            Instant.parse("2026-07-01T14:00:00Z"), Instant.parse("2026-07-12T16:30:00Z"),
+            items, installments, payments, List.of());
+    when(reservationService.getReservation(recordId)).thenReturn(convertedSalle);
+
+    GeneratedPdf afterPdf = pdfService.generateReservationPdf(recordId);
+    assertThat(afterPdf.fileName()).isEqualTo("Lucas Andrade - Calopsita Lutino - 20-07-2026-12-00-00.pdf");
+    String afterText = extractPdfText(afterPdf.content());
+    assertThat(afterText)
+        .contains("Comprovante de Venda")
+        .contains("Venda #007")
+        .contains("Informações da Venda")
+        .containsIgnoringCase("Data da Venda")
+        .containsIgnoringCase("Convertida em Venda Em")
+        .contains("Resumo Financeiro da Venda")
+        .contains("Parcelas da Venda (2)")
+        .contains("Venda #007 — Parcela 1/2")
+        .contains("Venda #007 — Pagamento 1/2")
+        .doesNotContain("Comprovante de Reserva")
+        .doesNotContain("Informações da Reserva");
+
+    // 3. Direct Salle: origin = SALLE, status = SALLE, NO reference to previous reservation
+    UUID directId = UUID.randomUUID();
+    ReservationResponse directSalle =
+        new ReservationResponse(
+            directId, 8, null, customerId, "Lucas Andrade", "52998224725", null,
+            Instant.parse("2026-07-18T14:00:00Z"), null,
+            new BigDecimal("1000.00"), BigDecimal.ZERO, 15,
+            new BigDecimal("500.00"), new BigDecimal("500.00"), new BigDecimal("50.00"), 1,
+            ReservationStatus.SALLE, ReservationOrigin.SALLE,
+            ReservationFinancialStatus.PARTIALLY_PAID, ReservationStatus.SALLE.allowedTransitions(),
+            true, "Venda direta", null,
+            Instant.parse("2026-07-18T14:00:00Z"), null,
+            Instant.parse("2026-07-18T14:00:00Z"), Instant.parse("2026-07-18T14:00:00Z"),
+            items, installments, payments, List.of());
+    when(reservationService.getReservation(directId)).thenReturn(directSalle);
+
+    GeneratedPdf directPdf = pdfService.generateReservationPdf(directId);
+    assertThat(directPdf.fileName()).isEqualTo("Lucas Andrade - Calopsita Lutino - 20-07-2026-12-00-00.pdf");
+    String directText = extractPdfText(directPdf.content());
+    assertThat(directText)
+        .contains("Comprovante de Venda")
+        .contains("Venda #008")
+        .contains("Informações da Venda")
+        .containsIgnoringCase("Data da Venda")
+        .contains("Resumo Financeiro da Venda")
+        .contains("Lucas Andrade")
+        .contains("R$ 1.000,00")
+        .contains("R$ 500,00")
+        .doesNotContain("Comprovante de Reserva")
+        .doesNotContainIgnoringCase("Convertida em Venda")
+        .doesNotContain("Reserva");
   }
 
   private static boolean hasEmbeddedImage(byte[] pdfBytes) throws Exception {
@@ -393,7 +666,7 @@ class ReservationPdfServiceTest {
       for (int i = 1; i <= reader.getNumberOfPages(); i++) {
         sb.append(extractor.getTextFromPage(i)).append('\n');
       }
-      return sb.toString().replace('\u00a0', ' ').replaceAll(" +", " ");
+      return sb.toString().replace('\u00a0', ' ').replaceAll("\\s+", " ").trim();
     }
   }
 }

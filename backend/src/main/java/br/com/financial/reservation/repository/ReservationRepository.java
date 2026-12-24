@@ -3,6 +3,7 @@ package br.com.financial.reservation.repository;
 import br.com.financial.reservation.entity.Reservation;
 import br.com.financial.reservation.entity.ReservationStatus;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -15,6 +16,8 @@ import org.springframework.data.repository.query.Param;
 public interface ReservationRepository extends JpaRepository<Reservation, UUID> {
 
   Optional<Reservation> findByIdAndCompanyId(UUID id, UUID companyId);
+
+  boolean existsByIdAndCompanyId(UUID id, UUID companyId);
 
   boolean existsByCompanyIdAndCustomerId(UUID companyId, UUID customerId);
 
@@ -34,9 +37,16 @@ public interface ReservationRepository extends JpaRepository<Reservation, UUID> 
   List<Reservation> findAllByCompanyIdAndStatusOrderByReservationDateDescCreatedAtDesc(
       UUID companyId, ReservationStatus status);
 
+  List<Reservation> findAllByCompanyIdAndStatusInOrderByReservationDateDescCreatedAtDesc(
+      UUID companyId, Collection<ReservationStatus> statuses);
+
   List<Reservation>
       findAllByCompanyIdAndCustomerIdAndStatusOrderByReservationDateDescCreatedAtDesc(
           UUID companyId, UUID customerId, ReservationStatus status);
+
+  List<Reservation>
+      findAllByCompanyIdAndCustomerIdAndStatusInOrderByReservationDateDescCreatedAtDesc(
+          UUID companyId, UUID customerId, Collection<ReservationStatus> statuses);
 
   @Query(
       "SELECT COALESCE(MAX(r.reservationNumber), 0) FROM Reservation r WHERE r.companyId = :companyId")

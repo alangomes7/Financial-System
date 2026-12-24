@@ -1,18 +1,21 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
   CreditCard,
   DollarSign,
   Edit3,
+  Lock,
   PackageCheck,
   Percent,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   Wallet,
   XCircle,
@@ -26,6 +29,7 @@ import { Modal } from "@/components/ui/Modal";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { PdfShareActions } from "@/components/pdf/PdfShareActions";
+import { InstallmentScheduleConfigurator } from "@/components/installments/InstallmentScheduleConfigurator";
 import {
   buildWhatsAppDocumentMessage,
   formatProductNamesForMessage,
@@ -33,6 +37,15 @@ import {
 import { customersApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { buildDatedFileName } from "@/lib/file-saver";
+import {
+  calculateFlexibleInstallmentSchedule,
+  clampPaymentDay,
+  MAX_PAYMENT_DAY,
+  MIN_PAYMENT_DAY,
+  resizeFlexibleInstallmentDrafts,
+  type FlexibleInstallmentDraft,
+  type InstallmentConfigurationMode,
+} from "@/lib/installment-schedule";
 import {
   formatAddressLine,
   formatCpf,
@@ -43,6 +56,10 @@ import {
   formatReferenceNumber,
   formatReservationInstallmentLabel,
   formatReservationPaymentLabel,
+  formatSaleInstallmentLabel,
+  formatSalePaymentLabel,
+  isDirectSalleRecord,
+  isSalleRecord,
   toIsoInstantFromLocalInput,
   toLocalDateTimeInputValue,
 } from "@/lib/format";
@@ -74,6 +91,7 @@ function todayDateInput(): string {
 }
 
 function ReservationDetailContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const reservationId = searchParams.get("id") || "";
   const { locale, t } = useLocale();
@@ -98,7 +116,17 @@ function ReservationDetailContent() {
   const [addInstOpen, setAddInstOpen] = useState(false);
   const [addInstAmount, setAddInstAmount] = useState("");
   const [addInstDueDate, setAddInstDueDate] = useState("");
+  const [addInstDescription, setAddInstDescription] = useState("");
   const [addInstSubmitting, setAddInstSubmitting] = useState(false);
+
+  // Configure flexible installment schedule modal state
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [schedMode, setSchedMode] = useState<InstallmentConfigurationMode>("EQUAL");
+  const [schedCount, setSchedCount] = useState("2");
+  const [schedFirstDueDate, setSchedFirstDueDate] = useState("");
+  const [schedPaymentDay, setSchedPaymentDay] = useState("15");
+  const [schedDrafts, setSchedDrafts] = useState<FlexibleInstallmentDraft[]>([]);
+  const [schedSubmitting, setSchedSubmitting] = useState(false);
 
   // Edit modal state
   const [editOpen, setEditOpen] = useState(false);
@@ -107,9 +135,12 @@ function ReservationDetailContent() {
   const [editNotes, setEditNotes] = useState("");
   const [editSubmitting, setEditSubmitting] = useState(false);
 
-  // Deliver / cancel dialogs
-  const [deliverOpen, setDeliverOpen] = useState(false);
+  // Cancel / delete dialogs
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [saleNameDraft, setSaleNameDraft] = useState("");
+  const [savingSaleName, setSavingSaleName] = useState(false);
   const [lifecycleLoading, setLifecycleLoading] = useState(false);
 
   // Refund / delete / correct payment dialogs
@@ -176,7 +207,111 @@ function ReservationDetailContent() {
   const openAddInstallmentModal = () => {
     setAddInstAmount("");
     setAddInstDueDate("");
+    setAddInstDescription("");
     setAddInstOpen(true);
+  };
+
+  const openScheduleModal = () => {
+    if (!reservation) return;
+    const existing = reservation.installments ?? [];
+    const anyManual = existing.some((i) => Boolean(i.manualAmount));
+    const initialMode: InstallmentConfigurationMode =
+      reservation.installmentConfigurationMode === "CUSTOM" || anyManual
+        ? "CUSTOM"
+        : "EQUAL";
+    const initialFirstDate = existing[0]?.dueDate ?? "";
+    const initialDay = String(reservation.paymentDay ?? 15);
+    setSchedMode(initialMode);
+    setSchedFirstDueDate(initialFirstDate);
+    setSchedPaymentDay(initialDay);
+
+    if (existing.length > 0) {
+      setSchedCount(String(existing.length));
+      setSchedDrafts(
+        existing.map((inst) => ({
+          id: inst.id,
+          key: inst.id,
+          manualAmount: Boolean(inst.manualAmount),
+          amountInput: inst.manualAmount ? Number(inst.amount).toFixed(2) : "",
+          dueDate: inst.dueDate ?? "",
+          description: inst.description ?? "",
+          paidAmount: Number(inst.paidAmount ?? 0),
+        }))
+      );
+    } else {
+      setSchedCount("2");
+      setSchedDrafts(
+        resizeFlexibleInstallmentDrafts(
+          [],
+          2,
+          initialFirstDate,
+          clampPaymentDay(Number(initialDay) || 15)
+        )
+      );
+    }
+    setScheduleOpen(true);
+  };
+
+  const scheduleModalCalc = useMemo(() => {
+    const totalNum = reservation ? Number(reservation.totalAmount) : 0;
+    const cnt = Math.max(1, Math.min(120, Number.parseInt(schedCount || "1", 10) || 1));
+    return calculateFlexibleInstallmentSchedule({
+      mode: schedMode,
+      totalAmount: totalNum,
+      installmentCount: schedMode === "EQUAL" ? cnt : schedDrafts.length || cnt,
+      drafts: schedDrafts,
+      firstDueDate: schedFirstDueDate,
+      paymentDay: clampPaymentDay(Number(schedPaymentDay) || 15),
+    });
+  }, [
+    reservation,
+    schedMode,
+    schedCount,
+    schedDrafts,
+    schedFirstDueDate,
+    schedPaymentDay,
+  ]);
+
+  const handleSaveSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reservation) return;
+    if (!scheduleModalCalc.valid) {
+      toast.error(t.reservations.scheduleValidationBlockedToast);
+      return;
+    }
+    const dayNum = Number(schedPaymentDay);
+    const effectiveDay =
+      schedFirstDueDate &&
+      Number.isInteger(dayNum) &&
+      dayNum >= MIN_PAYMENT_DAY &&
+      dayNum <= MAX_PAYMENT_DAY
+        ? dayNum
+        : null;
+
+    setSchedSubmitting(true);
+    try {
+      const updated = await reservationsApi.updateInstallmentSchedule(reservation.id, {
+        mode: schedMode,
+        installmentCount: scheduleModalCalc.installments.length,
+        firstDueDate: schedFirstDueDate || null,
+        paymentDay: effectiveDay,
+        installments: scheduleModalCalc.installments.map((inst) => ({
+          id: inst.id ?? null,
+          amount: inst.manualAmount ? Number(inst.amount.toFixed(2)) : null,
+          manualAmount: inst.manualAmount,
+          dueDate: inst.dueDate || null,
+          description: inst.description.trim() || null,
+        })),
+      });
+      setReservation(updated);
+      toast.success(t.reservations.scheduleSavedToast);
+      setScheduleOpen(false);
+      await loadReservation();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setSchedSubmitting(false);
+    }
   };
 
   const openCorrectPaymentModal = (payment: ReservationPaymentResponse) => {
@@ -279,6 +414,8 @@ function ReservationDetailContent() {
       await reservationsApi.addInstallment(reservation.id, {
         amount: Number(amountNum.toFixed(2)),
         dueDate: addInstDueDate || null,
+        description: addInstDescription.trim() || null,
+        manualAmount: true,
       });
       toast.success(t.reservations.installmentAddedToast);
       setAddInstOpen(false);
@@ -317,13 +454,19 @@ function ReservationDetailContent() {
     }
   };
 
-  const handleDeliver = async () => {
+  const handleStatusTransition = async (
+    targetStatus: "CONFIRMED" | "SALLE" | "CANCELLED",
+    successMessage: string
+  ) => {
     if (!reservation) return;
     setLifecycleLoading(true);
     try {
-      await reservationsApi.deliver(reservation.id);
-      toast.success(t.reservations.deliveredToast);
-      setDeliverOpen(false);
+      const updated = await reservationsApi.updateStatus(reservation.id, {
+        status: targetStatus,
+      });
+      setReservation(updated);
+      toast.success(successMessage);
+      setCancelOpen(false);
       await loadReservation();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
@@ -333,17 +476,64 @@ function ReservationDetailContent() {
   };
 
   const handleCancelReservation = async () => {
+    await handleStatusTransition("CANCELLED", t.reservations.cancelledToast);
+  };
+
+  const handleDeleteCancelled = async () => {
     if (!reservation) return;
-    setLifecycleLoading(true);
+    setDeleting(true);
     try {
-      await reservationsApi.cancel(reservation.id);
-      toast.success(t.reservations.cancelledToast);
-      setCancelOpen(false);
-      await loadReservation();
+      await reservationsApi.delete(reservation.id);
+      toast.success(t.reservations.deletedToast);
+      setDeleteOpen(false);
+      router.push("/reservations");
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
     } finally {
-      setLifecycleLoading(false);
+      setDeleting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (reservation?.saleName !== undefined && reservation?.saleName !== null) {
+      setSaleNameDraft(reservation.saleName);
+    }
+  }, [reservation?.saleName]);
+
+  const handleSaveSaleName = async () => {
+    if (!reservation) return;
+    const trimmed = saleNameDraft.trim();
+    if (!trimmed) return;
+    setSavingSaleName(true);
+    try {
+      const updated = await reservationsApi.updateName(reservation.id, {
+        saleName: trimmed,
+        customName: true,
+      });
+      setReservation(updated);
+      setSaleNameDraft(updated.saleName ?? trimmed);
+      toast.success(t.reservations.saleNameSavedToast);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setSavingSaleName(false);
+    }
+  };
+
+  const handleUseDefaultSaleName = async () => {
+    if (!reservation) return;
+    setSavingSaleName(true);
+    try {
+      const updated = await reservationsApi.updateName(reservation.id, {
+        customName: false,
+      });
+      setReservation(updated);
+      setSaleNameDraft(updated.saleName ?? "");
+      toast.success(t.reservations.saleNameSavedToast);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setSavingSaleName(false);
     }
   };
 
@@ -383,19 +573,74 @@ function ReservationDetailContent() {
     }
   };
 
+  const isTerminal =
+    reservation !== null && reservation.status === "CANCELLED";
+  const allowedTransitions = reservation?.allowedTransitions ?? [];
+  const canConfirm = reservation !== null && allowedTransitions.includes("CONFIRMED");
+  const canConvertToSalle = reservation !== null && allowedTransitions.includes("SALLE");
   const canPay =
-    reservation !== null &&
-    (reservation.status === "PENDING" || reservation.status === "PARTIALLY_PAID") &&
-    Number(reservation.outstandingBalance) > 0;
-  const canEdit =
-    reservation !== null &&
-    reservation.status !== "DELIVERED" &&
-    reservation.status !== "CANCELLED";
-  const canDeliver = reservation !== null && reservation.status === "FULLY_PAID";
-  const canCancel =
-    reservation !== null &&
-    reservation.status !== "DELIVERED" &&
-    reservation.status !== "CANCELLED";
+    reservation !== null && !isTerminal && Number(reservation.outstandingBalance) > 0;
+  const canEdit = reservation !== null && !isTerminal;
+  const canCancel = reservation !== null && !isTerminal;
+
+  const isSalle = reservation !== null && isSalleRecord(reservation);
+  const isDirectSalle = reservation !== null && isDirectSalleRecord(reservation);
+
+  const formatInstLabel = (inst: {
+    reservationNumber?: number | null;
+    installmentNumber?: number | null;
+    totalInstallments?: number | null;
+  }) => {
+    if (!reservation) return "";
+    if (isSalle) {
+      return formatSaleInstallmentLabel(
+        {
+          saleNumber: inst.reservationNumber ?? reservation.reservationNumber,
+          saleId: reservation.id,
+          installmentNumber: inst.installmentNumber,
+          totalInstallments: inst.totalInstallments ?? reservation.installments?.length,
+        },
+        locale
+      );
+    }
+    return formatReservationInstallmentLabel(
+      {
+        reservationNumber: inst.reservationNumber ?? reservation.reservationNumber,
+        reservationId: reservation.id,
+        installmentNumber: inst.installmentNumber,
+        totalInstallments: inst.totalInstallments ?? reservation.installments?.length,
+      },
+      locale
+    );
+  };
+
+  const formatPayLabel = (payment: {
+    reservationNumber?: number | null;
+    paymentNumber?: number | null;
+    expectedPayments?: number | null;
+  }) => {
+    if (!reservation) return "";
+    if (isSalle) {
+      return formatSalePaymentLabel(
+        {
+          saleNumber: payment.reservationNumber ?? reservation.reservationNumber,
+          saleId: reservation.id,
+          paymentNumber: payment.paymentNumber,
+          expectedPayments: payment.expectedPayments,
+        },
+        locale
+      );
+    }
+    return formatReservationPaymentLabel(
+      {
+        reservationNumber: payment.reservationNumber ?? reservation.reservationNumber,
+        reservationId: reservation.id,
+        paymentNumber: payment.paymentNumber,
+        expectedPayments: payment.expectedPayments,
+      },
+      locale
+    );
+  };
 
   const completionPct = reservation
     ? Math.min(100, Math.max(0, Number(reservation.paymentCompletionPercentage || 0)))
@@ -422,16 +667,42 @@ function ReservationDetailContent() {
       ) : reservation ? (
         <div className="space-y-6">
           <PageHeader
-            title={`${t.reservations.reservationId} ${formatReferenceNumber(
+            title={`${isSalle ? t.reservations.salleTitlePrefix : t.reservations.reservationId} ${formatReferenceNumber(
               reservation.reservationNumber,
               reservation.id
             )}`}
-            subtitle={`${reservation.customerName} · ${t.reservations.reservationDate}: ${formatDate(
+            subtitle={`${reservation.customerName} · ${isSalle ? t.reservations.salleDate : t.reservations.reservationDate}: ${formatDate(
               reservation.reservationDate,
               locale
             )}`}
             actions={
               <div className="no-print flex flex-wrap items-center gap-2">
+                {canConfirm && (
+                  <button
+                    type="button"
+                    disabled={lifecycleLoading}
+                    onClick={() =>
+                      handleStatusTransition("CONFIRMED", t.reservations.confirmedToast)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
+                  >
+                    <PackageCheck className="h-4 w-4" />
+                    <span>{t.reservations.confirmReservation}</span>
+                  </button>
+                )}
+                {canConvertToSalle && (
+                  <button
+                    type="button"
+                    disabled={lifecycleLoading}
+                    onClick={() =>
+                      handleStatusTransition("SALLE", t.reservations.convertedToSalleToast)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
+                  >
+                    <PackageCheck className="h-4 w-4" />
+                    <span>{t.reservations.convertToSalle}</span>
+                  </button>
+                )}
                 {canPay && (
                   <button
                     type="button"
@@ -440,16 +711,6 @@ function ReservationDetailContent() {
                   >
                     <CreditCard className="h-4 w-4" />
                     <span>{t.reservations.registerPayment}</span>
-                  </button>
-                )}
-                {canDeliver && (
-                  <button
-                    type="button"
-                    onClick={() => setDeliverOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-                  >
-                    <PackageCheck className="h-4 w-4" />
-                    <span>{t.reservations.markDelivered}</span>
                   </button>
                 )}
                 {canEdit && (
@@ -465,12 +726,20 @@ function ReservationDetailContent() {
                 <PdfShareActions
                   customerPhone={customer?.whatsapp}
                   documentTitle={t.reservations.downloadPdf}
-                  defaultFileName={buildDatedFileName(`reserva-${reservation.id.slice(0, 8)}`, "pdf")}
+                  defaultFileName={
+                    reservation.saleName?.trim()
+                      ? `${reservation.saleName.trim().replace(/\.pdf$/i, "")}.pdf`
+                      : `${reservation.customerName || "Cliente"} - ${(reservation.items ?? []).map((i) => i.productName).filter(Boolean).join(", ") || "Produto"} - ${new Date().toLocaleDateString("pt-BR").replace(/\//g, "-")}.pdf`
+                  }
                   fetchPdf={() => reservationsApi.downloadPdf(reservation.id)}
                   buildMessage={(file) =>
                     buildWhatsAppDocumentMessage({
-                      templateWithProducts: t.whatsappShare.reservationMessage,
-                      templateWithoutProducts: t.whatsappShare.reservationMessageFallback,
+                      templateWithProducts: isSalle
+                        ? t.whatsappShare.saleMessage
+                        : t.whatsappShare.reservationMessage,
+                      templateWithoutProducts: isSalle
+                        ? t.whatsappShare.saleMessageFallback
+                        : t.whatsappShare.reservationMessageFallback,
                       customerName: customer?.name || reservation.customerName,
                       products: formatProductNamesForMessage(
                         reservation.items,
@@ -480,7 +749,11 @@ function ReservationDetailContent() {
                       fileName: file,
                     })
                   }
-                  onSavedToast={t.reservations.pdfDownloadedToast}
+                  onSavedToast={
+                    isSalle
+                      ? t.reservations.sallePdfDownloaded
+                      : t.reservations.pdfDownloadedToast
+                  }
                   onErrorToast={t.reservations.pdfDownloadError}
                 />
                 {canCancel && (
@@ -490,12 +763,86 @@ function ReservationDetailContent() {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100"
                   >
                     <XCircle className="h-4 w-4" />
-                    <span>{t.reservations.cancelReservation}</span>
+                    <span>
+                      {isSalle ? t.reservations.salleCancelConfirm : t.reservations.cancelReservation}
+                    </span>
+                  </button>
+                )}
+                {reservation.status === "CANCELLED" && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>{t.reservations.deleteOperation}</span>
                   </button>
                 )}
               </div>
             }
           />
+
+          {/* Sale Name Card */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div className="flex-1 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    {t.reservations.saleNameLabel}
+                  </label>
+                  <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      reservation.customName
+                        ? "bg-indigo-50 text-indigo-700"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {reservation.customName
+                      ? t.reservations.saleNameCustomBadge
+                      : t.reservations.saleNameAutoBadge}
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  maxLength={180}
+                  value={saleNameDraft}
+                  onChange={(e) => setSaleNameDraft(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+                <p className="text-xs text-slate-500">
+                  {t.reservations.saleNamePdfPreview}{" "}
+                  <span className="font-medium text-slate-700">
+                    {(saleNameDraft.trim() || reservation.saleName || "venda") + ".pdf"}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {reservation.customName && (
+                  <button
+                    type="button"
+                    disabled={savingSaleName}
+                    onClick={() => void handleUseDefaultSaleName()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>{t.reservations.useDefaultName}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    savingSaleName ||
+                    !saleNameDraft.trim() ||
+                    saleNameDraft.trim() === (reservation.saleName ?? "")
+                  }
+                  onClick={() => void handleSaveSaleName()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  <span>{t.reservations.saveSaleName}</span>
+                </button>
+              </div>
+            </div>
+          </div>
 
           {/* Customer Info Card */}
           <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center">
@@ -543,6 +890,15 @@ function ReservationDetailContent() {
                 </p>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
                   <EnumBadge category="reservationStatus" value={reservation.status} />
+                  {isDirectSalle ? (
+                    <span className="inline-flex items-center rounded-md bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 ring-1 ring-inset ring-violet-200">
+                      {t.reservations.directSalleBadge}
+                    </span>
+                  ) : isSalle ? (
+                    <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      {t.reservations.convertedFromReservationBadge}
+                    </span>
+                  ) : null}
                   {reservation.expectedDeliveryDate && (
                     <span className="text-xs text-slate-500">
                       {t.reservations.expectedDeliveryDate}:{" "}
@@ -600,17 +956,33 @@ function ReservationDetailContent() {
               />
             </div>
 
-            {(reservation.notes || reservation.deliveredAt || reservation.cancelledAt) && (
+            {(reservation.notes ||
+              isDirectSalle ||
+              reservation.confirmedAt ||
+              (reservation.salleAt && !isDirectSalle) ||
+              reservation.cancelledAt) && (
               <div className="mt-4 flex flex-wrap gap-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                {isDirectSalle && (
+                  <p className="text-violet-700">
+                    <strong>{t.reservations.directSalleBadge}:</strong>{" "}
+                    {t.reservations.directSalleNoReservationNote}
+                  </p>
+                )}
                 {reservation.notes && (
                   <p>
                     <strong className="text-slate-700">{t.reservations.notes}:</strong> {reservation.notes}
                   </p>
                 )}
-                {reservation.deliveredAt && (
+                {reservation.confirmedAt && (
                   <p>
-                    <strong className="text-emerald-700">{t.reservations.deliveredAt}:</strong>{" "}
-                    {formatDateTime(reservation.deliveredAt, locale)}
+                    <strong className="text-sky-700">{t.reservations.confirmedAt}:</strong>{" "}
+                    {formatDateTime(reservation.confirmedAt, locale)}
+                  </p>
+                )}
+                {reservation.salleAt && !isDirectSalle && (
+                  <p>
+                    <strong className="text-violet-700">{t.reservations.salleAt}:</strong>{" "}
+                    {formatDateTime(reservation.salleAt, locale)}
                   </p>
                 )}
                 {reservation.cancelledAt && (
@@ -621,12 +993,36 @@ function ReservationDetailContent() {
                 )}
               </div>
             )}
+
+            {reservation.statusHistory && reservation.statusHistory.length > 0 && (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  {t.reservations.statusHistoryTitle}
+                </h3>
+                <ul className="space-y-1.5 text-xs text-slate-600">
+                  {reservation.statusHistory.map((h) => (
+                    <li key={h.id} className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {formatDateTime(h.changedAt, locale)}
+                      </span>
+                      <span className="font-semibold text-slate-800">
+                        {h.fromStatus ? `${t.enums.reservationStatus[h.fromStatus]} → ` : ""}
+                        {t.enums.reservationStatus[h.toStatus]}
+                      </span>
+                      {h.changedBy && <span className="text-slate-400">({h.changedBy})</span>}
+                      {h.reason && <span className="text-slate-500">— {h.reason}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           {/* Reserved Items Table */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <h2 className="mb-4 text-base font-bold text-slate-900">
-              {t.reservations.itemsTitle} ({reservation.items.length})
+              {isSalle ? t.reservations.salleItemsTitle : t.reservations.itemsTitle} (
+              {reservation.items.length})
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-left text-sm">
@@ -661,18 +1057,43 @@ function ReservationDetailContent() {
           {/* Reservation Installments */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900">
-                {t.reservations.installmentsTitle} ({(reservation.installments || []).length})
-              </h2>
-              {reservation.status !== "DELIVERED" && reservation.status !== "CANCELLED" && (
-                <button
-                  type="button"
-                  onClick={openAddInstallmentModal}
-                  className="no-print inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{t.reservations.addInstallment}</span>
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900">
+                  {t.reservations.installmentsTitle} ({(reservation.installments || []).length})
+                </h2>
+                {reservation.installments && reservation.installments.length > 0 && (
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      reservation.installmentConfigurationMode === "CUSTOM"
+                        ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200"
+                        : "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200"
+                    }`}
+                  >
+                    {reservation.installmentConfigurationMode === "CUSTOM"
+                      ? t.reservations.modeCustom
+                      : t.reservations.modeEqual}
+                  </span>
+                )}
+              </div>
+              {reservation.status !== "CANCELLED" && (
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openScheduleModal}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>{t.reservations.configureSchedule}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openAddInstallmentModal}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t.reservations.addInstallment}</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -682,11 +1103,12 @@ function ReservationDetailContent() {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[680px] text-left text-sm">
+                <table className="w-full min-w-[760px] text-left text-sm">
                   <thead className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="py-2.5 pr-3">{t.installments.installmentNumber}</th>
                       <th className="px-3 py-2.5">{t.installments.dueDate}</th>
+                      <th className="px-3 py-2.5">{t.reservations.configurationModeColumn}</th>
                       <th className="px-3 py-2.5">{t.common.status}</th>
                       <th className="px-3 py-2.5 text-right">{t.installments.originalAmount}</th>
                       <th className="px-3 py-2.5 text-right">{t.installments.paidAmount}</th>
@@ -697,21 +1119,29 @@ function ReservationDetailContent() {
                   <tbody className="divide-y divide-slate-100">
                     {reservation.installments.map((inst) => (
                       <tr key={inst.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 pr-3 font-semibold text-slate-900">
-                          {formatReservationInstallmentLabel(
-                            {
-                              reservationNumber:
-                                inst.reservationNumber ?? reservation.reservationNumber,
-                              reservationId: reservation.id,
-                              installmentNumber: inst.installmentNumber,
-                              totalInstallments:
-                                inst.totalInstallments ?? reservation.installments?.length,
-                            },
-                            locale
+                        <td className="py-3 pr-3">
+                          <span className="font-semibold text-slate-900">
+                            {formatInstLabel(inst)}
+                          </span>
+                          {inst.description && (
+                            <p className="mt-0.5 text-xs text-slate-500">{inst.description}</p>
                           )}
                         </td>
                         <td className="px-3 py-3 text-slate-600">
                           {inst.dueDate ? formatDate(inst.dueDate, locale) : "—"}
+                        </td>
+                        <td className="px-3 py-3">
+                          {inst.manualAmount ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              <Lock className="h-3 w-3" />
+                              <span>{t.reservations.manualIndicator}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                              <Sparkles className="h-3 w-3" />
+                              <span>{t.reservations.autoIndicator}</span>
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-3">
                           <EnumBadge category="installmentStatus" value={inst.status} />
@@ -726,8 +1156,7 @@ function ReservationDetailContent() {
                           {formatCurrency(inst.outstandingBalance)}
                         </td>
                         <td className="no-print py-3 pl-3 text-right">
-                          {reservation.status !== "DELIVERED" &&
-                            reservation.status !== "CANCELLED" &&
+                          {reservation.status !== "CANCELLED" &&
                             Number(inst.outstandingBalance) > 0 && (
                               <button
                                 type="button"
@@ -787,32 +1216,11 @@ function ReservationDetailContent() {
                     {reservation.payments.map((payment) => (
                       <tr key={payment.id} className="hover:bg-slate-50/70">
                         <td className="tabular-nums py-3 pr-3 font-semibold text-indigo-700">
-                          {payment.paymentNumber != null
-                            ? formatReservationPaymentLabel(
-                                {
-                                  reservationNumber:
-                                    payment.reservationNumber ?? reservation.reservationNumber,
-                                  reservationId: reservation.id,
-                                  paymentNumber: payment.paymentNumber,
-                                  expectedPayments: payment.expectedPayments,
-                                },
-                                locale
-                              )
-                            : "—"}
+                          {payment.paymentNumber != null ? formatPayLabel(payment) : "—"}
                         </td>
                         <td className="px-3 py-3 font-medium text-slate-800">
                           {payment.installmentNumber != null
-                            ? formatReservationInstallmentLabel(
-                                {
-                                  reservationNumber:
-                                    payment.reservationNumber ?? reservation.reservationNumber,
-                                  reservationId: reservation.id,
-                                  installmentNumber: payment.installmentNumber,
-                                  totalInstallments:
-                                    payment.totalInstallments ?? reservation.installments?.length,
-                                },
-                                locale
-                              )
+                            ? formatInstLabel(payment)
                             : t.reservations.unassignedPayment}
                         </td>
                         <td className="px-3 py-3 text-slate-700">
@@ -834,8 +1242,7 @@ function ReservationDetailContent() {
                           {formatCurrency(payment.amount)}
                         </td>
                         <td className="no-print py-3 pl-3 text-right">
-                          {reservation.status !== "DELIVERED" &&
-                            reservation.status !== "CANCELLED" && (
+                          {reservation.status !== "CANCELLED" && (
                               <div className="inline-flex items-center gap-1">
                                 {payment.status === "CONFIRMED" && (
                                   <button
@@ -949,18 +1356,7 @@ function ReservationDetailContent() {
                         value={inst.id}
                         disabled={Number(inst.outstandingBalance) <= 0}
                       >
-                        {formatReservationInstallmentLabel(
-                          {
-                            reservationNumber:
-                              inst.reservationNumber ?? reservation.reservationNumber,
-                            reservationId: reservation.id,
-                            installmentNumber: inst.installmentNumber,
-                            totalInstallments:
-                              inst.totalInstallments ?? reservation.installments?.length,
-                          },
-                          locale
-                        )}{" "}
-                        ({formatCurrency(inst.outstandingBalance)})
+                        {formatInstLabel(inst)} ({formatCurrency(inst.outstandingBalance)})
                       </option>
                     ))}
                   </select>
@@ -1153,6 +1549,68 @@ function ReservationDetailContent() {
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
             />
           </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+              {t.reservations.installmentDescriptionColumn} ({t.common.optional})
+            </label>
+            <input
+              type="text"
+              maxLength={180}
+              value={addInstDescription}
+              onChange={(e) => setAddInstDescription(e.target.value)}
+              placeholder={t.reservations.installmentDescriptionPlaceholder}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Configure Flexible Installment Schedule Modal */}
+      <Modal
+        open={scheduleOpen}
+        onClose={() => !schedSubmitting && setScheduleOpen(false)}
+        title={t.reservations.configureScheduleTitle}
+        subtitle={t.reservations.configureScheduleSubtitle}
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setScheduleOpen(false)}
+              disabled={schedSubmitting}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {t.common.cancel}
+            </button>
+            <button
+              type="submit"
+              form="configure-installment-schedule-form"
+              disabled={schedSubmitting || !scheduleModalCalc.valid}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {schedSubmitting ? t.common.saving : t.common.save}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="configure-installment-schedule-form"
+          onSubmit={(e) => void handleSaveSchedule(e)}
+        >
+          <InstallmentScheduleConfigurator
+            totalAmount={reservation ? Number(reservation.totalAmount) : 0}
+            mode={schedMode}
+            onModeChange={setSchedMode}
+            installmentCount={schedCount}
+            onInstallmentCountChange={setSchedCount}
+            firstDueDate={schedFirstDueDate}
+            onFirstDueDateChange={setSchedFirstDueDate}
+            paymentDay={schedPaymentDay}
+            onPaymentDayChange={setSchedPaymentDay}
+            drafts={schedDrafts}
+            onDraftsChange={setSchedDrafts}
+            calculation={scheduleModalCalc}
+          />
         </form>
       </Modal>
 
@@ -1160,7 +1618,7 @@ function ReservationDetailContent() {
       <Modal
         open={editOpen}
         onClose={() => setEditOpen(false)}
-        title={t.reservations.editReservation}
+        title={isSalle ? t.reservations.salleEditTitle : t.reservations.editReservation}
         size="md"
         footer={
           <>
@@ -1286,16 +1744,7 @@ function ReservationDetailContent() {
         title={t.reservations.correctPaymentTitle}
         subtitle={
           correctPaymentTarget && reservation
-            ? `${formatReservationPaymentLabel(
-                {
-                  reservationNumber:
-                    correctPaymentTarget.reservationNumber ?? reservation.reservationNumber,
-                  reservationId: reservation.id,
-                  paymentNumber: correctPaymentTarget.paymentNumber,
-                  expectedPayments: correctPaymentTarget.expectedPayments,
-                },
-                locale
-              )} · ${t.reservations.correctPaymentSubtitle}`
+            ? `${formatPayLabel(correctPaymentTarget)} · ${t.reservations.correctPaymentSubtitle}`
             : t.reservations.correctPaymentSubtitle
         }
         size="md"
@@ -1338,18 +1787,7 @@ function ReservationDetailContent() {
                 <option value="">{t.reservations.unassignedPayment}</option>
                 {reservation.installments.map((inst) => (
                   <option key={inst.id} value={inst.id}>
-                    {formatReservationInstallmentLabel(
-                      {
-                        reservationNumber:
-                          inst.reservationNumber ?? reservation.reservationNumber,
-                        reservationId: reservation.id,
-                        installmentNumber: inst.installmentNumber,
-                        totalInstallments:
-                          inst.totalInstallments ?? reservation.installments?.length,
-                      },
-                      locale
-                    )}{" "}
-                    ({formatCurrency(inst.amount)})
+                    {formatInstLabel(inst)} ({formatCurrency(inst.amount)})
                   </option>
                 ))}
               </select>
@@ -1441,25 +1879,27 @@ function ReservationDetailContent() {
       />
 
       <ConfirmDialog
-        open={deliverOpen}
-        onClose={() => setDeliverOpen(false)}
-        onConfirm={handleDeliver}
-        title={t.reservations.deliverTitle}
-        message={t.reservations.deliverMessage}
-        confirmLabel={t.reservations.markDelivered}
-        variant="primary"
+        open={cancelOpen}
+        onClose={() => setCancelOpen(false)}
+        onConfirm={handleCancelReservation}
+        title={isSalle ? t.reservations.salleCancelTitle : t.reservations.cancelTitle}
+        message={t.reservations.cancelMessage}
+        confirmLabel={
+          isSalle ? t.reservations.salleCancelConfirm : t.reservations.cancelReservation
+        }
+        variant="danger"
         loading={lifecycleLoading}
       />
 
       <ConfirmDialog
-        open={cancelOpen}
-        onClose={() => setCancelOpen(false)}
-        onConfirm={handleCancelReservation}
-        title={t.reservations.cancelTitle}
-        message={t.reservations.cancelMessage}
-        confirmLabel={t.reservations.cancelReservation}
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={handleDeleteCancelled}
+        title={t.reservations.deleteTitle}
+        message={t.reservations.deleteMessage}
+        confirmLabel={t.reservations.deleteOperation}
         variant="danger"
-        loading={lifecycleLoading}
+        loading={deleting}
       />
     </AppShell>
   );

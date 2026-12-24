@@ -12,7 +12,6 @@ import br.com.financial.customer.entity.CustomerType;
 import br.com.financial.customer.mapper.CustomerMapper;
 import br.com.financial.customer.repository.CustomerRepository;
 import br.com.financial.reservation.repository.ReservationRepository;
-import br.com.financial.sale.repository.SaleRepository;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.storage.FileStorageService;
 import br.com.financial.storage.FileValidationService;
@@ -40,7 +39,6 @@ public class CustomerService {
       "This record cannot be permanently deleted because it has associated sales, reservations, or historical transactions. You can deactivate it instead.";
 
   private final CustomerRepository customerRepository;
-  private final SaleRepository saleRepository;
   private final ReservationRepository reservationRepository;
   private final CustomerMapper customerMapper;
   private final TenantAccessGuard tenantAccessGuard;
@@ -234,15 +232,11 @@ public class CustomerService {
   }
 
   private boolean hasHistoricalRecords(UUID companyId, UUID customerId) {
-    return saleRepository.existsByCompanyIdAndCustomerId(companyId, customerId)
-        || reservationRepository.existsByCompanyIdAndCustomerId(companyId, customerId);
+    return reservationRepository.existsByCompanyIdAndCustomerId(companyId, customerId);
   }
 
   private Set<UUID> findCustomerIdsWithHistory(UUID companyId) {
-    Set<UUID> ids = new HashSet<>();
-    ids.addAll(saleRepository.findDistinctCustomerIdsByCompanyId(companyId));
-    ids.addAll(reservationRepository.findDistinctCustomerIdsByCompanyId(companyId));
-    return ids;
+    return new HashSet<>(reservationRepository.findDistinctCustomerIdsByCompanyId(companyId));
   }
 
   private Customer findActiveCustomer(UUID id, UUID companyId) {

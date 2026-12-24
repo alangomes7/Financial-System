@@ -41,11 +41,23 @@ public class Company {
   @Column(name = "name", nullable = false, length = 150)
   private String name;
 
+  @Column(name = "legal_name", length = 150)
+  private String legalName;
+
   @Column(name = "email", nullable = false, length = 150)
   private String email;
 
   @Column(name = "phone", length = 20)
   private String phone;
+
+  @Column(name = "whatsapp", length = 20)
+  private String whatsapp;
+
+  @Column(name = "website", length = 255)
+  private String website;
+
+  @Column(name = "additional_information", columnDefinition = "TEXT")
+  private String additionalInformation;
 
   @Embedded private CompanyAddress address;
 

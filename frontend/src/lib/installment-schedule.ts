@@ -1,10 +1,61 @@
 export const MIN_PAYMENT_DAY = 1;
 export const MAX_PAYMENT_DAY = 28;
 
+export type InstallmentConfigurationMode = "EQUAL" | "CUSTOM";
+
+export type InstallmentScheduleStatus =
+  | "BALANCED"
+  | "INCOMPLETE"
+  | "EXCEEDING";
+
 export interface PreviewInstallmentItem {
   number: number;
   dueDate: string;
   amount: number;
+}
+
+export interface FlexibleInstallmentDraft {
+  id?: string | null;
+  key: string;
+  manualAmount: boolean;
+  /** User-entered amount when manualAmount is true (in currency units, e.g. 1000.00). */
+  amountInput: string;
+  dueDate: string;
+  description: string;
+  /** Existing confirmed paid amount (when editing an existing reservation). */
+  paidAmount?: number;
+}
+
+export interface CalculatedFlexibleInstallment {
+  id?: string | null;
+  key: string;
+  installmentNumber: number;
+  amount: number;
+  manualAmount: boolean;
+  dueDate: string;
+  description: string;
+  paidAmount: number;
+  invalidReason?: "NEGATIVE_AMOUNT" | "BELOW_PAID" | "ZERO_AMOUNT";
+}
+
+export interface FlexibleScheduleCalculationResult {
+  mode: InstallmentConfigurationMode;
+  installments: CalculatedFlexibleInstallment[];
+  totalSaleAmount: number;
+  totalManualAmount: number;
+  totalAutomaticAmount: number;
+  totalScheduledAmount: number;
+  remainingUnscheduledBalance: number;
+  differenceFromTotal: number;
+  manualCount: number;
+  automaticCount: number;
+  status: InstallmentScheduleStatus;
+  valid: boolean;
+  hasNegativeInstallment: boolean;
+  hasZeroInstallment: boolean;
+  hasNegativeAutomaticDistribution: boolean;
+  hasBelowPaidInstallment: boolean;
+  allManualMismatch: boolean;
 }
 
 export function isValidPaymentDay(day: number): boolean {
@@ -98,4 +149,312 @@ export function generateInstallmentSchedulePreview(
       amount: cents / 100,
     };
   });
+}
+
+function toCents(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100);
+}
+
+function centsToMoney(cents: number): number {
+  return Number((cents / 100).toFixed(2));
+}
+
+function roundHalfUpDivideCents(numeratorCents: number, count: number): number {
+  if (count <= 0) return 0;
+  const sign = numeratorCents < 0 ? -1 : 1;
+  const abs = Math.abs(numeratorCents);
+  const q = Math.floor((abs * 2 + count) / (2 * count));
+  return sign * q;
+}
+
+function parseAmountInputCents(raw: string): { validNumber: boolean; cents: number } {
+  const trimmed = String(raw ?? "").trim().replace(",", ".");
+  if (!trimmed) {
+    return { validNumber: false, cents: 0 };
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return { validNumber: false, cents: 0 };
+  }
+  return { validNumber: true, cents: toCents(num) };
+}
+
+/**
+ * Resize a draft list to `targetCount` while preserving every existing manual/automatic row
+ * (amounts, manual flags, due dates, descriptions, IDs). New rows default to automatic.
+ */
+export function resizeFlexibleInstallmentDrafts(
+  current: FlexibleInstallmentDraft[],
+  targetCount: number,
+  firstDueDate: string,
+  paymentDay: number
+): FlexibleInstallmentDraft[] {
+  const count = Math.max(1, Math.min(120, Math.trunc(targetCount || 1)));
+  if (current.length === count) {
+    return current;
+  }
+  if (current.length > count) {
+    // Prefer trimming from the end, keeping rows with payments intact if possible
+    const kept = current.slice(0, count);
+    return kept;
+  }
+  const next = [...current];
+  const safeDay = clampPaymentDay(paymentDay);
+  for (let i = current.length; i < count; i++) {
+    const autoDate = firstDueDate ? calculateMonthlyDueDate(firstDueDate, i, safeDay) : "";
+    next.push({
+      id: null,
+      key: `inst-${i + 1}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      manualAmount: false,
+      amountInput: "",
+      dueDate: autoDate,
+      description: "",
+      paidAmount: 0,
+    });
+  }
+  return next;
+}
+
+/**
+ * Produces identical financial distribution and validation results as backend
+ * `InstallmentCalculationService.generateSchedule` and `generateCustomSchedule`.
+ *
+ * Never mutates `amountInput` of manually configured rows.
+ */
+export function calculateFlexibleInstallmentSchedule(params: {
+  mode: InstallmentConfigurationMode;
+  totalAmount: number;
+  installmentCount: number;
+  drafts: FlexibleInstallmentDraft[];
+  firstDueDate?: string;
+  paymentDay?: number;
+}): FlexibleScheduleCalculationResult {
+  const {
+    mode,
+    totalAmount,
+    installmentCount,
+    drafts,
+    firstDueDate = "",
+    paymentDay = 15,
+  } = params;
+
+  const totalCents = Math.max(0, toCents(Number(totalAmount) || 0));
+  const safeDay = clampPaymentDay(paymentDay);
+
+  if (mode === "EQUAL") {
+    const count = Math.max(1, Math.min(120, Math.trunc(installmentCount || drafts.length || 1)));
+    const baseCents = Math.floor(totalCents / count);
+    const remainderCents = totalCents - baseCents * count;
+
+    let hasZeroInstallment = false;
+    let hasBelowPaidInstallment = false;
+
+    const installments: CalculatedFlexibleInstallment[] = Array.from({ length: count }).map(
+      (_, idx) => {
+        const cents = totalCents === 0 ? 0 : baseCents + (idx < remainderCents ? 1 : 0);
+        const existing = drafts[idx];
+        const paidCents = toCents(existing?.paidAmount ?? 0);
+        const dueDate =
+          existing?.dueDate ||
+          (firstDueDate ? calculateMonthlyDueDate(firstDueDate, idx, safeDay) : "");
+        let invalidReason: CalculatedFlexibleInstallment["invalidReason"];
+        if (totalCents > 0 && cents <= 0) {
+          hasZeroInstallment = true;
+          invalidReason = "ZERO_AMOUNT";
+        } else if (paidCents > cents) {
+          hasBelowPaidInstallment = true;
+          invalidReason = "BELOW_PAID";
+        }
+        return {
+          id: existing?.id ?? null,
+          key: existing?.key ?? `eq-${idx + 1}`,
+          installmentNumber: idx + 1,
+          amount: centsToMoney(cents),
+          manualAmount: false,
+          dueDate,
+          description: existing?.description ?? "",
+          paidAmount: centsToMoney(paidCents),
+          invalidReason,
+        };
+      }
+    );
+
+    const scheduledCents = installments.reduce((acc, it) => acc + toCents(it.amount), 0);
+    const remainingCents = totalCents - scheduledCents;
+    const diffCents = scheduledCents - totalCents;
+    const valid =
+      totalCents > 0 &&
+      remainingCents === 0 &&
+      !hasZeroInstallment &&
+      !hasBelowPaidInstallment &&
+      !(totalCents < count);
+
+    return {
+      mode: "EQUAL",
+      installments,
+      totalSaleAmount: centsToMoney(totalCents),
+      totalManualAmount: 0,
+      totalAutomaticAmount: centsToMoney(scheduledCents),
+      totalScheduledAmount: centsToMoney(scheduledCents),
+      remainingUnscheduledBalance: centsToMoney(remainingCents),
+      differenceFromTotal: centsToMoney(diffCents),
+      manualCount: 0,
+      automaticCount: count,
+      status:
+        diffCents === 0 ? "BALANCED" : diffCents > 0 ? "EXCEEDING" : "INCOMPLETE",
+      valid,
+      hasNegativeInstallment: false,
+      hasZeroInstallment,
+      hasNegativeAutomaticDistribution: false,
+      hasBelowPaidInstallment,
+      allManualMismatch: false,
+    };
+  }
+
+  // CUSTOM MODE
+  const effectiveDrafts =
+    drafts.length > 0
+      ? drafts
+      : resizeFlexibleInstallmentDrafts([], installmentCount || 1, firstDueDate, safeDay);
+  const n = effectiveDrafts.length;
+
+  let manualCentsSum = 0;
+  const autoIndices: number[] = [];
+  const manualCentsByIdx: number[] = new Array(n).fill(0);
+  let hasNegativeInstallment = false;
+  let hasZeroInstallment = false;
+  let hasBelowPaidInstallment = false;
+
+  for (let i = 0; i < n; i++) {
+    const d = effectiveDrafts[i];
+    if (d.manualAmount) {
+      const parsed = parseAmountInputCents(d.amountInput);
+      const c = parsed.validNumber ? parsed.cents : 0;
+      manualCentsByIdx[i] = c;
+      if (c < 0) {
+        hasNegativeInstallment = true;
+      } else if (!parsed.validNumber || (totalCents > 0 && c === 0)) {
+        hasZeroInstallment = true;
+      }
+      if (c > 0) {
+        manualCentsSum += c;
+      } else if (c < 0) {
+        manualCentsSum += c;
+      }
+    } else {
+      autoIndices.push(i);
+    }
+  }
+
+  const remainingBeforeAutoCents = totalCents - manualCentsSum;
+  const autoCentsByIdx: number[] = new Array(n).fill(0);
+  let hasNegativeAutomaticDistribution = false;
+
+  if (remainingBeforeAutoCents < 0) {
+    hasNegativeAutomaticDistribution = autoIndices.length > 0;
+  } else if (autoIndices.length > 0) {
+    const autoCount = autoIndices.length;
+    if (totalCents === 0) {
+      if (n > 1) {
+        hasZeroInstallment = true;
+      }
+    } else if (remainingBeforeAutoCents < autoCount) {
+      hasZeroInstallment = true;
+      // Distribute best-effort non-negative preview while flagging invalid
+      for (let idx = 0; idx < autoCount; idx++) {
+        const targetPos = autoIndices[idx];
+        autoCentsByIdx[targetPos] = idx < remainingBeforeAutoCents ? 1 : 0;
+      }
+    } else {
+      let baseCents = roundHalfUpDivideCents(remainingBeforeAutoCents, autoCount);
+      let lastAutoCents = remainingBeforeAutoCents - baseCents * (autoCount - 1);
+      if (baseCents <= 0 || lastAutoCents <= 0) {
+        const floorBase = Math.floor(remainingBeforeAutoCents / autoCount);
+        baseCents = floorBase;
+        lastAutoCents = remainingBeforeAutoCents - floorBase * (autoCount - 1);
+      }
+      for (let idx = 0; idx < autoCount; idx++) {
+        const targetPos = autoIndices[idx];
+        autoCentsByIdx[targetPos] = idx === autoCount - 1 ? lastAutoCents : baseCents;
+      }
+    }
+  }
+
+  let autoCentsSum = 0;
+  const installments: CalculatedFlexibleInstallment[] = effectiveDrafts.map((d, idx) => {
+    const cents = d.manualAmount ? manualCentsByIdx[idx] : autoCentsByIdx[idx];
+    if (!d.manualAmount) {
+      autoCentsSum += cents;
+    }
+    const paidCents = toCents(d.paidAmount ?? 0);
+    const dueDate =
+      d.dueDate || (firstDueDate ? calculateMonthlyDueDate(firstDueDate, idx, safeDay) : "");
+
+    let invalidReason: CalculatedFlexibleInstallment["invalidReason"];
+    if (cents < 0) {
+      invalidReason = "NEGATIVE_AMOUNT";
+    } else if (totalCents > 0 && cents === 0) {
+      invalidReason = "ZERO_AMOUNT";
+    } else if (paidCents > cents) {
+      hasBelowPaidInstallment = true;
+      invalidReason = "BELOW_PAID";
+    }
+
+    return {
+      id: d.id ?? null,
+      key: d.key,
+      installmentNumber: idx + 1,
+      amount: centsToMoney(cents),
+      manualAmount: d.manualAmount,
+      dueDate,
+      description: d.description ?? "",
+      paidAmount: centsToMoney(paidCents),
+      invalidReason,
+    };
+  });
+
+  const scheduledCents = manualCentsSum + autoCentsSum;
+  const remainingUnscheduledCents = totalCents - scheduledCents;
+  const diffCents = scheduledCents - totalCents;
+  const allManualMismatch = autoIndices.length === 0 && remainingBeforeAutoCents !== 0;
+
+  let status: InstallmentScheduleStatus = "BALANCED";
+  if (diffCents > 0 || remainingBeforeAutoCents < 0) {
+    status = "EXCEEDING";
+  } else if (diffCents < 0) {
+    status = "INCOMPLETE";
+  }
+
+  const valid =
+    totalCents > 0 &&
+    n >= 1 &&
+    n <= 120 &&
+    remainingBeforeAutoCents >= 0 &&
+    diffCents === 0 &&
+    !hasNegativeInstallment &&
+    !hasZeroInstallment &&
+    !hasNegativeAutomaticDistribution &&
+    !hasBelowPaidInstallment &&
+    !allManualMismatch;
+
+  return {
+    mode: "CUSTOM",
+    installments,
+    totalSaleAmount: centsToMoney(totalCents),
+    totalManualAmount: centsToMoney(manualCentsSum),
+    totalAutomaticAmount: centsToMoney(autoCentsSum),
+    totalScheduledAmount: centsToMoney(scheduledCents),
+    remainingUnscheduledBalance: centsToMoney(remainingUnscheduledCents),
+    differenceFromTotal: centsToMoney(diffCents),
+    manualCount: n - autoIndices.length,
+    automaticCount: autoIndices.length,
+    status,
+    valid,
+    hasNegativeInstallment,
+    hasZeroInstallment,
+    hasNegativeAutomaticDistribution,
+    hasBelowPaidInstallment,
+    allManualMismatch,
+  };
 }

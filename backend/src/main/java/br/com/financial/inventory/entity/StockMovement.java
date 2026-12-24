@@ -30,8 +30,8 @@ public class StockMovement {
   @Column(name = "product_id", nullable = false, updatable = false)
   private UUID productId;
 
-  @Column(name = "sale_id", updatable = false)
-  private UUID saleId;
+  @Column(name = "reservation_id", updatable = false)
+  private UUID reservationId;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "movement_type", nullable = false, updatable = false, length = 30)

@@ -21,4 +21,6 @@ public interface ReservationItemRepository extends JpaRepository<ReservationItem
 
   @Query("SELECT DISTINCT ri.productId FROM ReservationItem ri WHERE ri.companyId = :companyId")
   Set<UUID> findDistinctProductIdsByCompanyId(@Param("companyId") UUID companyId);
+
+  void deleteAllByCompanyIdAndReservationId(UUID companyId, UUID reservationId);
 }

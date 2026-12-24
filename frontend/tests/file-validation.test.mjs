@@ -4,10 +4,12 @@ import {
   isValidCompanyLogoFile,
   isValidCustomerPhotoFile,
   isValidHexColor,
+  isValidPdfImageFile,
   isValidReminderAttachmentFile,
   MAX_COMPANY_LOGO_SIZE_BYTES,
   MAX_REMINDER_ATTACHMENT_SIZE_BYTES,
   MAX_UPLOAD_SIZE_BYTES,
+  validateSafeSvgText,
 } from "../src/lib/file-validation.ts";
 
 test("customer photo validation accepts JPG/PNG/WEBP <= 500 KB and rejects PDF or oversized", () => {
@@ -66,19 +68,27 @@ test("reminder attachment validation accepts PDF and images <= 10 MB and rejects
   );
 });
 
-test("company logo validation accepts PNG <= 2 MB and rejects non-PNG or oversized", () => {
+test("company logo & PDF image validation accepts PNG/JPG/JPEG/SVG <= 2 MB and rejects invalid", () => {
   assert.equal(MAX_COMPANY_LOGO_SIZE_BYTES, 2 * 1024 * 1024);
   assert.equal(
     isValidCompanyLogoFile({ name: "logo.png", type: "image/png", size: 1024 }),
     null
   );
   assert.equal(
-    isValidCompanyLogoFile({ name: "logo.PNG", type: "image/png", size: MAX_COMPANY_LOGO_SIZE_BYTES }),
+    isValidCompanyLogoFile({ name: "logo.jpg", type: "image/jpeg", size: 1024 }),
     null
   );
   assert.equal(
-    isValidCompanyLogoFile({ name: "logo.jpg", type: "image/jpeg", size: 1024 }),
-    "invalid_type"
+    isValidCompanyLogoFile({ name: "logo.jpeg", type: "image/jpeg", size: 1024 }),
+    null
+  );
+  assert.equal(
+    isValidCompanyLogoFile({ name: "logo.svg", type: "image/svg+xml", size: 1024 }),
+    null
+  );
+  assert.equal(
+    isValidPdfImageFile({ name: "seal.PNG", type: "image/png", size: MAX_COMPANY_LOGO_SIZE_BYTES }),
+    null
   );
   assert.equal(
     isValidCompanyLogoFile({ name: "logo.webp", type: "image/webp", size: 1024 }),
@@ -92,6 +102,26 @@ test("company logo validation accepts PNG <= 2 MB and rejects non-PNG or oversiz
     isValidCompanyLogoFile({ name: "empty.png", type: "image/png", size: 0 }),
     "invalid_type"
   );
+});
+
+test("validateSafeSvgText accepts clean SVGs and rejects active scripts or handlers", () => {
+  assert.equal(
+    validateSafeSvgText('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>'),
+    true
+  );
+  assert.equal(
+    validateSafeSvgText('<svg><script>alert(1)</script></svg>'),
+    false
+  );
+  assert.equal(
+    validateSafeSvgText('<svg onload="alert(1)"></svg>'),
+    false
+  );
+  assert.equal(
+    validateSafeSvgText('<svg><a href="javascript:alert(1)"></a></svg>'),
+    false
+  );
+  assert.equal(validateSafeSvgText("<div>not svg</div>"), false);
 });
 
 test("hex color validation accepts #RRGGBB and rejects invalid values", () => {

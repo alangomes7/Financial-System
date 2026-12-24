@@ -12,12 +12,19 @@ import React, {
 import { useRouter } from "next/navigation";
 import { authApi, companyApi, settingsApi } from "./api";
 import {
+  ApiError,
   authTokenToStoredSession,
   getStoredSession,
+  hydrateStoredSession,
   saveStoredSession,
   setUnauthorizedListener,
   type StoredSession,
 } from "./api-client";
+import {
+  EVENT_DESKTOP_LOGOUT_REQUESTED,
+  isTauriRuntime,
+  listenDesktopEvent,
+} from "./desktop-runtime";
 import type {
   AuthTokenResponse,
   CompanyResponse,
@@ -75,11 +82,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [replaceLogoUrl]);
 
   const logout = useCallback(() => {
+    const existing = getStoredSession();
     saveStoredSession(null);
     setSession(null);
     clearCompanyState();
+    if (existing) {
+      const revokeFn =
+        existing.accountType === "SYSTEM_ADMIN"
+          ? authApi.logoutAdmin
+          : authApi.logoutCompany;
+      void revokeFn(existing.refreshToken, existing.accessToken).catch(() => {
+        // local credentials are cleared regardless of network/backend state
+      });
+    }
     router.replace("/login");
   }, [clearCompanyState, router]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+
+    void listenDesktopEvent(EVENT_DESKTOP_LOGOUT_REQUESTED, () => {
+      if (!cancelled) {
+        logout();
+      }
+    }).then((fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, [logout]);
 
   useEffect(() => {
     setUnauthorizedListener(() => {
@@ -131,11 +173,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
 
     async function bootstrap() {
-      const stored = getStoredSession();
+      const stored = await hydrateStoredSession();
+      if (!active) return;
       if (!stored) {
-        if (active) {
-          setIsLoading(false);
-        }
+        setIsLoading(false);
         return;
       }
 
@@ -155,11 +196,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (verified.accountType === "COMPANY_ACCOUNT") {
           await loadCompanyProfile();
         }
-      } catch {
+      } catch (err) {
         if (!active) return;
-        saveStoredSession(null);
-        setSession(null);
-        clearCompanyState();
+        if (err instanceof ApiError && err.status === 0) {
+          // Transient backend unavailability: preserve stored credentials so session isn't destroyed
+          setSession(stored);
+        } else {
+          saveStoredSession(null);
+          setSession(null);
+          clearCompanyState();
+        }
       } finally {
         if (active) {
           setIsLoading(false);

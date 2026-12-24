@@ -1,10 +1,15 @@
 package br.com.financial.reservation.service;
 
+import br.com.financial.reservation.entity.ReservationFinancialStatus;
 import br.com.financial.reservation.entity.ReservationStatus;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import org.springframework.stereotype.Service;
 
+/**
+ * Calculates derived payment progress for a reservation. Never drives {@link ReservationStatus},
+ * which is updated exclusively through manual lifecycle transitions.
+ */
 @Service
 public class ReservationCalculationService {
 
@@ -17,7 +22,7 @@ public class ReservationCalculationService {
       BigDecimal outstandingBalance,
       BigDecimal completionPercentage,
       int confirmedPaymentsCount,
-      ReservationStatus derivedStatus) {}
+      ReservationFinancialStatus financialStatus) {}
 
   public ReservationFinancialSummary calculate(
       ReservationStatus currentStatus,
@@ -40,21 +45,19 @@ public class ReservationCalculationService {
               .min(HUNDRED);
     }
 
-    ReservationStatus derivedStatus;
+    ReservationFinancialStatus financialStatus;
     if (currentStatus == ReservationStatus.CANCELLED) {
-      derivedStatus = ReservationStatus.CANCELLED;
-    } else if (currentStatus == ReservationStatus.DELIVERED) {
-      derivedStatus = ReservationStatus.DELIVERED;
+      financialStatus = ReservationFinancialStatus.CANCELLED;
+    } else if (total.compareTo(ZERO) > 0 && outstanding.compareTo(ZERO) == 0) {
+      financialStatus = ReservationFinancialStatus.PAID;
     } else if (paid.compareTo(ZERO) <= 0) {
-      derivedStatus = ReservationStatus.PENDING;
-    } else if (outstanding.compareTo(ZERO) == 0) {
-      derivedStatus = ReservationStatus.FULLY_PAID;
+      financialStatus = ReservationFinancialStatus.UNPAID;
     } else {
-      derivedStatus = ReservationStatus.PARTIALLY_PAID;
+      financialStatus = ReservationFinancialStatus.PARTIALLY_PAID;
     }
 
     return new ReservationFinancialSummary(
-        total, paid, outstanding, percentage, confirmedPaymentsCount, derivedStatus);
+        total, paid, outstanding, percentage, confirmedPaymentsCount, financialStatus);
   }
 
   private static BigDecimal normalizeMoney(BigDecimal value) {

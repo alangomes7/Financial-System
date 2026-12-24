@@ -7,7 +7,10 @@ import br.com.financial.company.repository.CompanyRepository;
 import br.com.financial.customer.entity.Customer;
 import br.com.financial.customer.repository.CustomerRepository;
 import br.com.financial.installment.service.InstallmentCalculationService;
+import br.com.financial.installment.service.InstallmentCalculationService.CustomInstallmentSpec;
 import br.com.financial.installment.service.InstallmentCalculationService.GeneratedInstallment;
+import br.com.financial.installment.service.InstallmentCalculationService.ScheduleCalculationSummary;
+import br.com.financial.inventory.repository.StockMovementRepository;
 import br.com.financial.inventory.service.InventoryService;
 import br.com.financial.payment.dto.PaymentActionRequest;
 import br.com.financial.payment.entity.PaymentMethod;
@@ -21,28 +24,40 @@ import br.com.financial.reservation.dto.AddReservationInstallmentRequest;
 import br.com.financial.reservation.dto.CreateReservationItemRequest;
 import br.com.financial.reservation.dto.CreateReservationPaymentRequest;
 import br.com.financial.reservation.dto.CreateReservationRequest;
+import br.com.financial.reservation.dto.ReservationInstallmentInputRequest;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
 import br.com.financial.reservation.dto.ReservationSummaryResponse;
+import br.com.financial.reservation.dto.UpdateReservationInstallmentScheduleRequest;
 import br.com.financial.reservation.dto.UpdateReservationPaymentRequest;
+import br.com.financial.reservation.dto.UpdateReservationNameRequest;
 import br.com.financial.reservation.dto.UpdateReservationRequest;
+import br.com.financial.reservation.dto.UpdateReservationStatusRequest;
+import br.com.financial.reservation.entity.InstallmentConfigurationMode;
 import br.com.financial.reservation.entity.Reservation;
 import br.com.financial.reservation.entity.ReservationInstallment;
 import br.com.financial.reservation.entity.ReservationItem;
+import br.com.financial.reservation.entity.ReservationOrigin;
 import br.com.financial.reservation.entity.ReservationPayment;
 import br.com.financial.reservation.entity.ReservationStatus;
+import br.com.financial.reservation.entity.ReservationStatusHistory;
 import br.com.financial.reservation.mapper.ReservationMapper;
 import br.com.financial.reservation.repository.ReservationInstallmentRepository;
 import br.com.financial.reservation.repository.ReservationItemRepository;
 import br.com.financial.reservation.repository.ReservationPaymentRepository;
 import br.com.financial.reservation.repository.ReservationRepository;
+import br.com.financial.reservation.repository.ReservationStatusHistoryRepository;
 import br.com.financial.reservation.service.ReservationCalculationService.ReservationFinancialSummary;
+import br.com.financial.security.AuthenticatedPrincipal;
+import br.com.financial.security.PasswordConfirmationService;
 import br.com.financial.security.TenantAccessGuard;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,6 +67,8 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -61,20 +78,27 @@ import org.springframework.util.StringUtils;
 public class ReservationService {
 
   private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
+  private static final List<ReservationStatus> RESERVATION_STAGE_STATUSES =
+      List.of(ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
+  private static final List<ReservationStatus> SALLE_STAGE_STATUSES =
+      List.of(ReservationStatus.SALLE);
 
   private final ReservationRepository reservationRepository;
   private final ReservationItemRepository reservationItemRepository;
   private final ReservationInstallmentRepository reservationInstallmentRepository;
   private final ReservationPaymentRepository reservationPaymentRepository;
+  private final ReservationStatusHistoryRepository reservationStatusHistoryRepository;
   private final CompanyRepository companyRepository;
   private final CustomerRepository customerRepository;
   private final ProductRepository productRepository;
   private final InventoryService inventoryService;
+  private final StockMovementRepository stockMovementRepository;
   private final InstallmentCalculationService installmentCalculationService;
   private final ReservationCalculationService calculationService;
   private final ReservationMapper reservationMapper;
   private final PaymentReconciliationService paymentReconciliationService;
   private final TenantAccessGuard tenantAccessGuard;
+  private final PasswordConfirmationService passwordConfirmationService;
   private final Clock clock;
 
   @Transactional
@@ -91,7 +115,9 @@ public class ReservationService {
             .orElseThrow(() -> new ResourceNotFoundException("Customer not found"));
 
     Set<UUID> requestedProductIds =
-        request.items().stream().map(CreateReservationItemRequest::productId).collect(Collectors.toSet());
+        request.items().stream()
+            .map(CreateReservationItemRequest::productId)
+            .collect(Collectors.toSet());
     List<Product> products =
         productRepository.findAllByIdInAndCompanyIdAndDeletedAtIsNull(
             requestedProductIds, companyId);
@@ -103,13 +129,40 @@ public class ReservationService {
     }
 
     BigDecimal agreedTotal = request.totalAmount().setScale(2, RoundingMode.HALF_UP);
-    if (agreedTotal.compareTo(ZERO) <= 0) {
-      throw new BadRequestException("Agreed total amount must be greater than zero");
+    if (agreedTotal.compareTo(ZERO) < 0) {
+      throw new BadRequestException("Agreed total amount cannot be negative");
+    }
+
+    BigDecimal discountAmount =
+        request.discountAmount() == null
+            ? ZERO
+            : request.discountAmount().setScale(2, RoundingMode.HALF_UP);
+    if (discountAmount.compareTo(ZERO) < 0) {
+      throw new BadRequestException("Discount amount cannot be negative");
     }
 
     if (request.installmentCount() != null && request.installmentCount() < 1) {
       throw new BadRequestException("Installment count must be at least 1");
     }
+
+    InstallmentConfigurationMode requestedMode =
+        request.installmentConfigurationMode() != null
+            ? request.installmentConfigurationMode()
+            : (request.installments() != null && !request.installments().isEmpty()
+                ? InstallmentConfigurationMode.CUSTOM
+                : InstallmentConfigurationMode.EQUAL);
+
+    List<GeneratedInstallment> prevalidatedInstallments =
+        resolveInitialInstallments(agreedTotal, requestedMode, request);
+
+    ReservationStatus initialStatus =
+        request.initialStatus() != null ? request.initialStatus() : ReservationStatus.PENDING;
+    if (initialStatus != ReservationStatus.PENDING && initialStatus != ReservationStatus.SALLE) {
+      throw new BadRequestException("Initial status must be PENDING or SALLE");
+    }
+    boolean directSalle = initialStatus == ReservationStatus.SALLE;
+    Instant effectiveDate =
+        request.reservationDate() != null ? request.reservationDate() : Instant.now(clock);
 
     int nextReservationNumber =
         reservationRepository.findMaxReservationNumberByCompanyId(companyId) + 1;
@@ -118,12 +171,19 @@ public class ReservationService {
     reservation.setCompanyId(companyId);
     reservation.setReservationNumber(nextReservationNumber);
     reservation.setCustomerId(customer.getId());
-    reservation.setReservationDate(
-        request.reservationDate() != null ? request.reservationDate() : Instant.now(clock));
+    reservation.setReservationDate(effectiveDate);
     reservation.setExpectedDeliveryDate(request.expectedDeliveryDate());
     reservation.setTotalAmount(agreedTotal);
+    reservation.setDiscountAmount(discountAmount);
+    reservation.setPaymentDay(request.paymentDay());
+    reservation.setInstallmentConfigurationMode(requestedMode);
     reservation.setNotes(trimToNull(request.notes()));
-    reservation.setStatus(ReservationStatus.PENDING);
+    reservation.setOrigin(directSalle ? ReservationOrigin.SALLE : ReservationOrigin.RESERVATION);
+    reservation.setStatus(initialStatus);
+    if (directSalle) {
+      reservation.setSalleAt(effectiveDate);
+    }
+    reservation.setStockAllocated(true);
     reservation = reservationRepository.saveAndFlush(reservation);
 
     List<ReservationItem> items = new ArrayList<>(request.items().size());
@@ -135,26 +195,36 @@ public class ReservationService {
       item.setProductId(product.getId());
       item.setProductName(product.getName());
       item.setQuantity(itemReq.quantity());
-      item.setUnitPrice(product.getPrice().setScale(2, RoundingMode.HALF_UP));
+      BigDecimal effectivePrice =
+          itemReq.unitPrice() != null
+              ? itemReq.unitPrice().setScale(2, RoundingMode.HALF_UP)
+              : product.getPrice().setScale(2, RoundingMode.HALF_UP);
+      item.setUnitPrice(effectivePrice);
       items.add(item);
     }
     items = reservationItemRepository.saveAll(items);
 
+    reservation.setSaleName(
+        buildDefaultSaleName(
+            customer.getName(),
+            items.stream().map(ReservationItem::getProductName).toList(),
+            reservation.getReservationDate()));
+    reservation = reservationRepository.save(reservation);
+
     List<ReservationInstallment> installments = List.of();
-    if (request.installmentCount() != null && request.installmentCount() >= 1) {
-      LocalDate anchorDate =
-          request.firstDueDate() != null ? request.firstDueDate() : LocalDate.now(clock);
-      List<GeneratedInstallment> generated =
-          installmentCalculationService.generateSchedule(
-              agreedTotal, request.installmentCount(), anchorDate, null, request.paymentDay());
-      List<ReservationInstallment> installmentEntities = new ArrayList<>(generated.size());
-      for (GeneratedInstallment gen : generated) {
+    if (!prevalidatedInstallments.isEmpty()) {
+      List<ReservationInstallment> installmentEntities =
+          new ArrayList<>(prevalidatedInstallments.size());
+      for (GeneratedInstallment gen : prevalidatedInstallments) {
         ReservationInstallment ri = new ReservationInstallment();
         ri.setCompanyId(companyId);
         ri.setReservationId(reservation.getId());
         ri.setInstallmentNumber(gen.installmentNumber());
         ri.setAmount(gen.amount());
-        ri.setDueDate(request.firstDueDate() != null ? gen.dueDate() : null);
+        ri.setOriginalAmount(gen.amount());
+        ri.setDueDate(gen.dueDate());
+        ri.setManualAmount(gen.manualAmount());
+        ri.setDescription(gen.description());
         installmentEntities.add(ri);
       }
       installments = reservationInstallmentRepository.saveAll(installmentEntities);
@@ -163,31 +233,72 @@ public class ReservationService {
     inventoryService.allocateStockForReservation(
         companyId, reservation.getId(), aggregateQuantities(items));
 
+    ReservationStatusHistory history =
+        recordStatusChange(
+            companyId,
+            reservation.getId(),
+            null,
+            initialStatus,
+            resolveCurrentActorEmail(),
+            directSalle ? "Direct Salle created" : "Reservation created");
+
     ReservationFinancialSummary summary =
         calculationService.calculate(reservation.getStatus(), reservation.getTotalAmount(), ZERO, 0);
     return reservationMapper.toResponse(
-        reservation, customer, items, installments, Map.of(), List.of(), summary);
+        reservation, customer, items, installments, Map.of(), List.of(), summary, List.of(history));
   }
 
   @Transactional(readOnly = true)
   public List<ReservationResponse> listReservations(UUID customerId, ReservationStatus status) {
+    return listReservations(customerId, status, null);
+  }
+
+  @Transactional(readOnly = true)
+  public List<ReservationResponse> listReservations(
+      UUID customerId, ReservationStatus status, String view) {
     UUID companyId = tenantAccessGuard.requireTenantId();
 
     List<Reservation> reservations;
-    if (customerId != null && status != null) {
-      reservations =
-          reservationRepository
-              .findAllByCompanyIdAndCustomerIdAndStatusOrderByReservationDateDescCreatedAtDesc(
-                  companyId, customerId, status);
+    if (status != null) {
+      if (customerId != null) {
+        reservations =
+            reservationRepository
+                .findAllByCompanyIdAndCustomerIdAndStatusOrderByReservationDateDescCreatedAtDesc(
+                    companyId, customerId, status);
+      } else {
+        reservations =
+            reservationRepository.findAllByCompanyIdAndStatusOrderByReservationDateDescCreatedAtDesc(
+                companyId, status);
+      }
+    } else if ("salles".equalsIgnoreCase(view)) {
+      if (customerId != null) {
+        reservations =
+            reservationRepository
+                .findAllByCompanyIdAndCustomerIdAndStatusInOrderByReservationDateDescCreatedAtDesc(
+                    companyId, customerId, SALLE_STAGE_STATUSES);
+      } else {
+        reservations =
+            reservationRepository
+                .findAllByCompanyIdAndStatusInOrderByReservationDateDescCreatedAtDesc(
+                    companyId, SALLE_STAGE_STATUSES);
+      }
+    } else if ("reservations".equalsIgnoreCase(view)) {
+      if (customerId != null) {
+        reservations =
+            reservationRepository
+                .findAllByCompanyIdAndCustomerIdAndStatusInOrderByReservationDateDescCreatedAtDesc(
+                    companyId, customerId, RESERVATION_STAGE_STATUSES);
+      } else {
+        reservations =
+            reservationRepository
+                .findAllByCompanyIdAndStatusInOrderByReservationDateDescCreatedAtDesc(
+                    companyId, RESERVATION_STAGE_STATUSES);
+      }
     } else if (customerId != null) {
       reservations =
           reservationRepository
               .findAllByCompanyIdAndCustomerIdOrderByReservationDateDescCreatedAtDesc(
                   companyId, customerId);
-    } else if (status != null) {
-      reservations =
-          reservationRepository.findAllByCompanyIdAndStatusOrderByReservationDateDescCreatedAtDesc(
-              companyId, status);
     } else {
       reservations =
           reservationRepository.findAllByCompanyIdOrderByReservationDateDescCreatedAtDesc(companyId);
@@ -267,13 +378,12 @@ public class ReservationService {
 
   @Transactional(readOnly = true)
   public ReservationSummaryResponse getSummary() {
-    List<ReservationResponse> all = listReservations(null, null);
+    List<ReservationResponse> all = listReservations(null, null, null);
     long totalCount = all.size();
     long activeCount = 0;
     long pendingCount = 0;
-    long partiallyPaidCount = 0;
-    long fullyPaidCount = 0;
-    long deliveredCount = 0;
+    long confirmedCount = 0;
+    long salleCount = 0;
     long cancelledCount = 0;
     BigDecimal totalAgreed = ZERO;
     BigDecimal totalReceived = ZERO;
@@ -282,9 +392,8 @@ public class ReservationService {
     for (ReservationResponse r : all) {
       switch (r.status()) {
         case PENDING -> pendingCount++;
-        case PARTIALLY_PAID -> partiallyPaidCount++;
-        case FULLY_PAID -> fullyPaidCount++;
-        case DELIVERED -> deliveredCount++;
+        case CONFIRMED -> confirmedCount++;
+        case SALLE -> salleCount++;
         case CANCELLED -> cancelledCount++;
       }
       if (r.status() != ReservationStatus.CANCELLED) {
@@ -299,9 +408,8 @@ public class ReservationService {
         totalCount,
         activeCount,
         pendingCount,
-        partiallyPaidCount,
-        fullyPaidCount,
-        deliveredCount,
+        confirmedCount,
+        salleCount,
         cancelledCount,
         totalAgreed.setScale(2, RoundingMode.HALF_UP),
         totalReceived.setScale(2, RoundingMode.HALF_UP),
@@ -317,10 +425,8 @@ public class ReservationService {
             .findByIdAndCompanyIdForUpdate(reservationId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
-    if (reservation.getStatus() == ReservationStatus.CANCELLED
-        || reservation.getStatus() == ReservationStatus.DELIVERED) {
-      throw new ConflictException(
-          "Delivered or cancelled reservations cannot be edited");
+    if (reservation.getStatus().isTerminal()) {
+      throw new ConflictException("Cancelled reservations cannot be edited");
     }
 
     BigDecimal confirmedPaid =
@@ -336,18 +442,164 @@ public class ReservationService {
                 + confirmedPaid
                 + ")");
       }
+      if (nextTotal.compareTo(reservation.getTotalAmount().setScale(2, RoundingMode.HALF_UP))
+          != 0) {
+        recalculateExistingInstallmentsOnTotalChange(companyId, reservation, nextTotal);
+      }
       reservation.setTotalAmount(nextTotal);
     }
 
     reservation.setExpectedDeliveryDate(request.expectedDeliveryDate());
     reservation.setNotes(trimToNull(request.notes()));
-
-    int confirmedCount = countConfirmedPayments(companyId, reservationId);
-    ReservationFinancialSummary summary =
-        calculationService.calculate(
-            reservation.getStatus(), reservation.getTotalAmount(), confirmedPaid, confirmedCount);
-    reservation.setStatus(summary.derivedStatus());
+    if (!reservation.isCustomName()) {
+      Customer customer =
+          customerRepository
+              .findByIdAndCompanyIdAndDeletedAtIsNull(reservation.getCustomerId(), companyId)
+              .orElse(null);
+      List<ReservationItem> currentItems =
+          reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
+              companyId, reservationId);
+      reservation.setSaleName(
+          buildDefaultSaleName(
+              customer != null ? customer.getName() : "",
+              currentItems.stream().map(ReservationItem::getProductName).toList(),
+              reservation.getReservationDate()));
+    }
     reservation = reservationRepository.save(reservation);
+
+    return loadEnrichedResponse(companyId, reservation);
+  }
+
+  @Transactional
+  public ReservationResponse updateReservationName(
+      UUID reservationId, UpdateReservationNameRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    Reservation reservation =
+        reservationRepository
+            .findByIdAndCompanyIdForUpdate(reservationId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+
+    if (request.customName()) {
+      String trimmed = trimToNull(request.saleName());
+      if (trimmed == null) {
+        throw new BadRequestException("Sale name cannot be blank");
+      }
+      reservation.setCustomName(true);
+      reservation.setSaleName(trimmed.length() > 180 ? trimmed.substring(0, 180) : trimmed);
+    } else {
+      Customer customer =
+          customerRepository
+              .findByIdAndCompanyIdAndDeletedAtIsNull(reservation.getCustomerId(), companyId)
+              .orElse(null);
+      List<ReservationItem> currentItems =
+          reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
+              companyId, reservationId);
+      reservation.setCustomName(false);
+      reservation.setSaleName(
+          buildDefaultSaleName(
+              customer != null ? customer.getName() : "",
+              currentItems.stream().map(ReservationItem::getProductName).toList(),
+              reservation.getReservationDate()));
+    }
+
+    reservation = reservationRepository.save(reservation);
+    return loadEnrichedResponse(companyId, reservation);
+  }
+
+  public static String buildDefaultSaleName(
+      String customerName, List<String> productNames, Instant saleDate) {
+    String customer = customerName != null && !customerName.isBlank() ? customerName.trim() : "Cliente";
+    List<String> distinctProducts =
+        productNames == null
+            ? List.of()
+            : productNames.stream()
+                .filter(s -> s != null)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
+    String productsPart = distinctProducts.isEmpty() ? "Produto" : String.join(", ", distinctProducts);
+    Instant effectiveDate = saleDate != null ? saleDate : Instant.now();
+    String datePart =
+        DateTimeFormatter.ofPattern("dd-MM-yyyy")
+            .withZone(ZoneId.of("America/Sao_Paulo"))
+            .format(effectiveDate);
+
+    String full = customer + " - " + productsPart + " - " + datePart;
+    if (full.length() <= 180) {
+      return full;
+    }
+    int maxProductsLen = Math.max(10, 180 - customer.length() - datePart.length() - 9);
+    String truncatedProducts =
+        productsPart.length() > maxProductsLen
+            ? productsPart.substring(0, maxProductsLen - 3) + "..."
+            : productsPart;
+    String result = customer + " - " + truncatedProducts + " - " + datePart;
+    return result.length() > 180 ? result.substring(0, 180) : result;
+  }
+
+  @Transactional
+  public ReservationResponse updateStatus(
+      UUID reservationId, UpdateReservationStatusRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    Reservation reservation =
+        reservationRepository
+            .findByIdAndCompanyIdForUpdate(reservationId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+
+    ReservationStatus fromStatus = reservation.getStatus();
+    ReservationStatus targetStatus = request.status();
+
+    if (fromStatus == targetStatus) {
+      throw new ConflictException("Reservation is already in status " + targetStatus);
+    }
+    if (!fromStatus.canTransitionTo(targetStatus)) {
+      throw new ConflictException(
+          "Cannot transition reservation from " + fromStatus + " to " + targetStatus);
+    }
+
+    String actorEmail = resolveCurrentActorEmail();
+    Instant now = Instant.now(clock);
+    String reason = trimToNull(request.reason());
+
+    if (targetStatus == ReservationStatus.CANCELLED) {
+      if (StringUtils.hasText(request.password())) {
+        AuthenticatedPrincipal actor =
+            passwordConfirmationService.verifyCurrentUserPassword(request.password());
+        actorEmail = actor.email();
+      }
+      if (reservationPaymentRepository.existsByCompanyIdAndReservationIdAndStatus(
+          companyId, reservationId, PaymentStatus.CONFIRMED)) {
+        throw new ConflictException(
+            "Cannot cancel a reservation with confirmed payments; cancel or refund payments first");
+      }
+      if (reservation.isStockAllocated()) {
+        List<ReservationItem> items =
+            reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
+                companyId, reservationId);
+        inventoryService.releaseStockForReservation(
+            companyId, reservationId, aggregateQuantities(items));
+        reservation.setStockAllocated(false);
+      }
+      reservation.setCancelledAt(now);
+    } else if (targetStatus == ReservationStatus.CONFIRMED) {
+      reservation.setConfirmedAt(now);
+    } else if (targetStatus == ReservationStatus.SALLE) {
+      if (!reservation.isStockAllocated()) {
+        List<ReservationItem> items =
+            reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
+                companyId, reservationId);
+        inventoryService.allocateStockForReservation(
+            companyId, reservationId, aggregateQuantities(items));
+        reservation.setStockAllocated(true);
+      }
+      reservation.setSalleAt(now);
+    }
+
+    reservation.setStatus(targetStatus);
+    reservation = reservationRepository.save(reservation);
+
+    recordStatusChange(companyId, reservationId, fromStatus, targetStatus, actorEmail, reason);
 
     return loadEnrichedResponse(companyId, reservation);
   }
@@ -361,10 +613,9 @@ public class ReservationService {
             .findByIdAndCompanyIdForUpdate(reservationId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
-    if (reservation.getStatus() == ReservationStatus.CANCELLED
-        || reservation.getStatus() == ReservationStatus.DELIVERED) {
+    if (reservation.getStatus().isTerminal()) {
       throw new ConflictException(
-          "Cannot add installments to a delivered or cancelled reservation");
+          "Cannot add installments to a cancelled reservation");
     }
 
     if (request.amount() == null || request.amount().compareTo(ZERO) <= 0) {
@@ -382,22 +633,264 @@ public class ReservationService {
     installment.setReservationId(reservationId);
     installment.setInstallmentNumber(nextNumber);
     installment.setAmount(amount);
+    installment.setOriginalAmount(amount);
     installment.setDueDate(request.dueDate());
+    installment.setDescription(trimDescription(request.description()));
+    installment.setManualAmount(
+        request.manualAmount() != null ? request.manualAmount() : Boolean.TRUE);
     reservationInstallmentRepository.saveAndFlush(installment);
 
     BigDecimal nextTotal = reservation.getTotalAmount().add(amount).setScale(2, RoundingMode.HALF_UP);
     reservation.setTotalAmount(nextTotal);
-
-    BigDecimal confirmedPaid =
-        reservationPaymentRepository
-            .sumConfirmedAmountByCompanyIdAndReservationId(companyId, reservationId)
-            .setScale(2, RoundingMode.HALF_UP);
-    int confirmedCount = countConfirmedPayments(companyId, reservationId);
-    ReservationFinancialSummary summary =
-        calculationService.calculate(
-            reservation.getStatus(), reservation.getTotalAmount(), confirmedPaid, confirmedCount);
-    reservation.setStatus(summary.derivedStatus());
     reservation = reservationRepository.save(reservation);
+
+    return loadEnrichedResponse(companyId, reservation);
+  }
+
+  @Transactional
+  public ReservationResponse updateInstallmentSchedule(
+      UUID reservationId, UpdateReservationInstallmentScheduleRequest request) {
+    UUID companyId = tenantAccessGuard.requireTenantId();
+    Reservation reservation =
+        reservationRepository
+            .findByIdAndCompanyIdForUpdate(reservationId, companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+
+    if (reservation.getStatus().isTerminal()) {
+      throw new ConflictException(
+          "Cannot modify installments of a cancelled reservation");
+    }
+
+    InstallmentConfigurationMode targetMode =
+        request.mode() != null
+            ? request.mode()
+            : (request.installments() != null && !request.installments().isEmpty()
+                ? InstallmentConfigurationMode.CUSTOM
+                : InstallmentConfigurationMode.EQUAL);
+
+    List<ReservationInstallment> existing =
+        reservationInstallmentRepository
+            .findAllByCompanyIdAndReservationIdOrderByInstallmentNumberAsc(
+                companyId, reservationId);
+    Map<UUID, ReservationInstallment> existingById =
+        existing.stream()
+            .collect(Collectors.toMap(ReservationInstallment::getId, Function.identity()));
+    List<UUID> existingIds = existing.stream().map(ReservationInstallment::getId).toList();
+    Map<UUID, BigDecimal> paidByInstallmentId =
+        existingIds.isEmpty()
+            ? Map.of()
+            : reservationPaymentRepository.findConfirmedPaidTotalsByInstallmentMap(
+                companyId, existingIds);
+
+    Set<UUID> installmentsWithAnyPaymentRecord = new java.util.HashSet<>();
+    for (ReservationPayment p :
+        reservationPaymentRepository
+            .findAllByCompanyIdAndReservationIdOrderByPaymentDateDescCreatedAtDesc(
+                companyId, reservationId)) {
+      if (p.getReservationInstallmentId() != null) {
+        installmentsWithAnyPaymentRecord.add(p.getReservationInstallmentId());
+      }
+    }
+
+    BigDecimal agreedTotal = reservation.getTotalAmount().setScale(2, RoundingMode.HALF_UP);
+    List<GeneratedInstallment> resolvedSchedule;
+
+    if (targetMode == InstallmentConfigurationMode.EQUAL) {
+      int count =
+          request.installmentCount() != null
+              ? request.installmentCount()
+              : (request.installments() != null && !request.installments().isEmpty()
+                  ? request.installments().size()
+                  : existing.size());
+      if (count < 1) {
+        throw new BadRequestException("Installment count must be at least 1");
+      }
+      LocalDate anchorDate =
+          request.firstDueDate() != null
+              ? request.firstDueDate()
+              : (!existing.isEmpty() && existing.getFirst().getDueDate() != null
+                  ? existing.getFirst().getDueDate()
+                  : LocalDate.now(clock));
+      boolean applyDates =
+          request.firstDueDate() != null
+              || (!existing.isEmpty() && existing.getFirst().getDueDate() != null);
+      Integer effectivePaymentDay =
+          request.paymentDay() != null ? request.paymentDay() : reservation.getPaymentDay();
+      List<GeneratedInstallment> equalGen =
+          installmentCalculationService.generateSchedule(
+              agreedTotal,
+              count,
+              anchorDate,
+              request.installmentIntervalDays(),
+              effectivePaymentDay);
+      resolvedSchedule = new ArrayList<>(equalGen.size());
+      for (int i = 0; i < equalGen.size(); i++) {
+        GeneratedInstallment g = equalGen.get(i);
+        UUID matchedId = i < existing.size() ? existing.get(i).getId() : null;
+        String desc = null;
+        LocalDate dueDate = applyDates ? g.dueDate() : null;
+        if (request.installments() != null && i < request.installments().size()) {
+          ReservationInstallmentInputRequest in = request.installments().get(i);
+          if (in.id() != null && existingById.containsKey(in.id())) {
+            matchedId = in.id();
+          }
+          if (in.dueDate() != null) {
+            dueDate = in.dueDate();
+          }
+          desc = trimDescription(in.description());
+        } else if (matchedId != null) {
+          desc = existingById.get(matchedId).getDescription();
+        }
+        resolvedSchedule.add(
+            new GeneratedInstallment(g.installmentNumber(), g.amount(), dueDate, false, desc, matchedId));
+      }
+      if (request.paymentDay() != null) {
+        reservation.setPaymentDay(request.paymentDay());
+      }
+    } else {
+      if (request.installments() == null || request.installments().isEmpty()) {
+        throw new BadRequestException("Custom installment schedule requires at least one installment");
+      }
+      java.util.Set<UUID> seenIds = new java.util.HashSet<>();
+      List<CustomInstallmentSpec> specs = new ArrayList<>(request.installments().size());
+      for (int i = 0; i < request.installments().size(); i++) {
+        ReservationInstallmentInputRequest in = request.installments().get(i);
+        if (in.id() != null) {
+          if (!existingById.containsKey(in.id())) {
+            throw new ResourceNotFoundException(
+                "Installment not found in this reservation: " + in.id());
+          }
+          if (!seenIds.add(in.id())) {
+            throw new BadRequestException("Duplicate installment ID in schedule: " + in.id());
+          }
+        }
+        specs.add(
+            new CustomInstallmentSpec(
+                in.id(),
+                in.amount(),
+                Boolean.TRUE.equals(in.manualAmount()),
+                in.dueDate(),
+                in.description()));
+      }
+      ScheduleCalculationSummary calc =
+          installmentCalculationService.generateCustomSchedule(
+              agreedTotal,
+              specs,
+              request.firstDueDate(),
+              request.installmentIntervalDays(),
+              request.paymentDay() != null ? request.paymentDay() : reservation.getPaymentDay());
+      resolvedSchedule = calc.installments();
+      if (request.paymentDay() != null) {
+        reservation.setPaymentDay(request.paymentDay());
+      }
+    }
+
+    // Map unselected existing IDs positionally when possible so existing payments remain linked
+    java.util.Set<UUID> claimedExistingIds = new java.util.HashSet<>();
+    for (GeneratedInstallment g : resolvedSchedule) {
+      if (g.existingId() != null) {
+        claimedExistingIds.add(g.existingId());
+      }
+    }
+    List<ReservationInstallment> unclaimedExisting =
+        existing.stream().filter(e -> !claimedExistingIds.contains(e.getId())).toList();
+    int unclaimedCursor = 0;
+    List<GeneratedInstallment> alignedSchedule = new ArrayList<>(resolvedSchedule.size());
+    for (GeneratedInstallment g : resolvedSchedule) {
+      UUID targetId = g.existingId();
+      if (targetId == null && unclaimedCursor < unclaimedExisting.size()) {
+        targetId = unclaimedExisting.get(unclaimedCursor++).getId();
+        claimedExistingIds.add(targetId);
+      }
+      alignedSchedule.add(
+          new GeneratedInstallment(
+              g.installmentNumber(),
+              g.amount(),
+              g.dueDate(),
+              g.manualAmount(),
+              g.description(),
+              targetId));
+    }
+
+    // Validate payment compatibility:
+    // 1. Any existing installment being removed must not have payment history records
+    for (ReservationInstallment oldInst : existing) {
+      if (!claimedExistingIds.contains(oldInst.getId())
+          && installmentsWithAnyPaymentRecord.contains(oldInst.getId())) {
+        throw new ConflictException(
+            "Cannot remove installment #"
+                + oldInst.getInstallmentNumber()
+                + " because it already has associated payment records");
+      }
+    }
+
+    // 2. Any retained installment with confirmed payments cannot have its scheduled amount set below
+    //    the already paid amount
+    for (GeneratedInstallment g : alignedSchedule) {
+      if (g.existingId() != null) {
+        BigDecimal confirmedPaidForInst =
+            paidByInstallmentId
+                .getOrDefault(g.existingId(), ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+        if (confirmedPaidForInst.compareTo(g.amount()) > 0) {
+          throw new ConflictException(
+              "Installment #"
+                  + g.installmentNumber()
+                  + " scheduled amount ("
+                  + g.amount()
+                  + ") cannot be lower than already confirmed payments ("
+                  + confirmedPaidForInst
+                  + ")");
+        }
+      }
+    }
+
+    // Persist changes safely avoiding unique (reservation_id, installment_number) collisions:
+    // 1. Delete removed installments first
+    List<ReservationInstallment> toDelete =
+        existing.stream().filter(e -> !claimedExistingIds.contains(e.getId())).toList();
+    if (!toDelete.isEmpty()) {
+      reservationInstallmentRepository.deleteAll(toDelete);
+      reservationInstallmentRepository.flush();
+    }
+
+    // 2. Temporarily offset retained installment numbers if reordering could collide
+    List<ReservationInstallment> retainedEntities = new ArrayList<>();
+    int tempOffset = 10000;
+    for (GeneratedInstallment g : alignedSchedule) {
+      if (g.existingId() != null) {
+        ReservationInstallment entity = existingById.get(g.existingId());
+        entity.setInstallmentNumber(tempOffset + g.installmentNumber());
+        retainedEntities.add(entity);
+      }
+    }
+    if (!retainedEntities.isEmpty()) {
+      reservationInstallmentRepository.saveAllAndFlush(retainedEntities);
+    }
+
+    // 3. Apply final numbers, amounts, due dates, manual indicators, and descriptions
+    List<ReservationInstallment> finalEntities = new ArrayList<>(alignedSchedule.size());
+    for (GeneratedInstallment g : alignedSchedule) {
+      ReservationInstallment entity;
+      if (g.existingId() != null) {
+        entity = existingById.get(g.existingId());
+      } else {
+        entity = new ReservationInstallment();
+        entity.setCompanyId(companyId);
+        entity.setReservationId(reservationId);
+      }
+      entity.setInstallmentNumber(g.installmentNumber());
+      entity.setAmount(g.amount());
+      entity.setOriginalAmount(g.amount());
+      entity.setDueDate(g.dueDate());
+      entity.setManualAmount(g.manualAmount());
+      entity.setDescription(g.description());
+      finalEntities.add(entity);
+    }
+    reservationInstallmentRepository.saveAllAndFlush(finalEntities);
+
+    reservation.setInstallmentConfigurationMode(targetMode);
+    reservation = reservationRepository.saveAndFlush(reservation);
 
     return loadEnrichedResponse(companyId, reservation);
   }
@@ -413,9 +906,6 @@ public class ReservationService {
 
     if (reservation.getStatus() == ReservationStatus.CANCELLED) {
       throw new ConflictException("Cannot register payment for a cancelled reservation");
-    }
-    if (reservation.getStatus() == ReservationStatus.DELIVERED) {
-      throw new ConflictException("Cannot register payment for an already delivered reservation");
     }
 
     BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
@@ -462,11 +952,8 @@ public class ReservationService {
             .findByIdAndCompanyIdForUpdate(reservationId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
-    if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+    if (reservation.getStatus().isTerminal()) {
       throw new ConflictException("Cannot edit payment for a cancelled reservation");
-    }
-    if (reservation.getStatus() == ReservationStatus.DELIVERED) {
-      throw new ConflictException("Cannot edit payment for a delivered reservation");
     }
 
     ReservationPayment payment =
@@ -522,11 +1009,9 @@ public class ReservationService {
             .findByIdAndCompanyIdForUpdate(reservationId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
-    if (reservation.getStatus() == ReservationStatus.DELIVERED) {
-      throw new ConflictException("Cannot delete payments for a delivered reservation");
-    }
-    if (reservation.getStatus() == ReservationStatus.CANCELLED) {
-      throw new ConflictException("Cannot delete payments for a cancelled reservation");
+    if (reservation.getStatus().isTerminal()) {
+      throw new ConflictException(
+          "Cannot delete payments for a cancelled reservation");
     }
 
     ReservationPayment payment =
@@ -541,67 +1026,42 @@ public class ReservationService {
   }
 
   @Transactional
-  public ReservationResponse markAsDelivered(UUID reservationId) {
-    UUID companyId = tenantAccessGuard.requireTenantId();
-    Reservation reservation =
-        reservationRepository
-            .findByIdAndCompanyIdForUpdate(reservationId, companyId)
-            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
-
-    if (reservation.getStatus() == ReservationStatus.CANCELLED) {
-      throw new ConflictException("Cannot deliver a cancelled reservation");
-    }
-    if (reservation.getStatus() == ReservationStatus.DELIVERED) {
-      throw new ConflictException("Reservation is already marked as delivered");
-    }
-
-    BigDecimal confirmedPaid =
-        reservationPaymentRepository
-            .sumConfirmedAmountByCompanyIdAndReservationId(companyId, reservationId)
-            .setScale(2, RoundingMode.HALF_UP);
-    if (confirmedPaid.compareTo(reservation.getTotalAmount()) < 0) {
-      throw new ConflictException(
-          "Reservation must be fully paid before marking as delivered");
-    }
-
-    reservation.setStatus(ReservationStatus.DELIVERED);
-    reservation.setDeliveredAt(Instant.now(clock));
-    reservation = reservationRepository.save(reservation);
-
-    return loadEnrichedResponse(companyId, reservation);
+  public ReservationResponse cancelReservation(UUID reservationId) {
+    return updateStatus(
+        reservationId, new UpdateReservationStatusRequest(ReservationStatus.CANCELLED, null, null));
   }
 
   @Transactional
-  public ReservationResponse cancelReservation(UUID reservationId) {
+  public void deleteReservation(UUID reservationId) {
     UUID companyId = tenantAccessGuard.requireTenantId();
     Reservation reservation =
         reservationRepository
             .findByIdAndCompanyIdForUpdate(reservationId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
-    if (reservation.getStatus() == ReservationStatus.CANCELLED) {
-      throw new ConflictException("Reservation is already cancelled");
-    }
-    if (reservation.getStatus() == ReservationStatus.DELIVERED) {
-      throw new ConflictException("Delivered reservations cannot be cancelled");
-    }
-    if (reservationPaymentRepository.existsByCompanyIdAndReservationIdAndStatus(
-        companyId, reservationId, PaymentStatus.CONFIRMED)) {
+    if (reservation.getStatus() != ReservationStatus.CANCELLED) {
       throw new ConflictException(
-          "Cannot cancel a reservation with confirmed payments; cancel or refund payments first");
+          "Only cancelled reservations or sales can be permanently deleted");
     }
 
-    List<ReservationItem> items =
-        reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
-            companyId, reservationId);
-    inventoryService.releaseStockForReservation(
-        companyId, reservationId, aggregateQuantities(items));
+    if (reservation.isStockAllocated()) {
+      List<ReservationItem> items =
+          reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
+              companyId, reservationId);
+      inventoryService.releaseStockForReservation(
+          companyId, reservationId, aggregateQuantities(items));
+      reservation.setStockAllocated(false);
+    }
 
-    reservation.setStatus(ReservationStatus.CANCELLED);
-    reservation.setCancelledAt(Instant.now(clock));
-    reservation = reservationRepository.save(reservation);
+    reservationPaymentRepository.deleteAllByCompanyIdAndReservationId(companyId, reservationId);
+    reservationInstallmentRepository.deleteAllByCompanyIdAndReservationId(companyId, reservationId);
+    reservationItemRepository.deleteAllByCompanyIdAndReservationId(companyId, reservationId);
+    reservationStatusHistoryRepository.deleteAllByCompanyIdAndReservationId(
+        companyId, reservationId);
+    stockMovementRepository.deleteAllByCompanyIdAndReservationId(companyId, reservationId);
 
-    return loadEnrichedResponse(companyId, reservation);
+    reservationRepository.delete(reservation);
+    reservationRepository.flush();
   }
 
   private ReservationPaymentResponse transitionPaymentStatus(
@@ -615,11 +1075,9 @@ public class ReservationService {
             .findByIdAndCompanyIdForUpdate(reservationId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
-    if (reservation.getStatus() == ReservationStatus.DELIVERED) {
-      throw new ConflictException("Cannot modify payments for a delivered reservation");
-    }
-    if (reservation.getStatus() == ReservationStatus.CANCELLED) {
-      throw new ConflictException("Cannot modify payments for a cancelled reservation");
+    if (reservation.getStatus().isTerminal()) {
+      throw new ConflictException(
+          "Cannot modify payments for a cancelled reservation");
     }
 
     ReservationPayment payment =
@@ -728,7 +1186,9 @@ public class ReservationService {
                   instNum,
                   totalInst,
                   pos != null ? pos.paymentNumber() : null,
-                  pos != null ? pos.expectedPayments() : null);
+                  pos != null ? pos.expectedPayments() : null,
+                  res != null ? res.getStatus() : null,
+                  res != null ? res.getOrigin() : null);
             })
         .toList();
   }
@@ -772,7 +1232,9 @@ public class ReservationService {
         installmentNumber,
         totalInstallments,
         pos != null ? pos.paymentNumber() : null,
-        pos != null ? pos.expectedPayments() : null);
+        pos != null ? pos.expectedPayments() : null,
+        reservation.getStatus(),
+        reservation.getOrigin());
   }
 
   private ReservationResponse loadEnrichedResponse(UUID companyId, Reservation reservation) {
@@ -798,6 +1260,10 @@ public class ReservationService {
         reservationPaymentRepository
             .findAllByCompanyIdAndReservationIdOrderByPaymentDateDescCreatedAtDesc(
                 companyId, reservation.getId());
+    List<ReservationStatusHistory> history =
+        reservationStatusHistoryRepository
+            .findAllByCompanyIdAndReservationIdOrderByChangedAtAscIdAsc(
+                companyId, reservation.getId());
     ReservationFinancialSummary summary = summarizePayments(reservation, payments);
     return reservationMapper.toResponse(
         reservation,
@@ -806,7 +1272,8 @@ public class ReservationService {
         installments,
         paidByInstallmentId,
         payments,
-        summary);
+        summary,
+        history);
   }
 
   private ReservationFinancialSummary summarizePayments(
@@ -823,14 +1290,31 @@ public class ReservationService {
         reservation.getStatus(), reservation.getTotalAmount(), confirmedPaid, confirmedCount);
   }
 
-  private int countConfirmedPayments(UUID companyId, UUID reservationId) {
-    return (int)
-        reservationPaymentRepository
-            .findAllByCompanyIdAndReservationIdOrderByPaymentDateDescCreatedAtDesc(
-                companyId, reservationId)
-            .stream()
-            .filter(p -> p.getStatus() == PaymentStatus.CONFIRMED)
-            .count();
+  private ReservationStatusHistory recordStatusChange(
+      UUID companyId,
+      UUID reservationId,
+      ReservationStatus fromStatus,
+      ReservationStatus toStatus,
+      String changedBy,
+      String reason) {
+    ReservationStatusHistory entry = new ReservationStatusHistory();
+    entry.setCompanyId(companyId);
+    entry.setReservationId(reservationId);
+    entry.setFromStatus(fromStatus);
+    entry.setToStatus(toStatus);
+    entry.setChangedBy(changedBy);
+    entry.setReason(reason);
+    entry.setChangedAt(Instant.now(clock));
+    return reservationStatusHistoryRepository.save(entry);
+  }
+
+  private static String resolveCurrentActorEmail() {
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    if (authentication != null
+        && authentication.getPrincipal() instanceof AuthenticatedPrincipal principal) {
+      return principal.email();
+    }
+    return null;
   }
 
   private static Map<UUID, Integer> aggregateQuantities(List<ReservationItem> items) {
@@ -839,6 +1323,181 @@ public class ReservationService {
       quantities.merge(item.getProductId(), item.getQuantity(), Integer::sum);
     }
     return quantities;
+  }
+
+  private List<GeneratedInstallment> resolveInitialInstallments(
+      BigDecimal agreedTotal,
+      InstallmentConfigurationMode mode,
+      CreateReservationRequest request) {
+    if (request.installments() != null && !request.installments().isEmpty()) {
+      if (mode == InstallmentConfigurationMode.EQUAL) {
+        LocalDate anchorDate =
+            request.firstDueDate() != null ? request.firstDueDate() : LocalDate.now(clock);
+        List<GeneratedInstallment> equal =
+            installmentCalculationService.generateSchedule(
+                agreedTotal,
+                request.installments().size(),
+                anchorDate,
+                request.installmentIntervalDays(),
+                request.paymentDay());
+        List<GeneratedInstallment> merged = new ArrayList<>(equal.size());
+        for (int i = 0; i < equal.size(); i++) {
+          GeneratedInstallment g = equal.get(i);
+          ReservationInstallmentInputRequest in = request.installments().get(i);
+          LocalDate dueDate =
+              in.dueDate() != null
+                  ? in.dueDate()
+                  : (request.firstDueDate() != null ? g.dueDate() : null);
+          merged.add(
+              new GeneratedInstallment(
+                  g.installmentNumber(),
+                  g.amount(),
+                  dueDate,
+                  false,
+                  trimDescription(in.description()),
+                  null));
+        }
+        return merged;
+      }
+
+      List<CustomInstallmentSpec> specs =
+          request.installments().stream()
+              .map(
+                  in ->
+                      new CustomInstallmentSpec(
+                          null,
+                          in.amount(),
+                          Boolean.TRUE.equals(in.manualAmount()),
+                          in.dueDate(),
+                          in.description()))
+              .toList();
+      return installmentCalculationService
+          .generateCustomSchedule(
+              agreedTotal,
+              specs,
+              request.firstDueDate(),
+              request.installmentIntervalDays(),
+              request.paymentDay())
+          .installments();
+    }
+
+    if (request.installmentCount() != null && request.installmentCount() >= 1) {
+      LocalDate anchorDate =
+          request.firstDueDate() != null ? request.firstDueDate() : LocalDate.now(clock);
+      List<GeneratedInstallment> generated =
+          installmentCalculationService.generateSchedule(
+              agreedTotal,
+              request.installmentCount(),
+              anchorDate,
+              request.installmentIntervalDays(),
+              request.paymentDay());
+      if (request.firstDueDate() == null) {
+        return generated.stream()
+            .map(
+                g ->
+                    new GeneratedInstallment(
+                        g.installmentNumber(),
+                        g.amount(),
+                        null,
+                        false,
+                        g.description(),
+                        null))
+            .toList();
+      }
+      return generated;
+    }
+
+    return List.of();
+  }
+
+  private void recalculateExistingInstallmentsOnTotalChange(
+      UUID companyId, Reservation reservation, BigDecimal nextTotal) {
+    List<ReservationInstallment> existing =
+        reservationInstallmentRepository
+            .findAllByCompanyIdAndReservationIdOrderByInstallmentNumberAsc(
+                companyId, reservation.getId());
+    if (existing.isEmpty()) {
+      return;
+    }
+
+    List<UUID> existingIds = existing.stream().map(ReservationInstallment::getId).toList();
+    Map<UUID, BigDecimal> paidByInst =
+        reservationPaymentRepository.findConfirmedPaidTotalsByInstallmentMap(
+            companyId, existingIds);
+
+    boolean anyManual = existing.stream().anyMatch(ReservationInstallment::isManualAmount);
+    InstallmentConfigurationMode mode =
+        reservation.getInstallmentConfigurationMode() != null
+            ? reservation.getInstallmentConfigurationMode()
+            : InstallmentConfigurationMode.EQUAL;
+
+    List<GeneratedInstallment> recalculated;
+    if (mode == InstallmentConfigurationMode.EQUAL && !anyManual) {
+      LocalDate anchor =
+          existing.getFirst().getDueDate() != null
+              ? existing.getFirst().getDueDate()
+              : LocalDate.now(clock);
+      List<GeneratedInstallment> equal =
+          installmentCalculationService.generateSchedule(
+              nextTotal, existing.size(), anchor, null, reservation.getPaymentDay());
+      recalculated = new ArrayList<>(equal.size());
+      for (int i = 0; i < equal.size(); i++) {
+        ReservationInstallment cur = existing.get(i);
+        recalculated.add(
+            new GeneratedInstallment(
+                cur.getInstallmentNumber(),
+                equal.get(i).amount(),
+                cur.getDueDate(),
+                false,
+                cur.getDescription(),
+                cur.getId()));
+      }
+    } else {
+      List<CustomInstallmentSpec> specs =
+          existing.stream()
+              .map(
+                  cur ->
+                      new CustomInstallmentSpec(
+                          cur.getId(),
+                          cur.getAmount(),
+                          cur.isManualAmount(),
+                          cur.getDueDate(),
+                          cur.getDescription()))
+              .toList();
+      recalculated =
+          installmentCalculationService
+              .generateCustomSchedule(
+                  nextTotal, specs, null, null, reservation.getPaymentDay())
+              .installments();
+    }
+
+    for (int i = 0; i < existing.size(); i++) {
+      ReservationInstallment cur = existing.get(i);
+      BigDecimal newAmt = recalculated.get(i).amount();
+      BigDecimal paidForInst =
+          paidByInst.getOrDefault(cur.getId(), ZERO).setScale(2, RoundingMode.HALF_UP);
+      if (paidForInst.compareTo(newAmt) > 0) {
+        throw new ConflictException(
+            "Cannot update total amount because installment #"
+                + cur.getInstallmentNumber()
+                + " would be reduced to "
+                + newAmt
+                + ", which is lower than its confirmed payments ("
+                + paidForInst
+                + ")");
+      }
+      cur.setAmount(newAmt);
+      cur.setOriginalAmount(newAmt);
+    }
+    reservationInstallmentRepository.saveAll(existing);
+  }
+
+  private static String trimDescription(String value) {
+    if (!StringUtils.hasText(value)) {
+      return null;
+    }
+    String t = value.trim();
+    return t.length() > 180 ? t.substring(0, 180) : t;
   }
 
   private static String trimToNull(String value) {

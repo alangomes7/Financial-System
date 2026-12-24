@@ -65,8 +65,10 @@ public class SecurityConfig {
                         HttpMethod.POST,
                         "/api/auth/login",
                         "/api/auth/refresh",
+                        "/api/auth/logout",
                         "/api/admin/auth/login",
-                        "/api/admin/auth/refresh")
+                        "/api/admin/auth/refresh",
+                        "/api/admin/auth/logout")
                     .permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/info")
                     .permitAll()
@@ -86,7 +88,6 @@ public class SecurityConfig {
                         "/api/customers/**",
                         "/api/products/**",
                         "/api/inventory/**",
-                        "/api/sales/**",
                         "/api/reservations/**",
                         "/api/installments/**",
                         "/api/payments/**",

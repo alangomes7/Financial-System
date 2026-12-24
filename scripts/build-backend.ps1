@@ -38,6 +38,44 @@ $TargetJar = Join-Path $BackendOutDir "financial-backend.jar"
 Copy-Item -Path $JarFile.FullName -Destination $TargetJar -Force
 Write-Host "Copied backend JAR to $TargetJar"
 
+# Sync optional gitignored admin bootstrap config for desktop testing builds
+$BootstrapOutFile = Join-Path $ResourcesDir "bootstrap.env"
+$BootstrapVars = @{}
+$DotEnvPath = Join-Path $RepoRoot ".env"
+if (Test-Path $DotEnvPath) {
+    foreach ($line in (Get-Content -Path $DotEnvPath)) {
+        $trimmed = $line.Trim().TrimStart([char]0xFEFF)
+        if ($trimmed -and -not $trimmed.StartsWith("#") -and $trimmed.Contains("=")) {
+            $parts = $trimmed.Split("=", 2)
+            $key = $parts[0].Trim()
+            if ($key -in @("APP_ADMIN_BOOTSTRAP_ENABLED", "APP_ADMIN_BOOTSTRAP_NAME", "APP_ADMIN_BOOTSTRAP_EMAIL", "APP_ADMIN_BOOTSTRAP_PASSWORD")) {
+                $BootstrapVars[$key] = $parts[1].Trim()
+            }
+        }
+    }
+}
+foreach ($key in @("APP_ADMIN_BOOTSTRAP_ENABLED", "APP_ADMIN_BOOTSTRAP_NAME", "APP_ADMIN_BOOTSTRAP_EMAIL", "APP_ADMIN_BOOTSTRAP_PASSWORD")) {
+    $envVal = [Environment]::GetEnvironmentVariable($key)
+    if (-not [string]::IsNullOrWhiteSpace($envVal)) {
+        $BootstrapVars[$key] = $envVal.Trim()
+    }
+}
+if ($BootstrapVars["APP_ADMIN_BOOTSTRAP_ENABLED"] -eq "true" -and
+    -not [string]::IsNullOrWhiteSpace($BootstrapVars["APP_ADMIN_BOOTSTRAP_EMAIL"]) -and
+    -not [string]::IsNullOrWhiteSpace($BootstrapVars["APP_ADMIN_BOOTSTRAP_PASSWORD"])) {
+    $lines = @(
+        "APP_ADMIN_BOOTSTRAP_ENABLED=true"
+        "APP_ADMIN_BOOTSTRAP_NAME=$($BootstrapVars['APP_ADMIN_BOOTSTRAP_NAME'])"
+        "APP_ADMIN_BOOTSTRAP_EMAIL=$($BootstrapVars['APP_ADMIN_BOOTSTRAP_EMAIL'])"
+        "APP_ADMIN_BOOTSTRAP_PASSWORD=$($BootstrapVars['APP_ADMIN_BOOTSTRAP_PASSWORD'])"
+    )
+    [System.IO.File]::WriteAllText($BootstrapOutFile, ($lines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Prepared gitignored desktop bootstrap.env for $($BootstrapVars['APP_ADMIN_BOOTSTRAP_EMAIL'])"
+} elseif (Test-Path $BootstrapOutFile) {
+    Remove-Item -Path $BootstrapOutFile -Force
+    Write-Host "Removed stale desktop bootstrap.env"
+}
+
 $JlinkCmd = Get-Command jlink -ErrorAction SilentlyContinue
 if (-not $JlinkCmd -and $env:JAVA_HOME) {
     $Candidate = Join-Path $env:JAVA_HOME "bin\jlink.exe"

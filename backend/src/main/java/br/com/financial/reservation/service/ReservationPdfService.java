@@ -10,7 +10,6 @@ import br.com.financial.installment.entity.InstallmentStatus;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.pdf.PdfBrandingRenderer;
-import br.com.financial.pdf.PdfBrandingRenderer.BrandedFooterPageEvent;
 import br.com.financial.pdf.PdfBrandingService;
 import br.com.financial.pdf.PdfBrandingTheme;
 import br.com.financial.reservation.dto.ReservationInstallmentResponse;
@@ -18,7 +17,7 @@ import br.com.financial.reservation.dto.ReservationItemResponse;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
 import br.com.financial.reservation.entity.ReservationStatus;
-import br.com.financial.sale.service.SaleSummaryPdfService.GeneratedPdf;
+import br.com.financial.pdf.GeneratedPdf;
 import br.com.financial.security.TenantAccessGuard;
 import br.com.financial.settings.entity.CompanySettings;
 import br.com.financial.settings.service.CompanySettingsService;
@@ -96,37 +95,96 @@ public class ReservationPdfService {
             .findByIdAndCompanyId(reservation.customerId(), companyId)
             .orElse(null);
 
+    boolean isSalle = reservation.isSalleRecord();
+    boolean isDirectSalle = reservation.isDirectSalle();
+    String refNum =
+        BrazilianFormatters.formatRefNumber(reservation.reservationNumber(), reservation.id());
+    String reportTitle = isSalle ? "Comprovante de Venda" : "Comprovante de Reserva";
+    String reportSubtitle = (isSalle ? "Venda " : "Reserva ") + refNum;
+
     byte[] bytes =
-        renderPdf(
+        PdfBrandingRenderer.renderBrandedDocument(
             company,
             theme,
+            reportTitle,
+            reportSubtitle,
             generatedAt,
             zoneId,
             document -> {
-              PdfBrandingRenderer.addBrandedCompanyHeader(
-                  document,
-                  company,
-                  theme,
-                  "Comprovante de Reserva",
-                  "Reserva "
-                      + BrazilianFormatters.formatRefNumber(
-                          reservation.reservationNumber(), reservation.id()),
-                  generatedAt,
-                  zoneId);
               addCustomerSection(document, theme, customer, reservation);
-              addReservationOverview(document, theme, reservation, zoneId);
-              addItemsTable(document, theme, reservation.items());
+              addReservationOverview(document, theme, reservation, zoneId, isSalle, isDirectSalle);
+              addItemsTable(document, theme, reservation.items(), isSalle);
               if (reservation.installments() != null && !reservation.installments().isEmpty()) {
-                addInstallmentsTable(document, theme, reservation);
+                addInstallmentsTable(document, theme, reservation, isSalle);
               }
-              addFinancialSummaryBlock(document, theme, reservation);
-              addPaymentsTable(document, theme, reservation, zoneId);
+              addFinancialSummaryBlock(document, theme, reservation, isSalle);
+              addPaymentsTable(document, theme, reservation, zoneId, isSalle);
             });
 
-    String dateSuffix = FILE_DATE_FORMAT.format(generatedAt.atZone(zoneId).toLocalDate());
-    String fileName =
-        "reserva-" + shortRef(reservation.id()).toLowerCase(Locale.ROOT) + "-" + dateSuffix + ".pdf";
+    String fileName = buildSalePdfFilename(reservation, generatedAt, isSalle);
     return new GeneratedPdf(bytes, fileName);
+  }
+
+  private static final ZoneId SAO_PAULO_ZONE = ZoneId.of("America/Sao_Paulo");
+  private static final DateTimeFormatter FILE_TIMESTAMP_FORMAT =
+      DateTimeFormatter.ofPattern("dd-MM-yyyy-HH-mm-ss").withZone(SAO_PAULO_ZONE);
+
+  private static String buildSalePdfFilename(
+      ReservationResponse reservation, Instant generatedAt, boolean isSalle) {
+    String fallback = isSalle ? "venda" : "reserva";
+    if (reservation.saleName() != null && !reservation.saleName().isBlank()) {
+      return sanitizePdfFilename(reservation.saleName(), fallback);
+    }
+    String customer =
+        reservation.customerName() != null && !reservation.customerName().isBlank()
+            ? reservation.customerName().trim()
+            : "Cliente";
+    List<String> distinctProducts =
+        reservation.items() == null
+            ? List.of()
+            : reservation.items().stream()
+                .map(ReservationItemResponse::productName)
+                .filter(s -> s != null)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
+    String productsPart =
+        distinctProducts.isEmpty() ? "Produto" : String.join(", ", distinctProducts);
+    String timestampPart = FILE_TIMESTAMP_FORMAT.format(generatedAt);
+
+    String base = customer + " - " + productsPart + " - " + timestampPart;
+    if (base.length() > 140) {
+      int maxProductsLen = Math.max(10, 140 - customer.length() - timestampPart.length() - 9);
+      String truncatedProducts =
+          productsPart.length() > maxProductsLen
+              ? productsPart.substring(0, maxProductsLen - 3) + "..."
+              : productsPart;
+      base = customer + " - " + truncatedProducts + " - " + timestampPart;
+    }
+    return sanitizePdfFilename(base, fallback);
+  }
+
+  private static String sanitizePdfFilename(String rawName, String fallback) {
+    String cleaned =
+        rawName == null
+            ? ""
+            : rawName
+                .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ")
+                .replaceAll("\\.{2,}", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    while (cleaned.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+      cleaned = cleaned.substring(0, cleaned.length() - 4).trim();
+    }
+    cleaned = cleaned.replaceAll("^\\.+|\\.+$", "").trim();
+    if (cleaned.isEmpty()) {
+      cleaned = fallback;
+    }
+    if (cleaned.length() > 140) {
+      cleaned = cleaned.substring(0, 140).trim();
+    }
+    return cleaned + ".pdf";
   }
 
   private ZoneId resolveCompanyZone(UUID companyId) {
@@ -135,34 +193,6 @@ public class ReservationPdfService {
       return companySettingsService.resolveZoneId(settings);
     } catch (RuntimeException ignored) {
       return ZoneId.of("America/Sao_Paulo");
-    }
-  }
-
-  @FunctionalInterface
-  private interface PdfContentWriter {
-    void write(Document document) throws DocumentException;
-  }
-
-  private byte[] renderPdf(
-      Company company,
-      PdfBrandingTheme theme,
-      Instant generatedAt,
-      ZoneId zoneId,
-      PdfContentWriter writer) {
-    try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-      Document document = new Document(PageSize.A4, 34f, 34f, 32f, 44f);
-      PdfWriter pdfWriter = PdfWriter.getInstance(document, baos);
-      pdfWriter.setPageEvent(
-          new BrandedFooterPageEvent(
-              company.getName(),
-              BrazilianFormatters.formatDateTime(generatedAt, zoneId),
-              theme));
-      document.open();
-      writer.write(document);
-      document.close();
-      return baos.toByteArray();
-    } catch (Exception ex) {
-      throw new IllegalStateException("Failed to generate reservation PDF", ex);
     }
   }
 
@@ -198,11 +228,19 @@ public class ReservationPdfService {
   }
 
   private void addReservationOverview(
-      Document document, PdfBrandingTheme theme, ReservationResponse reservation, ZoneId zoneId)
+      Document document,
+      PdfBrandingTheme theme,
+      ReservationResponse reservation,
+      ZoneId zoneId,
+      boolean isSalle,
+      boolean isDirectSalle)
       throws DocumentException {
-    addSectionTitle(document, theme, "Informações da Reserva");
+    addSectionTitle(
+        document,
+        theme,
+        isSalle ? "Informações da Venda" : "Informações da Reserva");
 
-    PdfPTable grid = new PdfPTable(new float[] {25f, 25f, 25f, 25f});
+    PdfPTable grid = new PdfPTable(new float[] {50f, 50f});
     grid.setWidthPercentage(100);
     grid.setSpacingAfter(8f);
 
@@ -214,40 +252,29 @@ public class ReservationPdfService {
             SLATE_900));
     grid.addCell(
         createKeyValueCell(
-            "Data da Reserva",
+            isSalle ? "Data da Venda" : "Data da Reserva",
             BrazilianFormatters.formatDate(reservation.reservationDate(), zoneId),
             SLATE_900));
-    grid.addCell(
-        createKeyValueCell(
-            "Previsão de Entrega",
-            reservation.expectedDeliveryDate() != null
-                ? BrazilianFormatters.formatDate(reservation.expectedDeliveryDate())
-                : "Não informada",
-            SLATE_900));
-    grid.addCell(
-        createKeyValueCell(
-            "Status da Reserva",
-            formatReservationStatus(reservation.status()),
-            colorForStatus(reservation.status(), theme)));
 
     document.add(grid);
 
-    if (reservation.deliveredAt() != null || reservation.cancelledAt() != null) {
+    boolean showConversionDate = !isDirectSalle && reservation.salleAt() != null;
+    if (reservation.cancelledAt() != null || showConversionDate) {
       PdfPTable timeline = new PdfPTable(1);
       timeline.setWidthPercentage(100);
       timeline.setSpacingAfter(8f);
-      if (reservation.deliveredAt() != null) {
-        timeline.addCell(
-            createKeyValueCell(
-                "Entrega Realizada Em",
-                BrazilianFormatters.formatDateTime(reservation.deliveredAt(), zoneId),
-                EMERALD_700));
-      } else if (reservation.cancelledAt() != null) {
+      if (reservation.cancelledAt() != null) {
         timeline.addCell(
             createKeyValueCell(
                 "Cancelada Em",
                 BrazilianFormatters.formatDateTime(reservation.cancelledAt(), zoneId),
                 ROSE_700));
+      } else if (showConversionDate) {
+        timeline.addCell(
+            createKeyValueCell(
+                "Convertida em Venda Em",
+                BrazilianFormatters.formatDateTime(reservation.salleAt(), zoneId),
+                theme.accentHighlight()));
       }
       document.add(timeline);
     }
@@ -262,9 +289,13 @@ public class ReservationPdfService {
   }
 
   private void addItemsTable(
-      Document document, PdfBrandingTheme theme, List<ReservationItemResponse> items)
+      Document document,
+      PdfBrandingTheme theme,
+      List<ReservationItemResponse> items,
+      boolean isSalle)
       throws DocumentException {
-    addSectionTitle(document, theme, "Aves / Produtos Reservados");
+    addSectionTitle(
+        document, theme, isSalle ? "Aves / Produtos" : "Aves / Produtos Reservados");
 
     PdfPTable table = new PdfPTable(new float[] {60f, 15f, 25f});
     table.setWidthPercentage(100);
@@ -295,9 +326,15 @@ public class ReservationPdfService {
   }
 
   private void addFinancialSummaryBlock(
-      Document document, PdfBrandingTheme theme, ReservationResponse reservation)
+      Document document,
+      PdfBrandingTheme theme,
+      ReservationResponse reservation,
+      boolean isSalle)
       throws DocumentException {
-    addSectionTitle(document, theme, "Resumo Financeiro da Reserva");
+    addSectionTitle(
+        document,
+        theme,
+        isSalle ? "Resumo Financeiro da Venda" : "Resumo Financeiro da Reserva");
 
     PdfPTable summary = new PdfPTable(new float[] {25f, 25f, 25f, 25f});
     summary.setWidthPercentage(100);
@@ -334,10 +371,16 @@ public class ReservationPdfService {
   }
 
   private void addInstallmentsTable(
-      Document document, PdfBrandingTheme theme, ReservationResponse reservation)
+      Document document,
+      PdfBrandingTheme theme,
+      ReservationResponse reservation,
+      boolean isSalle)
       throws DocumentException {
     List<ReservationInstallmentResponse> installments = reservation.installments();
-    addSectionTitle(document, theme, "Parcelas da Reserva (" + installments.size() + ")");
+    addSectionTitle(
+        document,
+        theme,
+        (isSalle ? "Parcelas da Venda (" : "Parcelas da Reserva (") + installments.size() + ")");
 
     PdfPTable table = new PdfPTable(new float[] {27f, 13f, 16f, 14f, 15f, 15f});
     table.setWidthPercentage(100);
@@ -355,12 +398,22 @@ public class ReservationPdfService {
     for (int i = 0; i < installments.size(); i++) {
       ReservationInstallmentResponse inst = installments.get(i);
       boolean shaded = i % 2 == 1;
+      String baseLabel =
+          isSalle
+              ? BrazilianFormatters.formatSaleInstallmentLabelPtBr(
+                  reservation.reservationNumber(),
+                  reservation.id(),
+                  inst.installmentNumber(),
+                  totalInstallments)
+              : BrazilianFormatters.formatReservationInstallmentLabelPtBr(
+                  reservation.reservationNumber(),
+                  reservation.id(),
+                  inst.installmentNumber(),
+                  totalInstallments);
       String label =
-          BrazilianFormatters.formatReservationInstallmentLabelPtBr(
-              reservation.reservationNumber(),
-              reservation.id(),
-              inst.installmentNumber(),
-              totalInstallments);
+          StringUtils.hasText(inst.description())
+              ? baseLabel + " (" + inst.description().trim() + ")"
+              : baseLabel;
       table.addCell(createDataCell(label, Element.ALIGN_LEFT, shaded, FONT_TD_BOLD));
       table.addCell(
           createDataCell(
@@ -391,7 +444,11 @@ public class ReservationPdfService {
   }
 
   private void addPaymentsTable(
-      Document document, PdfBrandingTheme theme, ReservationResponse reservation, ZoneId zoneId)
+      Document document,
+      PdfBrandingTheme theme,
+      ReservationResponse reservation,
+      ZoneId zoneId,
+      boolean isSalle)
       throws DocumentException {
     List<ReservationPaymentResponse> payments = reservation.payments();
     addSectionTitle(document, theme, "Histórico de Pagamentos (" + payments.size() + ")");
@@ -429,11 +486,17 @@ public class ReservationPdfService {
         }
         String paymentLabel =
             p.paymentNumber() != null
-                ? BrazilianFormatters.formatReservationPaymentLabelPtBr(
-                    reservation.reservationNumber(),
-                    reservation.id(),
-                    p.paymentNumber(),
-                    p.expectedPayments())
+                ? (isSalle
+                    ? BrazilianFormatters.formatSalePaymentLabelPtBr(
+                        reservation.reservationNumber(),
+                        reservation.id(),
+                        p.paymentNumber(),
+                        p.expectedPayments())
+                    : BrazilianFormatters.formatReservationPaymentLabelPtBr(
+                        reservation.reservationNumber(),
+                        reservation.id(),
+                        p.paymentNumber(),
+                        p.expectedPayments()))
                 : "—";
         String instLabel =
             p.installmentNumber() != null
@@ -553,9 +616,8 @@ public class ReservationPdfService {
     }
     return switch (status) {
       case PENDING -> "Pendente";
-      case PARTIALLY_PAID -> "Parcialmente Paga";
-      case FULLY_PAID -> "Totalmente Paga";
-      case DELIVERED -> "Entregue";
+      case CONFIRMED -> "Confirmada";
+      case SALLE -> "Venda";
       case CANCELLED -> "Cancelada";
     };
   }
@@ -565,8 +627,8 @@ public class ReservationPdfService {
       return SLATE_900;
     }
     return switch (status) {
-      case FULLY_PAID, DELIVERED -> EMERALD_700;
-      case PARTIALLY_PAID -> theme.accentHighlight();
+      case SALLE -> theme.accentHighlight();
+      case CONFIRMED -> theme.primary();
       case PENDING -> AMBER_700;
       case CANCELLED -> ROSE_700;
     };

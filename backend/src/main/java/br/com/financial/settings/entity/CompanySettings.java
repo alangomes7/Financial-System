@@ -35,6 +35,12 @@ public class CompanySettings {
   @Column(name = "logo_content_type", length = 100)
   private String logoContentType;
 
+  @Column(name = "logo_width_pt")
+  private Float logoWidthPt;
+
+  @Column(name = "logo_height_pt")
+  private Float logoHeightPt;
+
   @Column(name = "brand_primary_color", length = 7)
   private String brandPrimaryColor;
 

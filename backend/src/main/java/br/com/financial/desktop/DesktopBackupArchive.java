@@ -46,12 +46,13 @@ public final class DesktopBackupArchive {
           "companies",
           "customers",
           "products",
-          "sales",
-          "sale_items",
           "reservations",
           "reservation_items",
-          "installments",
-          "payments");
+          "reservation_installments",
+          "reservation_payments",
+          "reservation_status_history",
+          "company_pdf_settings",
+          "company_pdf_assets");
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 

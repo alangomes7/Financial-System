@@ -32,9 +32,14 @@ export type PaymentStatus = "CONFIRMED" | "CANCELLED" | "REFUNDED";
 
 export type ReservationStatus =
   | "PENDING"
+  | "CONFIRMED"
+  | "SALLE"
+  | "CANCELLED";
+
+export type ReservationFinancialStatus =
+  | "UNPAID"
   | "PARTIALLY_PAID"
-  | "FULLY_PAID"
-  | "DELIVERED"
+  | "PAID"
   | "CANCELLED";
 
 export interface FieldValidationError {
@@ -98,8 +103,12 @@ export interface CompanyResponse {
   cpf?: string | null;
   ctfNumber?: string | null;
   name: string;
+  legalName?: string | null;
   email: string;
   phone: string | null;
+  whatsapp?: string | null;
+  website?: string | null;
+  additionalInformation?: string | null;
   address: CompanyAddressDto | null;
   status: CompanyStatus;
   accountEmail: string;
@@ -115,8 +124,12 @@ export interface CreateCompanyRequest {
   cpf?: string | null;
   ctfNumber?: string | null;
   name: string;
+  legalName?: string | null;
   email: string;
   phone?: string | null;
+  whatsapp?: string | null;
+  website?: string | null;
+  additionalInformation?: string | null;
   address?: CompanyAddressDto | null;
   accountEmail: string;
   accountPassword: string;
@@ -128,9 +141,18 @@ export interface UpdateCompanyRequest {
   cpf?: string | null;
   ctfNumber?: string | null;
   name: string;
+  legalName?: string | null;
   email: string;
   phone?: string | null;
+  whatsapp?: string | null;
+  website?: string | null;
+  additionalInformation?: string | null;
   address?: CompanyAddressDto | null;
+}
+
+export interface ResetCompanyCredentialsRequest {
+  accountEmail: string;
+  accountPassword?: string | null;
 }
 
 export type CustomerType = "INDIVIDUAL" | "COMPANY";
@@ -270,6 +292,8 @@ export interface InstallmentResponse {
   status: InstallmentStatus;
   overdue: boolean;
   dueDate: string;
+  manualAmount?: boolean;
+  description?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -352,6 +376,8 @@ export interface CompanySettingsResponse {
   brandPrimaryColor?: string | null;
   brandSecondaryColor?: string | null;
   brandAccentColor?: string | null;
+  logoWidthPt?: number | null;
+  logoHeightPt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -360,6 +386,8 @@ export interface UpdateCompanyBrandingRequest {
   brandPrimaryColor?: string | null;
   brandSecondaryColor?: string | null;
   brandAccentColor?: string | null;
+  logoWidthPt?: number | null;
+  logoHeightPt?: number | null;
 }
 
 export interface UpdateCompanySettingsRequest {
@@ -522,7 +550,7 @@ export interface CustomerFinancialHistoryResponse {
   totalOutstandingBalance: number;
   overdueInstallmentsCount: number;
   overdueAmount: number;
-  sales: SaleResponse[];
+  sales: ReservationResponse[];
   payments: PaymentResponse[];
   totalAvailableCredits?: number;
   totalOutstandingDebits?: number;
@@ -590,6 +618,8 @@ export interface ReservationItemResponse {
   unitPrice: number;
 }
 
+export type InstallmentConfigurationMode = "EQUAL" | "CUSTOM";
+
 export interface ReservationInstallmentResponse {
   id: string;
   reservationId: string;
@@ -601,9 +631,13 @@ export interface ReservationInstallmentResponse {
   outstandingBalance: number;
   status: InstallmentStatus;
   dueDate: string | null;
+  manualAmount?: boolean;
+  description?: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type ReservationOrigin = "RESERVATION" | "SALLE";
 
 export interface ReservationPaymentResponse {
   id: string;
@@ -621,11 +655,29 @@ export interface ReservationPaymentResponse {
   transactionReference: string | null;
   notes: string | null;
   createdAt: string;
+  reservationStatus?: ReservationStatus | null;
+  reservationOrigin?: ReservationOrigin | null;
+}
+
+export interface ReservationStatusHistoryResponse {
+  id: string;
+  fromStatus: ReservationStatus | null;
+  toStatus: ReservationStatus;
+  changedBy: string | null;
+  reason: string | null;
+  changedAt: string;
+}
+
+export interface UpdateReservationStatusRequest {
+  status: ReservationStatus;
+  reason?: string | null;
+  password?: string | null;
 }
 
 export interface ReservationResponse {
   id: string;
   reservationNumber?: number | null;
+  legacySaleNumber?: number | null;
   customerId: string;
   customerName: string;
   customerCpf: string | null;
@@ -633,28 +685,39 @@ export interface ReservationResponse {
   reservationDate: string;
   expectedDeliveryDate: string | null;
   totalAmount: number;
+  discountAmount?: number;
+  paymentDay?: number | null;
   paidAmount: number;
   outstandingBalance: number;
   paymentCompletionPercentage: number;
   confirmedPaymentsCount: number;
   status: ReservationStatus;
+  origin?: ReservationOrigin;
+  financialStatus?: ReservationFinancialStatus;
+  allowedTransitions?: ReservationStatus[];
+  stockAllocated?: boolean;
   notes: string | null;
-  deliveredAt: string | null;
+  confirmedAt?: string | null;
+  salleAt?: string | null;
+  deliveredAt?: string | null;
   cancelledAt: string | null;
   createdAt: string;
   updatedAt: string;
   items: ReservationItemResponse[];
   installments?: ReservationInstallmentResponse[];
   payments: ReservationPaymentResponse[];
+  statusHistory?: ReservationStatusHistoryResponse[];
+  saleName?: string | null;
+  customName?: boolean;
+  installmentConfigurationMode?: InstallmentConfigurationMode;
 }
 
 export interface ReservationSummaryResponse {
   totalReservationsCount: number;
   activeReservationsCount: number;
   pendingCount: number;
-  partiallyPaidCount: number;
-  fullyPaidCount: number;
-  deliveredCount: number;
+  confirmedCount: number;
+  salleCount: number;
   cancelledCount: number;
   totalAgreedAmount: number;
   totalReceivedAmount: number;
@@ -664,6 +727,14 @@ export interface ReservationSummaryResponse {
 export interface CreateReservationItemRequest {
   productId: string;
   quantity: number;
+}
+
+export interface ReservationInstallmentInputRequest {
+  id?: string | null;
+  amount?: number | null;
+  manualAmount?: boolean;
+  dueDate?: string | null;
+  description?: string | null;
 }
 
 export interface CreateReservationRequest {
@@ -676,11 +747,25 @@ export interface CreateReservationRequest {
   installmentCount?: number | null;
   firstDueDate?: string | null;
   paymentDay?: number | null;
+  initialStatus?: "PENDING" | "SALLE";
+  installmentConfigurationMode?: InstallmentConfigurationMode | null;
+  installments?: ReservationInstallmentInputRequest[] | null;
 }
 
 export interface AddReservationInstallmentRequest {
   amount: number;
   dueDate?: string | null;
+  description?: string | null;
+  manualAmount?: boolean;
+}
+
+export interface UpdateReservationInstallmentScheduleRequest {
+  mode: InstallmentConfigurationMode;
+  installmentCount?: number | null;
+  firstDueDate?: string | null;
+  installmentIntervalDays?: number | null;
+  paymentDay?: number | null;
+  installments?: ReservationInstallmentInputRequest[] | null;
 }
 
 export interface UpdateReservationRequest {
@@ -711,4 +796,130 @@ export interface UpdateReservationPaymentRequest {
 
 export interface ReservationPaymentActionRequest {
   notes?: string | null;
+}
+
+export type PdfElementType =
+  | "TEXT"
+  | "LOGO"
+  | "IMAGE"
+  | "RECTANGLE"
+  | "CIRCLE"
+  | "LINE";
+
+export type PdfFontFamily = "HELVETICA" | "TIMES_ROMAN" | "COURIER";
+export type PdfTextAlign = "LEFT" | "CENTER" | "RIGHT" | "JUSTIFY";
+export type PdfVerticalAlign = "TOP" | "MIDDLE" | "BOTTOM";
+export type PdfStrokeStyle = "SOLID" | "DASHED" | "DOTTED";
+export type PdfLineDirection = "HORIZONTAL" | "VERTICAL" | "DIAGONAL";
+export type PdfObjectFit = "CONTAIN" | "COVER" | "FILL";
+export type PdfPageSize = "A4" | "LETTER" | "LEGAL";
+export type PdfPageOrientation = "PORTRAIT" | "LANDSCAPE";
+
+export interface PdfCanvasElement {
+  id: string;
+  type: PdfElementType;
+  name?: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number | null;
+  zIndex?: number | null;
+  opacity?: number | null;
+  locked?: boolean | null;
+  visible?: boolean | null;
+  groupId?: string | null;
+  // Text
+  content?: string | null;
+  fontFamily?: PdfFontFamily | null;
+  fontSize?: number | null;
+  bold?: boolean | null;
+  italic?: boolean | null;
+  underline?: boolean | null;
+  textAlign?: PdfTextAlign | null;
+  verticalAlign?: PdfVerticalAlign | null;
+  textColor?: string | null;
+  lineHeight?: number | null;
+  letterSpacing?: number | null;
+  // Box / Shape / Shadow
+  backgroundColor?: string | null;
+  borderColor?: string | null;
+  borderWidth?: number | null;
+  borderStyle?: PdfStrokeStyle | null;
+  borderRadius?: number | null;
+  paddingTop?: number | null;
+  paddingRight?: number | null;
+  paddingBottom?: number | null;
+  paddingLeft?: number | null;
+  shadowEnabled?: boolean | null;
+  shadowColor?: string | null;
+  shadowOffsetX?: number | null;
+  shadowOffsetY?: number | null;
+  shadowBlur?: number | null;
+  shadowOpacity?: number | null;
+  // Line
+  lineDirection?: PdfLineDirection | null;
+  strokeColor?: string | null;
+  strokeWidth?: number | null;
+  strokeStyle?: PdfStrokeStyle | null;
+  // Image / Logo
+  assetId?: string | null;
+  preserveAspectRatio?: boolean | null;
+  objectFit?: PdfObjectFit | null;
+  cropX?: number | null;
+  cropY?: number | null;
+  cropWidth?: number | null;
+  cropHeight?: number | null;
+}
+
+export interface PdfDesignDocument {
+  version: number;
+  width: number;
+  height: number;
+  marginTop?: number | null;
+  marginRight?: number | null;
+  marginBottom?: number | null;
+  marginLeft?: number | null;
+  backgroundColor?: string | null;
+  backgroundOpacity?: number | null;
+  borderTopColor?: string | null;
+  borderTopWidth?: number | null;
+  borderBottomColor?: string | null;
+  borderBottomWidth?: number | null;
+  showGrid?: boolean | null;
+  gridSize?: number | null;
+  elements: PdfCanvasElement[];
+}
+
+export interface PdfAssetResponse {
+  id: string;
+  fileName: string;
+  contentType: string;
+  fileSize: number;
+  widthPx: number | null;
+  heightPx: number | null;
+  url: string;
+  createdAt: string;
+}
+
+export interface CompanyPdfSettingsResponse {
+  id: string | null;
+  companyId: string;
+  pageSize: PdfPageSize;
+  pageOrientation: PdfPageOrientation;
+  headerEnabled: boolean;
+  headerDesign: PdfDesignDocument;
+  footerEnabled: boolean;
+  footerDesign: PdfDesignDocument;
+  customized: boolean;
+  updatedAt: string | null;
+}
+
+export interface UpdateCompanyPdfSettingsRequest {
+  pageSize?: PdfPageSize;
+  pageOrientation?: PdfPageOrientation;
+  headerEnabled?: boolean;
+  headerDesign?: PdfDesignDocument;
+  footerEnabled?: boolean;
+  footerDesign?: PdfDesignDocument;
 }

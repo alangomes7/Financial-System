@@ -5,16 +5,14 @@ import br.com.financial.admin.repository.SystemAdminRepository;
 import br.com.financial.company.repository.CompanyAccountRepository;
 import br.com.financial.company.repository.CompanyRepository;
 import br.com.financial.customer.repository.CustomerRepository;
-import br.com.financial.installment.repository.InstallmentRepository;
 import br.com.financial.inventory.repository.StockMovementRepository;
-import br.com.financial.payment.repository.PaymentRepository;
+import br.com.financial.pdf.design.CompanyPdfSettingsRepository;
 import br.com.financial.product.repository.ProductRepository;
 import br.com.financial.reservation.repository.ReservationInstallmentRepository;
 import br.com.financial.reservation.repository.ReservationItemRepository;
 import br.com.financial.reservation.repository.ReservationPaymentRepository;
 import br.com.financial.reservation.repository.ReservationRepository;
-import br.com.financial.sale.repository.SaleItemRepository;
-import br.com.financial.sale.repository.SaleRepository;
+import br.com.financial.reservation.repository.ReservationStatusHistoryRepository;
 import br.com.financial.settings.repository.CompanySettingsRepository;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -89,14 +87,12 @@ public abstract class AbstractSqliteIntegrationTest {
   @Autowired protected CustomerRepository customerRepository;
   @Autowired protected ProductRepository productRepository;
   @Autowired protected StockMovementRepository stockMovementRepository;
-  @Autowired protected SaleRepository saleRepository;
-  @Autowired protected SaleItemRepository saleItemRepository;
-  @Autowired protected InstallmentRepository installmentRepository;
-  @Autowired protected PaymentRepository paymentRepository;
   @Autowired protected ReservationPaymentRepository reservationPaymentRepository;
   @Autowired protected ReservationInstallmentRepository reservationInstallmentRepository;
   @Autowired protected ReservationItemRepository reservationItemRepository;
+  @Autowired protected ReservationStatusHistoryRepository reservationStatusHistoryRepository;
   @Autowired protected ReservationRepository reservationRepository;
+  @Autowired protected CompanyPdfSettingsRepository companyPdfSettingsRepository;
   @Autowired protected CompanySettingsRepository companySettingsRepository;
 
   @BeforeEach
@@ -117,19 +113,17 @@ public abstract class AbstractSqliteIntegrationTest {
         // ignore
       }
     }
+    companyPdfSettingsRepository.deleteAllInBatch();
     companySettingsRepository.deleteAllInBatch();
     jdbcTemplate.execute("DELETE FROM payment_reconciliation_adjustments");
     jdbcTemplate.execute("DELETE FROM customer_credit_applications");
     jdbcTemplate.execute("DELETE FROM customer_credits");
     jdbcTemplate.execute("DELETE FROM customer_debits");
-    paymentRepository.deleteAllInBatch();
     stockMovementRepository.deleteAllInBatch();
-    installmentRepository.deleteAllInBatch();
-    saleItemRepository.deleteAllInBatch();
-    saleRepository.deleteAllInBatch();
     reservationPaymentRepository.deleteAllInBatch();
     reservationInstallmentRepository.deleteAllInBatch();
     reservationItemRepository.deleteAllInBatch();
+    reservationStatusHistoryRepository.deleteAllInBatch();
     reservationRepository.deleteAllInBatch();
     productRepository.deleteAllInBatch();
     customerRepository.deleteAllInBatch();

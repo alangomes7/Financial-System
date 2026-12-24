@@ -22,13 +22,15 @@ public class FileValidationService {
   private static final Set<String> PHOTO_EXTENSIONS =
       Set.of("jpg", "jpeg", "png", "webp");
 
-  private static final Set<String> LOGO_MIME_TYPES = Set.of("image/png");
-  private static final Set<String> LOGO_EXTENSIONS = Set.of("png");
+  private static final Set<String> LOGO_MIME_TYPES = Set.of("image/png", "image/jpeg");
+  private static final Set<String> LOGO_EXTENSIONS = Set.of("png", "jpg", "jpeg");
 
   private final StorageProperties storageProperties;
 
   public record ValidatedUpload(
       String sanitizedFileName, String detectedContentType, byte[] bytes, long size) {}
+
+  public record ValidatedImageUpload(ValidatedUpload upload, int widthPx, int heightPx) {}
 
   public ValidatedUpload validateCustomerPhoto(MultipartFile file) {
     return validate(
@@ -40,48 +42,35 @@ public class FileValidationService {
   }
 
   public ValidatedUpload validateCompanyLogo(MultipartFile file) {
+    return validateImageWithDimensions(file, "PNG, JPG, or JPEG").upload();
+  }
+
+  public ValidatedImageUpload validatePdfAssetImage(MultipartFile file) {
+    return validateImageWithDimensions(file, "PNG, JPG, or JPEG");
+  }
+
+  private ValidatedImageUpload validateImageWithDimensions(
+      MultipartFile file, String allowedTypesLabel) {
     ValidatedUpload upload =
         validate(
             file,
             LOGO_MIME_TYPES,
             LOGO_EXTENSIONS,
-            "PNG with transparent background",
+            allowedTypesLabel,
             storageProperties.getMaxCompanyLogoSizeBytes());
 
     BufferedImage image;
     try {
       image = ImageIO.read(new ByteArrayInputStream(upload.bytes()));
     } catch (IOException | RuntimeException ex) {
-      throw new BadRequestException("Invalid PNG logo file");
+      throw new BadRequestException("Invalid image file");
     }
 
     if (image == null || image.getWidth() <= 0 || image.getHeight() <= 0) {
-      throw new BadRequestException("Invalid PNG logo file");
-    }
-    if (image.getColorModel() == null || !image.getColorModel().hasAlpha()) {
-      throw new BadRequestException(
-          "Company logo must be a PNG image with a transparent background (alpha channel)");
+      throw new BadRequestException("Invalid image file");
     }
 
-    boolean hasTransparentPixel = false;
-    int width = image.getWidth();
-    int height = image.getHeight();
-    outer:
-    for (int y = 0; y < height; y++) {
-      for (int x = 0; x < width; x++) {
-        int alpha = (image.getRGB(x, y) >>> 24) & 0xFF;
-        if (alpha < 255) {
-          hasTransparentPixel = true;
-          break outer;
-        }
-      }
-    }
-    if (!hasTransparentPixel) {
-      throw new BadRequestException(
-          "Company logo must be a PNG image with a transparent background (no opaque background)");
-    }
-
-    return upload;
+    return new ValidatedImageUpload(upload, image.getWidth(), image.getHeight());
   }
 
   private ValidatedUpload validate(

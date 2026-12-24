@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.util.StringUtils;
 
@@ -51,8 +52,18 @@ public class AdminBootstrapConfig {
       admin.setEmail(normalizedEmail);
       admin.setPasswordHash(passwordEncoder.encode(properties.getPassword()));
       admin.setEnabled(true);
-      systemAdminRepository.save(admin);
-      log.info("Bootstrapped initial system administrator account: {}", normalizedEmail);
+      try {
+        systemAdminRepository.save(admin);
+        log.info("Bootstrapped initial system administrator account: {}", normalizedEmail);
+      } catch (DataIntegrityViolationException ex) {
+        if (systemAdminRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+          log.info(
+              "System administrator account {} was already created concurrently; skipping.",
+              normalizedEmail);
+          return;
+        }
+        throw ex;
+      }
     };
   }
 }

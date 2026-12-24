@@ -18,11 +18,11 @@ public class SensitiveDataMaskingLayout extends PatternLayout {
 
   private static final Pattern JSON_SECRET_PATTERN =
       Pattern.compile(
-          "(?i)(\"(?:password|accountPassword|accessToken|refreshToken|encryptedAccessToken|jwtSecret|apiToken|appSecret)\"\\s*:\\s*\")([^\"]*)(\")");
+          "(?i)(\"(?:password|currentPassword|newPassword|confirmPassword|passwordHash|password_hash|accountPassword|accessToken|refreshToken|encryptedAccessToken|jwtSecret|apiToken|appSecret|APP_ADMIN_BOOTSTRAP_PASSWORD)\"\\s*:\\s*\")([^\"]*)(\")");
 
   private static final Pattern KV_SECRET_PATTERN =
       Pattern.compile(
-          "(?i)((?:password|accountPassword|accessToken|refreshToken|jwtSecret|apiToken|appSecret)\\s*[=:]\\s*)([^\\s,;\"']+)");
+          "(?i)((?:password|currentPassword|newPassword|confirmPassword|passwordHash|password_hash|accountPassword|accessToken|refreshToken|jwtSecret|apiToken|appSecret|APP_ADMIN_BOOTSTRAP_PASSWORD)\\s*[=:]\\s*)([^\\s,;\"']+)");
 
   @Override
   public String doLayout(ILoggingEvent event) {

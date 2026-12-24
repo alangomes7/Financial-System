@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
@@ -29,14 +30,25 @@ import {
 } from "@/lib/whatsapp-share";
 import { QuickAddCustomerModal } from "@/components/quick-add/QuickAddCustomerModal";
 import { QuickAddProductModal } from "@/components/quick-add/QuickAddProductModal";
+import { InstallmentScheduleConfigurator } from "@/components/installments/InstallmentScheduleConfigurator";
 import { customersApi, productsApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { buildDatedFileName } from "@/lib/file-saver";
-import { formatCurrency, formatDate, formatReferenceNumber } from "@/lib/format";
 import {
-  extractDayOfMonth,
+  formatCurrency,
+  formatDate,
+  formatReferenceNumber,
+  isDirectSalleRecord,
+  isSalleRecord,
+} from "@/lib/format";
+import {
+  calculateFlexibleInstallmentSchedule,
+  clampPaymentDay,
   MAX_PAYMENT_DAY,
   MIN_PAYMENT_DAY,
+  resizeFlexibleInstallmentDrafts,
+  type FlexibleInstallmentDraft,
+  type InstallmentConfigurationMode,
 } from "@/lib/installment-schedule";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
@@ -51,11 +63,12 @@ import type {
 const STATUS_OPTIONS: Array<ReservationStatus | ""> = [
   "",
   "PENDING",
-  "PARTIALLY_PAID",
-  "FULLY_PAID",
-  "DELIVERED",
+  "CONFIRMED",
+  "SALLE",
   "CANCELLED",
 ];
+
+type ViewMode = "" | "reservations" | "salles";
 
 interface DraftItemRow {
   key: string;
@@ -78,16 +91,38 @@ function ReservationsContent() {
   const toast = useToast();
 
   const statusParam = (searchParams.get("status") as ReservationStatus | null) || "";
+  const viewParam = (searchParams.get("view") as ViewMode | null) || "";
   const customerParam = searchParams.get("customerId") || "";
   const openNewParam = searchParams.get("new") === "1";
+  const modeParam = searchParams.get("mode");
 
   const [reservations, setReservations] = useState<ReservationResponse[]>([]);
   const [summary, setSummary] = useState<ReservationSummaryResponse | null>(null);
   const [customers, setCustomers] = useState<CustomerResponse[]>([]);
   const [products, setProducts] = useState<ProductResponse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ReservationResponse | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDeleteCancelled = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await reservationsApi.delete(deleteTarget.id);
+      toast.success(t.reservations.deletedToast);
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<"reservation" | "salle">("reservation");
   const [submitting, setSubmitting] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [reservationDate, setReservationDate] = useState(todayDateInput);
@@ -95,9 +130,12 @@ function ReservationsContent() {
   const [agreedTotal, setAgreedTotal] = useState("");
   const [notes, setNotes] = useState("");
   const [splitInstallments, setSplitInstallments] = useState(false);
+  const [installmentMode, setInstallmentMode] =
+    useState<InstallmentConfigurationMode>("EQUAL");
   const [installmentCount, setInstallmentCount] = useState("2");
   const [firstDueDate, setFirstDueDate] = useState("");
   const [paymentDay, setPaymentDay] = useState("15");
+  const [installmentDrafts, setInstallmentDrafts] = useState<FlexibleInstallmentDraft[]>([]);
   const [items, setItems] = useState<DraftItemRow[]>([
     { key: "row-1", productId: "", quantity: 1 },
   ]);
@@ -111,6 +149,7 @@ function ReservationsContent() {
         reservationsApi.list({
           customerId: customerParam || undefined,
           status: statusParam || undefined,
+          view: !statusParam && viewParam ? viewParam : undefined,
         }),
         reservationsApi.summary(),
         customersApi.list(),
@@ -125,23 +164,26 @@ function ReservationsContent() {
     } finally {
       setLoading(false);
     }
-  }, [customerParam, statusParam, toast, t.common.unexpectedError]);
+  }, [customerParam, statusParam, viewParam, toast, t.common.unexpectedError]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
   const openCreateModal = useCallback(
-    (prefillCustomerId?: string) => {
+    (prefillCustomerId?: string, mode: "reservation" | "salle" = "reservation") => {
+      setCreateMode(mode);
       setSelectedCustomerId(prefillCustomerId || customerParam || "");
       setReservationDate(todayDateInput());
       setExpectedDeliveryDate("");
       setAgreedTotal("");
       setNotes("");
       setSplitInstallments(false);
+      setInstallmentMode("EQUAL");
       setInstallmentCount("2");
       setFirstDueDate("");
       setPaymentDay("15");
+      setInstallmentDrafts(resizeFlexibleInstallmentDrafts([], 2, "", 15));
       setItems([{ key: `row-${Date.now()}`, productId: "", quantity: 1 }]);
       setCreateOpen(true);
     },
@@ -150,9 +192,9 @@ function ReservationsContent() {
 
   useEffect(() => {
     if (openNewParam) {
-      openCreateModal(customerParam);
+      openCreateModal(customerParam, modeParam === "salle" ? "salle" : "reservation");
     }
-  }, [openNewParam, customerParam, openCreateModal]);
+  }, [openNewParam, customerParam, modeParam, openCreateModal]);
 
   const customerMap = useMemo(() => {
     const map = new Map<string, CustomerResponse>();
@@ -174,13 +216,61 @@ function ReservationsContent() {
     }, 0);
   }, [items, productMap]);
 
-  const updateFilter = (nextStatus: string, nextCustomerId: string) => {
+  const schedulePreviewCalc = useMemo(() => {
+    const parsedTotal = Number(agreedTotal);
+    const totalNum = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : 0;
+    const cnt = Math.max(1, Math.min(120, Number.parseInt(installmentCount || "1", 10) || 1));
+    return calculateFlexibleInstallmentSchedule({
+      mode: installmentMode,
+      totalAmount: totalNum,
+      installmentCount: installmentMode === "EQUAL" ? cnt : installmentDrafts.length || cnt,
+      drafts: installmentDrafts,
+      firstDueDate,
+      paymentDay: clampPaymentDay(Number(paymentDay) || 15),
+    });
+  }, [
+    agreedTotal,
+    installmentMode,
+    installmentCount,
+    installmentDrafts,
+    firstDueDate,
+    paymentDay,
+  ]);
+
+  const updateFilter = (nextStatus: string, nextCustomerId: string, nextView: ViewMode = "") => {
     const qs = new URLSearchParams();
+    if (nextView && !nextStatus) qs.set("view", nextView);
     if (nextStatus) qs.set("status", nextStatus);
     if (nextCustomerId) qs.set("customerId", nextCustomerId);
     const str = qs.toString();
     router.replace(str ? `/reservations?${str}` : "/reservations");
   };
+
+  const handleQuickConvertToSalle = async (res: ReservationResponse) => {
+    setStatusUpdatingId(res.id);
+    try {
+      await reservationsApi.updateStatus(res.id, { status: "SALLE" });
+      toast.success(t.reservations.convertedToSalleToast);
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+    } finally {
+      setStatusUpdatingId(null);
+    }
+  };
+
+  const filteredReservations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return reservations;
+    return reservations.filter((r) => {
+      const ref = formatReferenceNumber(r.reservationNumber, r.id).toLowerCase();
+      return (
+        r.customerName.toLowerCase().includes(q) ||
+        ref.includes(q) ||
+        r.items.some((it) => it.productName.toLowerCase().includes(q))
+      );
+    });
+  }, [reservations, searchQuery]);
 
   const handleAddItem = () => {
     setItems((prev) => [
@@ -274,7 +364,14 @@ function ReservationsContent() {
     let parsedCount: number | null = null;
     let parsedDay: number | null = null;
     if (splitInstallments) {
-      const cnt = Number(installmentCount);
+      if (!schedulePreviewCalc.valid) {
+        toast.error(t.reservations.scheduleValidationBlockedToast);
+        return;
+      }
+      const cnt =
+        installmentMode === "EQUAL"
+          ? Number(installmentCount)
+          : schedulePreviewCalc.installments.length;
       if (!Number.isInteger(cnt) || cnt < 1) {
         toast.error(t.common.unexpectedError);
         return;
@@ -303,8 +400,21 @@ function ReservationsContent() {
         installmentCount: parsedCount,
         firstDueDate: splitInstallments && firstDueDate ? firstDueDate : null,
         paymentDay: parsedDay,
+        initialStatus: createMode === "salle" ? "SALLE" : "PENDING",
+        installmentConfigurationMode: splitInstallments ? installmentMode : null,
+        installments:
+          splitInstallments && installmentMode === "CUSTOM"
+            ? schedulePreviewCalc.installments.map((inst) => ({
+                amount: inst.manualAmount ? Number(inst.amount.toFixed(2)) : null,
+                manualAmount: inst.manualAmount,
+                dueDate: inst.dueDate || null,
+                description: inst.description.trim() || null,
+              }))
+            : null,
       });
-      toast.success(t.reservations.createdToast);
+      toast.success(
+        createMode === "salle" ? t.reservations.salleCreatedToast : t.reservations.createdToast
+      );
       setCreateOpen(false);
       await loadData();
       router.push(`/reservations/detail?id=${created.id}`);
@@ -321,14 +431,24 @@ function ReservationsContent() {
         title={t.reservations.title}
         subtitle={t.reservations.subtitle}
         actions={
-          <button
-            type="button"
-            onClick={() => openCreateModal()}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t.reservations.newReservation}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openCreateModal(undefined, "reservation")}
+              className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 shadow-xs hover:bg-indigo-50"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t.reservations.newReservation}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreateModal(undefined, "salle")}
+              className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-violet-700"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t.reservations.newSalle}</span>
+            </button>
+          </div>
         }
       />
 
@@ -362,16 +482,43 @@ function ReservationsContent() {
         </div>
       )}
 
+      {/* View Tabs (Reservations vs Salles over the same entity) */}
+      <div className="mb-3 flex flex-wrap gap-2">
+        {(
+          [
+            { id: "", label: t.reservations.viewAll },
+            { id: "reservations", label: t.reservations.viewReservations },
+            { id: "salles", label: t.reservations.viewSalles },
+          ] as Array<{ id: ViewMode; label: string }>
+        ).map((tab) => {
+          const active = !statusParam && viewParam === tab.id;
+          return (
+            <button
+              key={tab.id || "ALL_VIEW"}
+              type="button"
+              onClick={() => updateFilter("", customerParam, tab.id)}
+              className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                active
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filter Bar */}
       <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center">
         <div className="flex flex-wrap gap-1.5">
           {STATUS_OPTIONS.map((st) => {
-            const active = statusParam === st;
+            const active = statusParam === st && (st !== "" || !viewParam);
             return (
               <button
                 key={st || "ALL"}
                 type="button"
-                onClick={() => updateFilter(st, customerParam)}
+                onClick={() => updateFilter(st, customerParam, "")}
                 className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                   active
                     ? "bg-indigo-600 text-white"
@@ -384,10 +531,18 @@ function ReservationsContent() {
           })}
         </div>
 
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder={t.common.search}
+          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700 outline-none focus:border-indigo-500 sm:ml-auto sm:w-48"
+        />
+
         <select
           value={customerParam}
-          onChange={(e) => updateFilter(statusParam, e.target.value)}
-          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 sm:ml-auto"
+          onChange={(e) => updateFilter(statusParam, e.target.value, viewParam)}
+          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500"
         >
           <option value="">{t.nav.allCustomers}</option>
           {customers.map((c) => (
@@ -400,19 +555,29 @@ function ReservationsContent() {
 
       {loading ? (
         <LoadingSkeleton rows={6} />
-      ) : reservations.length === 0 ? (
+      ) : filteredReservations.length === 0 ? (
         <EmptyState
           icon={<BookmarkCheck className="h-7 w-7" />}
           title={t.common.noData}
           action={
-            <button
-              type="button"
-              onClick={() => openCreateModal()}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{t.reservations.newReservation}</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => openCreateModal(undefined, "reservation")}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{t.reservations.newReservation}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openCreateModal(undefined, "salle")}
+                className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{t.reservations.newSalle}</span>
+              </button>
+            </div>
           }
         />
       ) : (
@@ -433,8 +598,10 @@ function ReservationsContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {reservations.map((res) => {
+                {filteredReservations.map((res) => {
                   const pct = Math.min(100, Math.max(0, Number(res.paymentCompletionPercentage || 0)));
+                  const rowIsSalle = isSalleRecord(res);
+                  const rowIsDirectSalle = isDirectSalleRecord(res);
                   return (
                     <tr key={res.id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-3.5">
@@ -472,7 +639,20 @@ function ReservationsContent() {
                         {res.expectedDeliveryDate ? formatDate(res.expectedDeliveryDate, locale) : "—"}
                       </td>
                       <td className="px-4 py-3.5">
-                        <EnumBadge category="reservationStatus" value={res.status} />
+                        <div className="flex flex-col items-start gap-1">
+                          <EnumBadge category="reservationStatus" value={res.status} />
+                          {rowIsDirectSalle && (
+                            <span className="inline-flex items-center rounded-md bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700 ring-1 ring-inset ring-violet-200">
+                              {t.reservations.directSalleBadge}
+                            </span>
+                          )}
+                          {res.financialStatus && (
+                            <EnumBadge
+                              category="reservationFinancialStatus"
+                              value={res.financialStatus}
+                            />
+                          )}
+                        </div>
                       </td>
                       <td className="tabular-nums px-4 py-3.5 text-right font-semibold text-slate-900">
                         {formatCurrency(res.totalAmount)}
@@ -500,16 +680,35 @@ function ReservationsContent() {
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         <div className="flex items-center justify-end gap-1">
+                          {(res.status === "PENDING" || res.status === "CONFIRMED") && (
+                            <button
+                              type="button"
+                              disabled={statusUpdatingId === res.id}
+                              onClick={() => handleQuickConvertToSalle(res)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>{t.reservations.convertToSalle}</span>
+                            </button>
+                          )}
                           <PdfShareActions
                             compact
                             customerPhone={customerMap.get(res.customerId)?.whatsapp}
                             documentTitle={t.reservations.downloadPdf}
-                            defaultFileName={buildDatedFileName(`reserva-${res.id.slice(0, 8)}`, "pdf")}
+                            defaultFileName={
+                              res.saleName?.trim()
+                                ? `${res.saleName.trim().replace(/\.pdf$/i, "")}.pdf`
+                                : `${res.customerName || "Cliente"} - ${(res.items ?? []).map((i) => i.productName).filter(Boolean).join(", ") || "Produto"} - ${new Date().toLocaleDateString("pt-BR").replace(/\//g, "-")}.pdf`
+                            }
                             fetchPdf={() => reservationsApi.downloadPdf(res.id)}
                             buildMessage={(file) =>
                               buildWhatsAppDocumentMessage({
-                                templateWithProducts: t.whatsappShare.reservationMessage,
-                                templateWithoutProducts: t.whatsappShare.reservationMessageFallback,
+                                templateWithProducts: rowIsSalle
+                                  ? t.whatsappShare.saleMessage
+                                  : t.whatsappShare.reservationMessage,
+                                templateWithoutProducts: rowIsSalle
+                                  ? t.whatsappShare.saleMessageFallback
+                                  : t.whatsappShare.reservationMessageFallback,
                                 customerName: res.customerName,
                                 products: formatProductNamesForMessage(
                                   res.items,
@@ -519,7 +718,11 @@ function ReservationsContent() {
                                 fileName: file,
                               })
                             }
-                            onSavedToast={t.reservations.pdfDownloadedToast}
+                            onSavedToast={
+                              rowIsSalle
+                                ? t.reservations.sallePdfDownloaded
+                                : t.reservations.pdfDownloadedToast
+                            }
                             onErrorToast={t.reservations.pdfDownloadError}
                           />
                           <Link
@@ -530,6 +733,16 @@ function ReservationsContent() {
                             <Eye className="h-3.5 w-3.5" />
                             <span>{t.common.details}</span>
                           </Link>
+                          {res.status === "CANCELLED" && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(res)}
+                              title={t.reservations.deleteOperation}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -544,8 +757,16 @@ function ReservationsContent() {
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title={t.reservations.newReservation}
-        subtitle={t.reservations.subtitle}
+        title={
+          createMode === "salle"
+            ? t.reservations.createSalleTitle
+            : t.reservations.newReservation
+        }
+        subtitle={
+          createMode === "salle"
+            ? t.reservations.directSalleNoReservationNote
+            : t.reservations.subtitle
+        }
         size="lg"
         footer={
           <>
@@ -559,15 +780,52 @@ function ReservationsContent() {
             <button
               type="submit"
               form="create-reservation-form"
-              disabled={submitting}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              disabled={submitting || (splitInstallments && !schedulePreviewCalc.valid)}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
+                createMode === "salle"
+                  ? "bg-violet-600 hover:bg-violet-700"
+                  : "bg-indigo-600 hover:bg-indigo-700"
+              }`}
             >
-              {submitting ? t.common.saving : t.common.create}
+              {submitting
+                ? t.common.saving
+                : createMode === "salle"
+                  ? t.reservations.createSalleAction
+                  : t.common.create}
             </button>
           </>
         }
       >
         <form id="create-reservation-form" onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+              {t.reservations.createModeLabel}
+            </label>
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <button
+                type="button"
+                onClick={() => setCreateMode("reservation")}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  createMode === "reservation"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-white"
+                }`}
+              >
+                {t.reservations.createModeReservation}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateMode("salle")}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  createMode === "salle"
+                    ? "bg-violet-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-white"
+                }`}
+              >
+                {t.reservations.createModeSalle}
+              </button>
+            </div>
+          </div>
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
               {t.reservations.customer} *
@@ -702,7 +960,10 @@ function ReservationsContent() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                {t.reservations.reservationDate} *
+                {createMode === "salle"
+                  ? t.reservations.salleDate
+                  : t.reservations.reservationDate}{" "}
+                *
               </label>
               <input
                 type="date"
@@ -760,7 +1021,21 @@ function ReservationsContent() {
               <input
                 type="checkbox"
                 checked={splitInstallments}
-                onChange={(e) => setSplitInstallments(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setSplitInstallments(checked);
+                  if (checked && installmentDrafts.length === 0) {
+                    const cnt = Math.max(1, Number.parseInt(installmentCount || "2", 10) || 2);
+                    setInstallmentDrafts(
+                      resizeFlexibleInstallmentDrafts(
+                        [],
+                        cnt,
+                        firstDueDate,
+                        clampPaymentDay(Number(paymentDay) || 15)
+                      )
+                    );
+                  }
+                }}
                 className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
               />
               <span>{t.reservations.splitIntoInstallments}</span>
@@ -768,60 +1043,25 @@ function ReservationsContent() {
             <p className="text-xs text-slate-500">{t.reservations.installmentsOptionalHint}</p>
 
             {splitInstallments && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    {t.reservations.installmentCount} *
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={60}
-                    step={1}
-                    required={splitInstallments}
-                    value={installmentCount}
-                    onChange={(e) => setInstallmentCount(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    {t.reservations.firstDueDateOptional}
-                  </label>
-                  <input
-                    type="date"
-                    value={firstDueDate}
-                    onChange={(e) => {
-                      const nextDate = e.target.value;
-                      setFirstDueDate(nextDate);
-                      const day = extractDayOfMonth(nextDate);
-                      if (day !== null && day >= MIN_PAYMENT_DAY && day <= MAX_PAYMENT_DAY) {
-                        setPaymentDay(String(day));
-                      }
-                    }}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    {t.reservations.paymentDayOptional}
-                  </label>
-                  <select
-                    value={paymentDay}
-                    onChange={(e) => setPaymentDay(e.target.value)}
-                    disabled={!firstDueDate}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
-                  >
-                    {Array.from(
-                      { length: MAX_PAYMENT_DAY - MIN_PAYMENT_DAY + 1 },
-                      (_, i) => MIN_PAYMENT_DAY + i
-                    ).map((d) => (
-                      <option key={d} value={String(d)}>
-                        {String(d).padStart(2, "0")}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="pt-1">
+                <InstallmentScheduleConfigurator
+                  totalAmount={
+                    Number.isFinite(Number(agreedTotal)) && Number(agreedTotal) > 0
+                      ? Number(agreedTotal)
+                      : 0
+                  }
+                  mode={installmentMode}
+                  onModeChange={setInstallmentMode}
+                  installmentCount={installmentCount}
+                  onInstallmentCountChange={setInstallmentCount}
+                  firstDueDate={firstDueDate}
+                  onFirstDueDateChange={setFirstDueDate}
+                  paymentDay={paymentDay}
+                  onPaymentDayChange={setPaymentDay}
+                  drafts={installmentDrafts}
+                  onDraftsChange={setInstallmentDrafts}
+                  calculation={schedulePreviewCalc}
+                />
               </div>
             )}
           </div>
@@ -850,6 +1090,17 @@ function ReservationsContent() {
         open={quickProductTargetKey !== null}
         onClose={() => setQuickProductTargetKey(null)}
         onCreated={(created) => void handleProductQuickCreated(created)}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteCancelled}
+        title={t.reservations.deleteTitle}
+        message={t.reservations.deleteMessage}
+        confirmLabel={t.reservations.deleteOperation}
+        variant="danger"
+        loading={deleting}
       />
     </AppShell>
   );

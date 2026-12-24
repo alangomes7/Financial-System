@@ -416,6 +416,8 @@ impl BackendManager {
             .try_clone()
             .map_err(|err| format!("Unable to clone log file handle: {err}"))?;
 
+        let bootstrap_env = load_admin_bootstrap_env(&self.paths.config_dir, self.resource_dir.as_deref());
+
         let mut cmd = Command::new(java_exe);
         cmd.arg("--enable-native-access=ALL-UNNAMED")
             .arg("-Xms64m")
@@ -448,6 +450,10 @@ impl BackendManager {
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout_file))
             .stderr(Stdio::from(stderr_file));
+
+        for (key, value) in &bootstrap_env {
+            cmd.env(key, value);
+        }
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -758,6 +764,93 @@ fn restrict_file_permissions(file: &Path) {
 #[cfg(not(unix))]
 fn restrict_file_permissions(_file: &Path) {}
 
+const ADMIN_BOOTSTRAP_KEYS: [&str; 4] = [
+    "APP_ADMIN_BOOTSTRAP_ENABLED",
+    "APP_ADMIN_BOOTSTRAP_NAME",
+    "APP_ADMIN_BOOTSTRAP_EMAIL",
+    "APP_ADMIN_BOOTSTRAP_PASSWORD",
+];
+
+fn parse_bootstrap_env_file(path: &Path) -> Vec<(String, String)> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim().trim_start_matches('\u{feff}');
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        if ADMIN_BOOTSTRAP_KEYS.contains(&key) {
+            let value = v.trim();
+            if !value.is_empty() {
+                entries.push((key.to_string(), value.to_string()));
+            }
+        }
+    }
+    entries
+}
+
+fn resolve_bootstrap_env_from_sources(
+    process_vars: &[(String, String)],
+    config_file: &Path,
+    resource_files: &[PathBuf],
+) -> Vec<(String, String)> {
+    let mut resolved = std::collections::HashMap::<String, String>::new();
+
+    // Lowest precedence: bundled resources/bootstrap.env
+    for file in resource_files.iter().rev() {
+        for (k, v) in parse_bootstrap_env_file(file) {
+            resolved.insert(k, v);
+        }
+    }
+
+    // Middle precedence: per-user config/bootstrap.env
+    for (k, v) in parse_bootstrap_env_file(config_file) {
+        resolved.insert(k, v);
+    }
+
+    // Highest precedence: explicit process environment variables
+    for (k, v) in process_vars {
+        if ADMIN_BOOTSTRAP_KEYS.contains(&k.as_str()) && !v.trim().is_empty() {
+            resolved.insert(k.clone(), v.trim().to_string());
+        }
+    }
+
+    let mut out = Vec::new();
+    for key in ADMIN_BOOTSTRAP_KEYS {
+        if let Some(val) = resolved.get(key) {
+            out.push((key.to_string(), val.clone()));
+        }
+    }
+    out
+}
+
+fn load_admin_bootstrap_env(config_dir: &Path, resource_dir: Option<&Path>) -> Vec<(String, String)> {
+    let process_vars: Vec<(String, String)> = ADMIN_BOOTSTRAP_KEYS
+        .iter()
+        .filter_map(|key| std::env::var(key).ok().map(|v| ((*key).to_string(), v)))
+        .collect();
+
+    let mut resource_files = Vec::new();
+    if let Some(dir) = resource_dir {
+        resource_files.push(dir.join("resources").join("bootstrap.env"));
+        resource_files.push(dir.join("bootstrap.env"));
+    }
+    resource_files.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("bootstrap.env"),
+    );
+
+    let config_file = config_dir.join("bootstrap.env");
+    resolve_bootstrap_env_from_sources(&process_vars, &config_file, &resource_files)
+}
+
 pub fn resolve_runtime_binaries(resource_dir: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
     let java_rel = if cfg!(target_os = "windows") {
         PathBuf::from("jre").join("bin").join("java.exe")
@@ -894,6 +987,54 @@ mod tests {
             second.whatsapp_encryption_key
         );
         assert_eq!(BASE64.decode(&first.jwt_secret).unwrap().len(), 32);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_admin_bootstrap_env_with_expected_precedence() {
+        let dir = temp_test_dir("bootstrap-env");
+        let bundled = dir.join("bundled.env");
+        let user_cfg = dir.join("user.env");
+
+        fs::write(
+            &bundled,
+            "\u{feff}APP_ADMIN_BOOTSTRAP_ENABLED=true\nAPP_ADMIN_BOOTSTRAP_EMAIL=bundled@example.com\nAPP_ADMIN_BOOTSTRAP_PASSWORD=BundledPass1!\nIGNORED_KEY=nope\n",
+        )
+        .expect("write bundled");
+        fs::write(
+            &user_cfg,
+            "APP_ADMIN_BOOTSTRAP_EMAIL=user@example.com\n",
+        )
+        .expect("write user cfg");
+
+        let process_vars = vec![(
+            "APP_ADMIN_BOOTSTRAP_NAME".to_string(),
+            "Env Admin".to_string(),
+        )];
+
+        let resolved: std::collections::HashMap<String, String> =
+            resolve_bootstrap_env_from_sources(&process_vars, &user_cfg, &[bundled])
+                .into_iter()
+                .collect();
+
+        assert_eq!(
+            resolved.get("APP_ADMIN_BOOTSTRAP_ENABLED").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            resolved.get("APP_ADMIN_BOOTSTRAP_NAME").map(String::as_str),
+            Some("Env Admin")
+        );
+        assert_eq!(
+            resolved.get("APP_ADMIN_BOOTSTRAP_EMAIL").map(String::as_str),
+            Some("user@example.com")
+        );
+        assert_eq!(
+            resolved.get("APP_ADMIN_BOOTSTRAP_PASSWORD").map(String::as_str),
+            Some("BundledPass1!")
+        );
+        assert!(!resolved.contains_key("IGNORED_KEY"));
 
         let _ = fs::remove_dir_all(&dir);
     }

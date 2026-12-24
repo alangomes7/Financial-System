@@ -8,15 +8,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import br.com.financial.auth.dto.AuthTokenResponse;
+import br.com.financial.auth.dto.ChangePasswordRequest;
 import br.com.financial.auth.dto.LoginRequest;
 import br.com.financial.auth.dto.RefreshTokenRequest;
 import br.com.financial.company.dto.CompanyAddressDto;
 import br.com.financial.company.dto.CompanyResponse;
 import br.com.financial.company.dto.CreateCompanyRequest;
+import br.com.financial.company.dto.ResetCompanyCredentialsRequest;
 import br.com.financial.company.dto.UpdateCompanyRequest;
+import br.com.financial.config.AdminBootstrapConfig;
+import br.com.financial.config.AdminBootstrapProperties;
 import br.com.financial.support.AbstractIntegrationTest;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
@@ -404,5 +409,365 @@ class AuthAndCompanyIntegrationTest extends AbstractIntegrationTest {
                             "UNIFIED-ADMIN@financial.com",
                             "CompanyPass123!"))))
         .andExpect(status().isConflict());
+  }
+
+  @Test
+  void shouldEnforceAdminAuthOnChangePasswordAndPreserveChangedPasswordAcrossRebootstrap()
+      throws Exception {
+    String email = "superuser@example.com";
+    String initialPassword = "TempPassword123!";
+    String updatedPassword = "StrongNewPassword456!";
+
+    AdminBootstrapProperties props = new AdminBootstrapProperties();
+    props.setEnabled(true);
+    props.setName("Platform Super User");
+    props.setEmail(email);
+    props.setPassword(initialPassword);
+
+    AdminBootstrapConfig bootstrapConfig =
+        new AdminBootstrapConfig(
+            props, systemAdminRepository, companyAccountRepository, passwordEncoder);
+    bootstrapConfig.bootstrapSystemAdmin().run(new DefaultApplicationArguments());
+
+    // Re-running bootstrap immediately is idempotent and does not duplicate
+    bootstrapConfig.bootstrapSystemAdmin().run(new DefaultApplicationArguments());
+    assertThat(systemAdminRepository.findAll())
+        .filteredOn(a -> a.getEmail().equalsIgnoreCase(email))
+        .hasSize(1);
+
+    var seededAdmin = systemAdminRepository.findByEmailIgnoreCase(email).orElseThrow();
+    assertThat(seededAdmin.getPasswordHash()).isNotEqualTo(initialPassword);
+    assertThat(passwordEncoder.matches(initialPassword, seededAdmin.getPasswordHash())).isTrue();
+
+    // Unauthenticated requests to admin endpoints must be rejected (401)
+    mockMvc.perform(get("/api/admin/companies")).andExpect(status().isUnauthorized());
+    mockMvc
+        .perform(
+            post("/api/admin/auth/change-password")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ChangePasswordRequest(initialPassword, updatedPassword))))
+        .andExpect(status().isUnauthorized());
+
+    // Sign in as Super User -> response must never expose password or passwordHash
+    MvcResult loginResult =
+        mockMvc
+            .perform(
+                post("/api/admin/auth/login")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        objectMapper.writeValueAsString(new LoginRequest(email, initialPassword))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.accountType").value("SYSTEM_ADMIN"))
+            .andExpect(jsonPath("$.password").doesNotExist())
+            .andExpect(jsonPath("$.passwordHash").doesNotExist())
+            .andReturn();
+
+    AuthTokenResponse adminTokens =
+        objectMapper.readValue(
+            loginResult.getResponse().getContentAsString(), AuthTokenResponse.class);
+
+    // Company account cannot call admin change-password endpoint (403)
+    mockMvc
+        .perform(
+            post("/api/admin/companies")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new CreateCompanyRequest(
+                            "11222333000181",
+                            "Tenant Co",
+                            "tenant@example.com",
+                            null,
+                            null,
+                            "tenant-owner@example.com",
+                            "CompanyPass123!"))))
+        .andExpect(status().isCreated());
+
+    MvcResult companyLoginResult =
+        mockMvc
+            .perform(
+                post("/api/auth/login")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        objectMapper.writeValueAsString(
+                            new LoginRequest("tenant-owner@example.com", "CompanyPass123!"))))
+            .andExpect(status().isOk())
+            .andReturn();
+    AuthTokenResponse companyTokens =
+        objectMapper.readValue(
+            companyLoginResult.getResponse().getContentAsString(), AuthTokenResponse.class);
+
+    mockMvc
+        .perform(
+            post("/api/admin/auth/change-password")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ChangePasswordRequest("CompanyPass123!", updatedPassword))))
+        .andExpect(status().isForbidden());
+
+    // Wrong current password -> 400 (does not log out active session)
+    mockMvc
+        .perform(
+            post("/api/admin/auth/change-password")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ChangePasswordRequest("WrongCurrent1!", updatedPassword))))
+        .andExpect(status().isBadRequest());
+
+    // Reusing current password -> 400
+    mockMvc
+        .perform(
+            post("/api/admin/auth/change-password")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ChangePasswordRequest(initialPassword, initialPassword))))
+        .andExpect(status().isBadRequest());
+
+    // Too-short new password -> 400
+    mockMvc
+        .perform(
+            post("/api/admin/auth/change-password")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ChangePasswordRequest(initialPassword, "short"))))
+        .andExpect(status().isBadRequest());
+
+    // Valid password change -> 204 No Content with empty body
+    mockMvc
+        .perform(
+            post("/api/admin/auth/change-password")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ChangePasswordRequest(initialPassword, updatedPassword))))
+        .andExpect(status().isNoContent());
+
+    // Re-running bootstrap after password change MUST NOT overwrite the updated password
+    bootstrapConfig.bootstrapSystemAdmin().run(new DefaultApplicationArguments());
+
+    // Old password rejected (401), new password accepted (200)
+    mockMvc
+        .perform(
+            post("/api/admin/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(new LoginRequest(email, initialPassword))))
+        .andExpect(status().isUnauthorized());
+
+    mockMvc
+        .perform(
+            post("/api/admin/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(new LoginRequest(email, updatedPassword))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountType").value("SYSTEM_ADMIN"))
+        .andExpect(jsonPath("$.password").doesNotExist())
+        .andExpect(jsonPath("$.passwordHash").doesNotExist());
+  }
+
+  @Test
+  void shouldAllowAdminToResetCompanyLoginEmailAndPassword() throws Exception {
+    seedSystemAdmin("ops-admin@example.com", "AdminPass123!", true);
+    AuthTokenResponse adminTokens =
+        objectMapper.readValue(
+            mockMvc
+                .perform(
+                    post("/api/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            objectMapper.writeValueAsString(
+                                new LoginRequest("ops-admin@example.com", "AdminPass123!"))))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            AuthTokenResponse.class);
+
+    CompanyResponse companyA =
+        objectMapper.readValue(
+            mockMvc
+                .perform(
+                    post("/api/admin/companies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            objectMapper.writeValueAsString(
+                                new CreateCompanyRequest(
+                                    "11222333000181",
+                                    "Company A",
+                                    "contact-a@example.com",
+                                    null,
+                                    null,
+                                    "owner-a@example.com",
+                                    "InitialPass123!"))))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            CompanyResponse.class);
+
+    mockMvc
+        .perform(
+            post("/api/admin/companies")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new CreateCompanyRequest(
+                            "52998224725",
+                            "Company B",
+                            "contact-b@example.com",
+                            null,
+                            null,
+                            "owner-b@example.com",
+                            "OtherPass123!"))))
+        .andExpect(status().isCreated());
+
+    AuthTokenResponse companyATokens =
+        objectMapper.readValue(
+            mockMvc
+                .perform(
+                    post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            objectMapper.writeValueAsString(
+                                new LoginRequest("owner-a@example.com", "InitialPass123!"))))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            AuthTokenResponse.class);
+
+    // Unauthenticated -> 401
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}/credentials", companyA.id())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ResetCompanyCredentialsRequest("new-a@example.com", null))))
+        .andExpect(status().isUnauthorized());
+
+    // Company account -> 403
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}/credentials", companyA.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ResetCompanyCredentialsRequest("new-a@example.com", null))))
+        .andExpect(status().isForbidden());
+
+    // Email collision with another company -> 409
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}/credentials", companyA.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ResetCompanyCredentialsRequest("OWNER-B@example.com", null))))
+        .andExpect(status().isConflict());
+
+    // Email collision with system admin -> 409
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}/credentials", companyA.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ResetCompanyCredentialsRequest("OPS-ADMIN@example.com", null))))
+        .andExpect(status().isConflict());
+
+    // Short password -> 400
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}/credentials", companyA.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ResetCompanyCredentialsRequest("owner-a@example.com", "short"))))
+        .andExpect(status().isBadRequest());
+
+    // Reset email only (keeps existing password) -> 200
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}/credentials", companyA.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ResetCompanyCredentialsRequest("  NEW-OWNER-A@example.com ", null))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountEmail").value("new-owner-a@example.com"))
+        .andExpect(jsonPath("$.password").doesNotExist())
+        .andExpect(jsonPath("$.passwordHash").doesNotExist());
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("owner-a@example.com", "InitialPass123!"))))
+        .andExpect(status().isUnauthorized());
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("new-owner-a@example.com", "InitialPass123!"))))
+        .andExpect(status().isOk());
+
+    // Reset both email and password -> 200
+    mockMvc
+        .perform(
+            put("/api/admin/companies/{id}/credentials", companyA.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new ResetCompanyCredentialsRequest(
+                            "final-owner-a@example.com", "ResetPass456!"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountEmail").value("final-owner-a@example.com"))
+        .andExpect(jsonPath("$.password").doesNotExist())
+        .andExpect(jsonPath("$.passwordHash").doesNotExist());
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("final-owner-a@example.com", "InitialPass123!"))))
+        .andExpect(status().isUnauthorized());
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest("final-owner-a@example.com", "ResetPass456!"))))
+        .andExpect(status().isOk());
   }
 }

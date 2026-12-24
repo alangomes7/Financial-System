@@ -66,6 +66,22 @@ public class CompanySettingsService {
     settings.setBrandPrimaryColor(normalizeHexColor(request.brandPrimaryColor(), "primary"));
     settings.setBrandSecondaryColor(normalizeHexColor(request.brandSecondaryColor(), "secondary"));
     settings.setBrandAccentColor(normalizeHexColor(request.brandAccentColor(), "accent"));
+    if (request.logoWidthPt() != null) {
+      if (Float.isNaN(request.logoWidthPt())
+          || request.logoWidthPt() < 16f
+          || request.logoWidthPt() > 300f) {
+        throw new BadRequestException("Logo width must be between 16 and 300 pt");
+      }
+      settings.setLogoWidthPt(request.logoWidthPt());
+    }
+    if (request.logoHeightPt() != null) {
+      if (Float.isNaN(request.logoHeightPt())
+          || request.logoHeightPt() < 12f
+          || request.logoHeightPt() > 200f) {
+        throw new BadRequestException("Logo height must be between 12 and 200 pt");
+      }
+      settings.setLogoHeightPt(request.logoHeightPt());
+    }
     settings = companySettingsRepository.save(settings);
     return toResponse(settings);
   }
@@ -183,6 +199,8 @@ public class CompanySettingsService {
         settings.getBrandPrimaryColor(),
         settings.getBrandSecondaryColor(),
         settings.getBrandAccentColor(),
+        settings.getLogoWidthPt(),
+        settings.getLogoHeightPt(),
         settings.getCreatedAt(),
         settings.getUpdatedAt());
   }

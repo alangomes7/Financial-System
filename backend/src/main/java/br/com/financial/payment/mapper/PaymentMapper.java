@@ -1,39 +1,40 @@
 package br.com.financial.payment.mapper;
 
 import br.com.financial.payment.dto.PaymentResponse;
-import br.com.financial.payment.entity.Payment;
+import br.com.financial.reservation.entity.ReservationPayment;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 @Component
 public class PaymentMapper {
 
-  public PaymentResponse toResponse(Payment payment) {
-    return toResponse(payment, null, null, null, null, null, null);
+  public PaymentResponse toResponse(ReservationPayment payment) {
+    return toResponse(payment, payment.getReservationId(), null, null, null, null, null);
   }
 
   public PaymentResponse toResponse(
-      Payment payment,
-      UUID saleId,
-      Integer saleNumber,
+      ReservationPayment payment,
+      UUID reservationId,
+      Integer reservationNumber,
       Integer installmentNumber,
       Integer totalInstallments) {
-    return toResponse(payment, saleId, saleNumber, installmentNumber, totalInstallments, null, null);
+    return toResponse(
+        payment, reservationId, reservationNumber, installmentNumber, totalInstallments, null, null);
   }
 
   public PaymentResponse toResponse(
-      Payment payment,
-      UUID saleId,
-      Integer saleNumber,
+      ReservationPayment payment,
+      UUID reservationId,
+      Integer reservationNumber,
       Integer installmentNumber,
       Integer totalInstallments,
       Integer paymentNumber,
       Integer expectedPayments) {
     return new PaymentResponse(
         payment.getId(),
-        payment.getInstallmentId(),
-        saleId,
-        saleNumber,
+        payment.getReservationInstallmentId(),
+        reservationId,
+        reservationNumber,
         installmentNumber,
         totalInstallments,
         paymentNumber,

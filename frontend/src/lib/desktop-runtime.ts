@@ -14,10 +14,22 @@ export interface DesktopBackendStatus {
   version: string;
 }
 
+interface TauriEventPayload<T> {
+  event: string;
+  id: number;
+  payload: T;
+}
+
 interface TauriWindow extends Window {
   __TAURI__?: {
     core?: {
       invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+    };
+    event?: {
+      listen?: <T>(
+        event: string,
+        handler: (evt: TauriEventPayload<T>) => void
+      ) => Promise<() => void>;
     };
   };
   __TAURI_INTERNALS__?: {
@@ -165,4 +177,47 @@ export function applyStagedDesktopRestore(): Promise<DesktopBackendStatus> {
 
 export function openExternalUrl(url: string): Promise<void> {
   return invokeTauri<void>("open_external_url", { url });
+}
+
+export const EVENT_DESKTOP_LOGOUT_REQUESTED = "desktop://logout-requested";
+
+export function loadDesktopSecureAuthSession(): Promise<string | null> {
+  return invokeTauri<string | null>("load_secure_auth_session");
+}
+
+export function saveDesktopSecureAuthSession(
+  sessionJson: string | null
+): Promise<void> {
+  return invokeTauri<void>("save_secure_auth_session", {
+    sessionJson: sessionJson ?? null,
+  });
+}
+
+export function clearDesktopSecureAuthSession(): Promise<void> {
+  return invokeTauri<void>("clear_secure_auth_session");
+}
+
+export function getDesktopAutostartEnabled(): Promise<boolean> {
+  return invokeTauri<boolean>("get_autostart_enabled");
+}
+
+export function setDesktopAutostartEnabled(enabled: boolean): Promise<boolean> {
+  return invokeTauri<boolean>("set_autostart_enabled", { enabled });
+}
+
+export async function listenDesktopEvent<T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void
+): Promise<() => void> {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const w = window as TauriWindow;
+  const listenFn = w.__TAURI__?.event?.listen;
+  if (!listenFn) {
+    return () => {};
+  }
+  return listenFn<T>(eventName, (evt) => {
+    handler(evt.payload);
+  });
 }

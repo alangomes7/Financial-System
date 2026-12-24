@@ -1,10 +1,14 @@
 package br.com.financial.pdf;
 
+import br.com.financial.company.entity.Company;
+import br.com.financial.pdf.design.CompanyPdfSettingsResponse;
 import com.lowagie.text.Font;
 import com.lowagie.text.FontFactory;
 import com.lowagie.text.pdf.BaseFont;
 import java.awt.Color;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
 import org.springframework.util.StringUtils;
 
 public final class PdfBrandingTheme {
@@ -31,6 +35,9 @@ public final class PdfBrandingTheme {
   private final Color accentHighlight;
   private final byte[] logoBytes;
   private final boolean customPalette;
+  private CompanyPdfSettingsResponse pdfSettings;
+  private Company company;
+  private Map<String, byte[]> assetBytes = Collections.emptyMap();
 
   private PdfBrandingTheme(
       Color primary,
@@ -165,6 +172,30 @@ public final class PdfBrandingTheme {
 
   public boolean isCustomPalette() {
     return customPalette;
+  }
+
+  public CompanyPdfSettingsResponse pdfSettings() {
+    return pdfSettings;
+  }
+
+  public Company company() {
+    return company;
+  }
+
+  public Map<String, byte[]> assetBytes() {
+    return assetBytes != null ? assetBytes : Collections.emptyMap();
+  }
+
+  public PdfBrandingTheme withPdfDesign(CompanyPdfSettingsResponse pdfSettings, Company company) {
+    return withPdfDesign(pdfSettings, company, Collections.emptyMap());
+  }
+
+  public PdfBrandingTheme withPdfDesign(
+      CompanyPdfSettingsResponse pdfSettings, Company company, Map<String, byte[]> assetBytes) {
+    this.pdfSettings = pdfSettings;
+    this.company = company;
+    this.assetBytes = assetBytes != null ? assetBytes : Collections.emptyMap();
+    return this;
   }
 
   public Font titleFont() {

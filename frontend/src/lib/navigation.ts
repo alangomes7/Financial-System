@@ -16,7 +16,7 @@ export type NavIconName =
   | "BellRing"
   | "MessageCircle"
   | "Settings"
-  | "Palette"
+  | "FileText"
   | "Building2"
   | "Shield";
 
@@ -59,29 +59,16 @@ export const COMPANY_NAV_ITEMS: NavItem[] = [
         ],
       },
       {
-        id: "commercial-sales",
-        labelKey: "sales",
-        icon: "ShoppingCart",
-        href: "/sales",
-        children: [
-          { id: "sales-all", labelKey: "allSales", href: "/sales" },
-          { id: "sales-new", labelKey: "newSale", href: "/sales/new" },
-          { id: "sales-draft", labelKey: "draftSales", href: "/sales?status=DRAFT" },
-          { id: "sales-confirmed", labelKey: "confirmedSales", href: "/sales?status=CONFIRMED" },
-          { id: "sales-cancelled", labelKey: "cancelledSales", href: "/sales?status=CANCELLED" },
-        ],
-      },
-      {
         id: "commercial-reservations",
         labelKey: "reservations",
         icon: "BookmarkCheck",
         href: "/reservations",
         children: [
           { id: "reservations-all", labelKey: "allReservations", href: "/reservations" },
-          { id: "reservations-pending", labelKey: "pendingReservations", href: "/reservations?status=PENDING" },
-          { id: "reservations-partial", labelKey: "partiallyPaidReservations", href: "/reservations?status=PARTIALLY_PAID" },
-          { id: "reservations-paid", labelKey: "fullyPaidReservations", href: "/reservations?status=FULLY_PAID" },
-          { id: "reservations-delivered", labelKey: "deliveredReservations", href: "/reservations?status=DELIVERED" },
+          { id: "reservations-stage", labelKey: "pendingReservations", href: "/reservations?view=reservations" },
+          { id: "reservations-confirmed", labelKey: "confirmedSales", href: "/reservations?status=CONFIRMED" },
+          { id: "reservations-salles", labelKey: "salles", href: "/reservations?view=salles" },
+          { id: "reservations-cancelled", labelKey: "cancelledSales", href: "/reservations?status=CANCELLED" },
         ],
       },
     ],
@@ -153,7 +140,7 @@ export const COMPANY_NAV_ITEMS: NavItem[] = [
     href: "/settings",
     children: [
       { id: "settings-profile", labelKey: "companyProfile", icon: "Building2", href: "/company-profile" },
-      { id: "settings-branding", labelKey: "brandingPdf", icon: "Palette", href: "/settings?tab=branding" },
+      { id: "settings-branding", labelKey: "brandingPdf", icon: "FileText", href: "/settings?tab=branding" },
     ],
   },
 ];

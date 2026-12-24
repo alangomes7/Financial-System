@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { FormField, inputClassName } from "@/components/ui/FormField";
-import { installmentsApi, paymentsApi, reservationsApi } from "@/lib/api";
+import { reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
   formatCurrency,
@@ -21,6 +21,7 @@ import {
   formatReservationPaymentLabel,
   formatSaleInstallmentLabel,
   formatSalePaymentLabel,
+  isSalleRecord,
   toIsoInstantFromLocalInput,
   toLocalDateTimeInputValue,
 } from "@/lib/format";
@@ -28,7 +29,6 @@ import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
 import type {
   PaymentMethod,
-  PaymentResponse,
   PaymentStatus,
   ReservationPaymentResponse,
 } from "@/types/api";
@@ -54,31 +54,18 @@ const EDITABLE_METHODS: PaymentMethod[] = [
 
 type PaymentSource = "ALL" | "SALE" | "RESERVATION";
 
-type UnifiedPaymentRow =
-  | {
-      source: "SALE";
-      id: string;
-      amount: number;
-      paymentMethod: PaymentMethod;
-      paymentDate: string;
-      status: PaymentStatus;
-      transactionReference: string | null;
-      notes: string | null;
-      createdAt: string;
-      raw: PaymentResponse;
-    }
-  | {
-      source: "RESERVATION";
-      id: string;
-      amount: number;
-      paymentMethod: PaymentMethod;
-      paymentDate: string;
-      status: PaymentStatus;
-      transactionReference: string | null;
-      notes: string | null;
-      createdAt: string;
-      raw: ReservationPaymentResponse;
-    };
+type UnifiedPaymentRow = {
+  source: "SALE" | "RESERVATION";
+  id: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  paymentDate: string;
+  status: PaymentStatus;
+  transactionReference: string | null;
+  notes: string | null;
+  createdAt: string;
+  raw: ReservationPaymentResponse;
+};
 
 function PaymentsContent() {
   const router = useRouter();
@@ -112,48 +99,33 @@ function PaymentsContent() {
   const loadPayments = useCallback(async () => {
     setLoading(true);
     try {
-      const [saleRes, resRes] = await Promise.all([
-        sourceParam === "RESERVATION"
-          ? Promise.resolve<PaymentResponse[]>([])
-          : paymentsApi.list({
-              status: statusParam || undefined,
-              paymentMethod: methodParam || undefined,
-            }),
-        sourceParam === "SALE"
-          ? Promise.resolve<ReservationPaymentResponse[]>([])
-          : reservationsApi.listPayments({
-              status: statusParam || undefined,
-              paymentMethod: methodParam || undefined,
-            }),
-      ]);
-      const combined: UnifiedPaymentRow[] = [
-        ...saleRes.map((p) => ({
-          source: "SALE" as const,
-          id: p.id,
-          amount: p.amount,
-          paymentMethod: p.paymentMethod,
-          paymentDate: p.paymentDate,
-          status: p.status,
-          transactionReference: p.transactionReference,
-          notes: p.notes,
-          createdAt: p.createdAt,
-          raw: p,
-        })),
-        ...resRes.map((p) => ({
-          source: "RESERVATION" as const,
-          id: p.id,
-          amount: p.amount,
-          paymentMethod: p.paymentMethod,
-          paymentDate: p.paymentDate,
-          status: p.status,
-          transactionReference: p.transactionReference,
-          notes: p.notes,
-          createdAt: p.createdAt,
-          raw: p,
-        })),
-      ].sort(
-        (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
-      );
+      const resList = await reservationsApi.listPayments({
+        status: statusParam || undefined,
+        paymentMethod: methodParam || undefined,
+      });
+      const combined: UnifiedPaymentRow[] = resList
+        .map((p) => {
+          const isSalle = isSalleRecord({
+            status: p.reservationStatus,
+            origin: p.reservationOrigin,
+          });
+          return {
+            source: (isSalle ? "SALE" : "RESERVATION") as "SALE" | "RESERVATION",
+            id: p.id,
+            amount: p.amount,
+            paymentMethod: p.paymentMethod,
+            paymentDate: p.paymentDate,
+            status: p.status,
+            transactionReference: p.transactionReference,
+            notes: p.notes,
+            createdAt: p.createdAt,
+            raw: p,
+          };
+        })
+        .filter((row) => sourceParam === "ALL" || row.source === sourceParam)
+        .sort(
+          (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
+        );
       setPayments(combined);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
@@ -184,19 +156,14 @@ function PaymentsContent() {
     setCorrRef(p.transactionReference || "");
     setCorrNotes(p.notes || "");
     try {
-      if (p.source === "SALE") {
-        const inst = await installmentsApi.get(p.raw.installmentId);
-        setCorrMaxPayable(Number(inst.outstandingBalance) + Number(p.amount));
-      } else {
-        const res = await reservationsApi.getById(p.raw.reservationId);
-        const inst = p.raw.reservationInstallmentId
-          ? (res.installments || []).find((i) => i.id === p.raw.reservationInstallmentId)
-          : undefined;
-        setCorrMaxPayable(
-          (inst ? Number(inst.outstandingBalance) : Number(res.outstandingBalance)) +
-            Number(p.amount)
-        );
-      }
+      const res = await reservationsApi.getById(p.raw.reservationId);
+      const inst = p.raw.reservationInstallmentId
+        ? (res.installments || []).find((i) => i.id === p.raw.reservationInstallmentId)
+        : undefined;
+      setCorrMaxPayable(
+        (inst ? Number(inst.outstandingBalance) : Number(res.outstandingBalance)) +
+          Number(p.amount)
+      );
     } catch {
       setCorrMaxPayable(null);
     }
@@ -208,11 +175,7 @@ function PaymentsContent() {
     setActing(true);
     try {
       const payload = { notes: actionNotes.trim() || null };
-      if (refundTarget.source === "SALE") {
-        await paymentsApi.refund(refundTarget.id, payload);
-      } else {
-        await reservationsApi.refundPayment(refundTarget.raw.reservationId, refundTarget.id, payload);
-      }
+      await reservationsApi.refundPayment(refundTarget.raw.reservationId, refundTarget.id, payload);
       toast.success(t.payments.paymentRefundedToast);
       setRefundTarget(null);
       setActionNotes("");
@@ -228,11 +191,7 @@ function PaymentsContent() {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      if (deleteTarget.source === "SALE") {
-        await paymentsApi.delete(deleteTarget.id);
-      } else {
-        await reservationsApi.deletePayment(deleteTarget.raw.reservationId, deleteTarget.id);
-      }
+      await reservationsApi.deletePayment(deleteTarget.raw.reservationId, deleteTarget.id);
       toast.success(t.payments.paymentDeletedToast);
       setDeleteTarget(null);
       await loadPayments();
@@ -253,29 +212,18 @@ function PaymentsContent() {
     }
     setSavingCorrection(true);
     try {
-      if (correctTarget.source === "SALE") {
-        await paymentsApi.delete(correctTarget.id);
-        await paymentsApi.register(correctTarget.raw.installmentId, {
-          amount: Number(parsedAmount.toFixed(2)),
-          paymentMethod: corrMethod,
-          paymentDate: toIsoInstantFromLocalInput(corrDate),
-          transactionReference: corrRef.trim() || null,
-          notes: corrNotes.trim() || null,
-        });
-      } else {
-        await reservationsApi.deletePayment(
-          correctTarget.raw.reservationId,
-          correctTarget.id
-        );
-        await reservationsApi.recordPayment(correctTarget.raw.reservationId, {
-          reservationInstallmentId: correctTarget.raw.reservationInstallmentId || null,
-          amount: Number(parsedAmount.toFixed(2)),
-          paymentMethod: corrMethod,
-          paymentDate: toIsoInstantFromLocalInput(corrDate),
-          transactionReference: corrRef.trim() || null,
-          notes: corrNotes.trim() || null,
-        });
-      }
+      await reservationsApi.deletePayment(
+        correctTarget.raw.reservationId,
+        correctTarget.id
+      );
+      await reservationsApi.recordPayment(correctTarget.raw.reservationId, {
+        reservationInstallmentId: correctTarget.raw.reservationInstallmentId || null,
+        amount: Number(parsedAmount.toFixed(2)),
+        paymentMethod: corrMethod,
+        paymentDate: toIsoInstantFromLocalInput(corrDate),
+        transactionReference: corrRef.trim() || null,
+        notes: corrNotes.trim() || null,
+      });
       toast.success(t.payments.paymentCorrectedToast);
       setCorrectTarget(null);
       await loadPayments();
@@ -291,8 +239,8 @@ function PaymentsContent() {
     if (row.source === "SALE") {
       return formatSalePaymentLabel(
         {
-          saleNumber: row.raw.saleNumber,
-          saleId: row.raw.saleId,
+          saleNumber: row.raw.reservationNumber,
+          saleId: row.raw.reservationId,
           paymentNumber: row.raw.paymentNumber,
           expectedPayments: row.raw.expectedPayments,
         },
@@ -311,36 +259,32 @@ function PaymentsContent() {
   };
 
   const formatInstallmentRowLabel = (row: UnifiedPaymentRow) => {
-    if (row.source === "SALE") {
-      return row.raw.installmentNumber != null || row.raw.saleId
-        ? formatSaleInstallmentLabel(
-            {
-              saleNumber: row.raw.saleNumber,
-              saleId: row.raw.saleId,
-              installmentNumber: row.raw.installmentNumber,
-              totalInstallments: row.raw.totalInstallments,
-            },
-            locale
-          )
-        : "—";
+    if (row.raw.installmentNumber == null) {
+      return t.reservations.unassignedPayment;
     }
-    return row.raw.installmentNumber != null
-      ? formatReservationInstallmentLabel(
-          {
-            reservationNumber: row.raw.reservationNumber,
-            reservationId: row.raw.reservationId,
-            installmentNumber: row.raw.installmentNumber,
-            totalInstallments: row.raw.totalInstallments,
-          },
-          locale
-        )
-      : t.reservations.unassignedPayment;
+    if (row.source === "SALE") {
+      return formatSaleInstallmentLabel(
+        {
+          saleNumber: row.raw.reservationNumber,
+          saleId: row.raw.reservationId,
+          installmentNumber: row.raw.installmentNumber,
+          totalInstallments: row.raw.totalInstallments,
+        },
+        locale
+      );
+    }
+    return formatReservationInstallmentLabel(
+      {
+        reservationNumber: row.raw.reservationNumber,
+        reservationId: row.raw.reservationId,
+        installmentNumber: row.raw.installmentNumber,
+        totalInstallments: row.raw.totalInstallments,
+      },
+      locale
+    );
   };
 
   const detailHrefForRow = (row: UnifiedPaymentRow): string | null => {
-    if (row.source === "SALE") {
-      return row.raw.saleId ? `/sales/detail?id=${row.raw.saleId}` : null;
-    }
     return `/reservations/detail?id=${row.raw.reservationId}`;
   };
 

@@ -11,7 +11,7 @@ public class StockMovementMapper {
     return new StockMovementResponse(
         movement.getId(),
         movement.getProductId(),
-        movement.getSaleId(),
+        movement.getReservationId(),
         movement.getMovementType(),
         movement.getQuantityChange(),
         movement.getPreviousQuantity(),

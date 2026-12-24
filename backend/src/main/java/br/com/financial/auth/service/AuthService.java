@@ -3,9 +3,12 @@ package br.com.financial.auth.service;
 import br.com.financial.admin.entity.SystemAdmin;
 import br.com.financial.admin.repository.SystemAdminRepository;
 import br.com.financial.auth.dto.AuthTokenResponse;
+import br.com.financial.auth.dto.ChangePasswordRequest;
 import br.com.financial.auth.dto.CurrentUserResponse;
 import br.com.financial.auth.dto.LoginRequest;
+import br.com.financial.auth.dto.LogoutRequest;
 import br.com.financial.auth.dto.RefreshTokenRequest;
+import br.com.financial.common.exception.BadRequestException;
 import br.com.financial.common.exception.ForbiddenException;
 import br.com.financial.common.exception.UnauthorizedException;
 import br.com.financial.company.entity.Company;
@@ -135,9 +138,44 @@ public class AuthService {
     return issueTokens(toPrincipal(admin));
   }
 
+  @Transactional
+  public void changeAdminPassword(
+      AuthenticatedPrincipal principal, ChangePasswordRequest request) {
+    if (principal == null || principal.accountType() != AccountType.SYSTEM_ADMIN) {
+      throw new ForbiddenException("Only system administrators can change this password");
+    }
+
+    SystemAdmin admin =
+        systemAdminRepository
+            .findById(principal.accountId())
+            .orElseThrow(() -> new UnauthorizedException("Administrator account not found"));
+
+    ensureAdminActive(admin);
+
+    if (!passwordEncoder.matches(request.currentPassword(), admin.getPasswordHash())) {
+      throw new BadRequestException("Current password is incorrect");
+    }
+
+    if (passwordEncoder.matches(request.newPassword(), admin.getPasswordHash())) {
+      throw new BadRequestException("New password must be different from current password");
+    }
+
+    admin.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+    systemAdminRepository.save(admin);
+  }
+
   public CurrentUserResponse getCurrentUser(AuthenticatedPrincipal principal) {
     return new CurrentUserResponse(
         principal.accountId(), principal.accountType(), principal.companyId(), principal.email());
+  }
+
+  public void logout(String bearerHeader, LogoutRequest request) {
+    if (bearerHeader != null && bearerHeader.startsWith("Bearer ")) {
+      jwtTokenService.revokeIfValid(bearerHeader.substring("Bearer ".length()));
+    }
+    if (request != null && request.refreshToken() != null) {
+      jwtTokenService.revokeIfValid(request.refreshToken());
+    }
   }
 
   private AuthTokenResponse issueTokens(AuthenticatedPrincipal principal) {

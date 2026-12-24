@@ -8,10 +8,15 @@ import br.com.financial.reservation.dto.ReservationInstallmentResponse;
 import br.com.financial.reservation.dto.ReservationItemResponse;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
+import br.com.financial.reservation.dto.ReservationStatusHistoryResponse;
+import br.com.financial.reservation.entity.InstallmentConfigurationMode;
 import br.com.financial.reservation.entity.Reservation;
 import br.com.financial.reservation.entity.ReservationInstallment;
 import br.com.financial.reservation.entity.ReservationItem;
+import br.com.financial.reservation.entity.ReservationOrigin;
 import br.com.financial.reservation.entity.ReservationPayment;
+import br.com.financial.reservation.entity.ReservationStatus;
+import br.com.financial.reservation.entity.ReservationStatusHistory;
 import br.com.financial.reservation.service.ReservationCalculationService.ReservationFinancialSummary;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,6 +30,16 @@ import org.springframework.util.StringUtils;
 @Component
 public class ReservationMapper {
 
+  private final br.com.financial.installment.service.FinancialStatusService financialStatusService;
+  private final java.time.Clock clock;
+
+  public ReservationMapper(
+      br.com.financial.installment.service.FinancialStatusService financialStatusService,
+      java.time.Clock clock) {
+    this.financialStatusService = financialStatusService;
+    this.clock = clock;
+  }
+
   public ReservationItemResponse toItemResponse(ReservationItem item) {
     return new ReservationItemResponse(
         item.getId(),
@@ -34,24 +49,27 @@ public class ReservationMapper {
         item.getUnitPrice());
   }
 
+  public ReservationStatusHistoryResponse toStatusHistoryResponse(
+      ReservationStatusHistory history) {
+    return new ReservationStatusHistoryResponse(
+        history.getId(),
+        history.getFromStatus(),
+        history.getToStatus(),
+        history.getChangedBy(),
+        history.getReason(),
+        history.getChangedAt());
+  }
+
   public ReservationInstallmentResponse toInstallmentResponse(
       ReservationInstallment installment,
       Integer reservationNumber,
       int totalInstallments,
       BigDecimal paidAmount) {
-    BigDecimal normalizedPaid =
-        (paidAmount == null ? BigDecimal.ZERO : paidAmount).setScale(2, RoundingMode.HALF_UP);
+    java.time.LocalDate today = java.time.LocalDate.now(clock);
+    var statusSummary =
+        financialStatusService.calculateInstallmentStatus(
+            installment.getAmount(), paidAmount, installment.getDueDate(), today);
     BigDecimal total = installment.getAmount().setScale(2, RoundingMode.HALF_UP);
-    BigDecimal outstanding =
-        total.subtract(normalizedPaid).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
-    InstallmentStatus status;
-    if (outstanding.compareTo(BigDecimal.ZERO) == 0) {
-      status = InstallmentStatus.PAID;
-    } else if (normalizedPaid.compareTo(BigDecimal.ZERO) > 0) {
-      status = InstallmentStatus.PARTIALLY_PAID;
-    } else {
-      status = InstallmentStatus.PENDING;
-    }
     return new ReservationInstallmentResponse(
         installment.getId(),
         installment.getReservationId(),
@@ -59,10 +77,12 @@ public class ReservationMapper {
         installment.getInstallmentNumber(),
         totalInstallments > 0 ? totalInstallments : null,
         total,
-        normalizedPaid,
-        outstanding,
-        status,
+        statusSummary.paidAmount(),
+        statusSummary.outstandingBalance(),
+        statusSummary.status(),
         installment.getDueDate(),
+        installment.isManualAmount(),
+        installment.getDescription(),
         installment.getCreatedAt(),
         installment.getUpdatedAt());
   }
@@ -87,6 +107,26 @@ public class ReservationMapper {
       Integer totalInstallments,
       Integer paymentNumber,
       Integer expectedPayments) {
+    return toPaymentResponse(
+        payment,
+        reservationNumber,
+        installmentNumber,
+        totalInstallments,
+        paymentNumber,
+        expectedPayments,
+        null,
+        null);
+  }
+
+  public ReservationPaymentResponse toPaymentResponse(
+      ReservationPayment payment,
+      Integer reservationNumber,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      Integer paymentNumber,
+      Integer expectedPayments,
+      ReservationStatus reservationStatus,
+      ReservationOrigin reservationOrigin) {
     return new ReservationPaymentResponse(
         payment.getId(),
         payment.getReservationId(),
@@ -102,7 +142,9 @@ public class ReservationMapper {
         payment.getStatus(),
         payment.getTransactionReference(),
         payment.getNotes(),
-        payment.getCreatedAt());
+        payment.getCreatedAt(),
+        reservationStatus,
+        reservationOrigin);
   }
 
   public ReservationResponse toResponse(
@@ -113,6 +155,19 @@ public class ReservationMapper {
       Map<UUID, BigDecimal> paidByInstallmentId,
       List<ReservationPayment> payments,
       ReservationFinancialSummary summary) {
+    return toResponse(
+        reservation, customer, items, installments, paidByInstallmentId, payments, summary, List.of());
+  }
+
+  public ReservationResponse toResponse(
+      Reservation reservation,
+      Customer customer,
+      List<ReservationItem> items,
+      List<ReservationInstallment> installments,
+      Map<UUID, BigDecimal> paidByInstallmentId,
+      List<ReservationPayment> payments,
+      ReservationFinancialSummary summary,
+      List<ReservationStatusHistory> statusHistory) {
     String customerName = customer != null ? customer.getName() : "";
     String customerCpf = customer != null ? customer.getCpf() : null;
     String customerPhoto = null;
@@ -164,13 +219,21 @@ public class ReservationMapper {
                       instNum,
                       instNum != null && totalInstallments > 0 ? totalInstallments : null,
                       pos != null ? pos.paymentNumber() : null,
-                      pos != null ? pos.expectedPayments() : null);
+                      pos != null ? pos.expectedPayments() : null,
+                      reservation.getStatus(),
+                      reservation.getOrigin());
                 })
             .toList();
+
+    List<ReservationStatusHistoryResponse> historyResponses =
+        statusHistory == null
+            ? List.of()
+            : statusHistory.stream().map(this::toStatusHistoryResponse).toList();
 
     return new ReservationResponse(
         reservation.getId(),
         reservation.getReservationNumber(),
+        reservation.getLegacySaleNumber(),
         reservation.getCustomerId(),
         customerName,
         customerCpf,
@@ -178,18 +241,31 @@ public class ReservationMapper {
         reservation.getReservationDate(),
         reservation.getExpectedDeliveryDate(),
         summary.totalAmount(),
+        reservation.getDiscountAmount() != null ? reservation.getDiscountAmount() : BigDecimal.ZERO,
+        reservation.getPaymentDay(),
         summary.paidAmount(),
         summary.outstandingBalance(),
         summary.completionPercentage(),
         summary.confirmedPaymentsCount(),
         reservation.getStatus(),
+        reservation.getOrigin() != null ? reservation.getOrigin() : ReservationOrigin.RESERVATION,
+        summary.financialStatus(),
+        reservation.getStatus().allowedTransitions(),
+        reservation.isStockAllocated(),
         reservation.getNotes(),
-        reservation.getDeliveredAt(),
+        reservation.getConfirmedAt(),
+        reservation.getSalleAt(),
         reservation.getCancelledAt(),
         reservation.getCreatedAt(),
         reservation.getUpdatedAt(),
         items.stream().map(this::toItemResponse).toList(),
         installmentResponses,
-        paymentResponses);
+        paymentResponses,
+        historyResponses,
+        reservation.getSaleName(),
+        reservation.isCustomName(),
+        reservation.getInstallmentConfigurationMode() != null
+            ? reservation.getInstallmentConfigurationMode()
+            : InstallmentConfigurationMode.EQUAL);
   }
 }

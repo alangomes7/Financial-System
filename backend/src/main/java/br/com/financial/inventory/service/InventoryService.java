@@ -97,7 +97,7 @@ public class InventoryService {
 
   @Transactional
   public StockMovementResponse deductStock(
-      UUID companyId, UUID productId, int quantity, UUID saleId, String reason) {
+      UUID companyId, UUID productId, int quantity, UUID reservationId, String reason) {
     if (quantity <= 0) {
       throw new BadRequestException("Deduction quantity must be greater than zero");
     }
@@ -120,7 +120,7 @@ public class InventoryService {
         buildMovement(
             companyId,
             product.getId(),
-            saleId,
+            reservationId,
             StockMovementType.SALE,
             quantityChange,
             previousQuantity,
@@ -198,9 +198,9 @@ public class InventoryService {
     String shortId = reservationId.toString().substring(0, 8).toUpperCase();
     applyBatchStockChange(
         companyId,
-        null,
+        reservationId,
         quantitiesByProductId,
-        StockMovementType.ADJUSTMENT,
+        StockMovementType.SALE,
         -1,
         "Reservation #" + shortId + " allocation",
         false);
@@ -212,7 +212,7 @@ public class InventoryService {
     String shortId = reservationId.toString().substring(0, 8).toUpperCase();
     applyBatchStockChange(
         companyId,
-        null,
+        reservationId,
         quantitiesByProductId,
         StockMovementType.CANCELLATION,
         1,
@@ -348,7 +348,7 @@ public class InventoryService {
   private static StockMovement buildMovement(
       UUID companyId,
       UUID productId,
-      UUID saleId,
+      UUID reservationId,
       StockMovementType type,
       int quantityChange,
       int previousQuantity,
@@ -357,7 +357,7 @@ public class InventoryService {
     StockMovement movement = new StockMovement();
     movement.setCompanyId(companyId);
     movement.setProductId(productId);
-    movement.setSaleId(saleId);
+    movement.setReservationId(reservationId);
     movement.setMovementType(type);
     movement.setQuantityChange(quantityChange);
     movement.setPreviousQuantity(previousQuantity);

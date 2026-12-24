@@ -158,43 +158,40 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
                     1))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Customer CPF length & partial soft-delete unique index
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
-                    UUID.randomUUID().toString(),
-                    companyA.toString(),
-                    "1234567890",
-                    "Bad CPF"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
+    // Customer partial soft-delete unique index
     UUID customerA1 = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
+        "INSERT INTO customers (id, company_id, cpf, document_number, name) VALUES (?, ?, ?, ?, ?)",
         customerA1.toString(),
         companyA.toString(),
+        "52998224725",
         "52998224725",
         "Customer A1");
 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
+                    "INSERT INTO customers (id, company_id, cpf, document_number, name) VALUES (?, ?, ?, ?, ?)",
                     UUID.randomUUID().toString(),
                     companyA.toString(),
+                    "52998224725",
                     "52998224725",
                     "Customer A1 Dup"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
     jdbcTemplate.update(
         "UPDATE customers SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", customerA1.toString());
-    jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
-        UUID.randomUUID().toString(),
-        companyA.toString(),
-        "52998224725",
-        "Customer A1 Recreated");
+    // Active/soft-deleted customer uniqueness enforced by uq (company_id, document_number)
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO customers (id, company_id, cpf, document_number, name) VALUES (?, ?, ?, ?, ?)",
+                    UUID.randomUUID().toString(),
+                    companyA.toString(),
+                    "52998224725",
+                    "52998224725",
+                    "Customer A1 Recreated"))
+        .isInstanceOf(DataIntegrityViolationException.class);
   }
 
   @Test
@@ -218,9 +215,10 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
 
     UUID customerA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
+        "INSERT INTO customers (id, company_id, cpf, document_number, name) VALUES (?, ?, ?, ?, ?)",
         customerA.toString(),
         companyA.toString(),
+        "52998224725",
         "52998224725",
         "Customer A");
 
@@ -259,108 +257,112 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
                     15))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Cross-tenant sale rejected
+    // Cross-tenant reservation rejected
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO sales (id, company_id, customer_id, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID().toString(),
                     companyB.toString(),
                     customerA.toString(),
+                    1,
                     19.99,
                     0.00,
-                    "DRAFT"))
+                    "PENDING"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    UUID saleA = UUID.randomUUID();
+    UUID reservationA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO sales (id, company_id, customer_id, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?)",
-        saleA.toString(),
+        "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        reservationA.toString(),
         companyA.toString(),
         customerA.toString(),
+        1,
         59.97,
         0.00,
-        "DRAFT");
+        "PENDING");
 
-    // Decimal subtotal check (3 * 19.99 = 59.97) must succeed, mismatched subtotal must fail
+    // Reservation item insert succeeds
     jdbcTemplate.update(
-        "INSERT INTO sale_items (id, company_id, sale_id, product_id, product_name, quantity, unit_price, subtotal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO reservation_items (id, company_id, reservation_id, product_id, product_name, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?)",
         UUID.randomUUID().toString(),
         companyA.toString(),
-        saleA.toString(),
+        reservationA.toString(),
         productA.toString(),
         "Widget",
         3,
-        19.99,
-        59.97);
+        19.99);
 
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO sale_items (id, company_id, sale_id, product_id, product_name, quantity, unit_price, subtotal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID().toString(),
-                    companyA.toString(),
-                    saleA.toString(),
-                    productA.toString(),
-                    "Widget",
-                    2,
-                    20.00,
-                    39.00))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    // Installment + cross-tenant payment rejected
+    // Reservation installment + cross-tenant payment rejected
     UUID installmentA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO installments (id, company_id, sale_id, installment_number, amount, due_date) VALUES (?, ?, ?, ?, ?, CURRENT_DATE)",
+        "INSERT INTO reservation_installments (id, company_id, reservation_id, installment_number, amount, original_amount, due_date) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE)",
         installmentA.toString(),
         companyA.toString(),
-        saleA.toString(),
+        reservationA.toString(),
         1,
+        59.97,
         59.97);
 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO payments (id, company_id, installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservation_payments (id, company_id, reservation_id, reservation_installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID().toString(),
                     companyB.toString(),
+                    reservationA.toString(),
                     installmentA.toString(),
                     10.00,
                     "PIX",
                     "CONFIRMED"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Reminder EXTERNAL channel & idempotency_key uniqueness
+    // Invalid reservation status rejected
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID().toString(),
+                    companyA.toString(),
+                    customerA.toString(),
+                    2,
+                    10.00,
+                    0.00,
+                    "INVALID_STATUS"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // company_pdf_settings unique per company and valid page_size check
     jdbcTemplate.update(
-        "INSERT INTO company_settings (id, company_id, default_reminder_channel) VALUES (?, ?, ?)",
+        "INSERT INTO company_pdf_settings (id, company_id, page_size, page_orientation, header_enabled, footer_enabled) VALUES (?, ?, ?, ?, ?, ?)",
         UUID.randomUUID().toString(),
         companyA.toString(),
-        "EXTERNAL");
-
-    UUID reminderA = UUID.randomUUID();
-    jdbcTemplate.update(
-        "INSERT INTO reminders (id, company_id, customer_id, channel, trigger_type, status, message, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        reminderA.toString(),
-        companyA.toString(),
-        customerA.toString(),
-        "EXTERNAL",
-        "MANUAL",
-        "PENDING",
-        "Offline reminder",
-        "IDEMP:1");
+        "A4",
+        "PORTRAIT",
+        1,
+        1);
 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO reminders (id, company_id, customer_id, channel, trigger_type, status, message, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO company_pdf_settings (id, company_id, page_size, page_orientation, header_enabled, footer_enabled) VALUES (?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID().toString(),
                     companyA.toString(),
-                    customerA.toString(),
-                    "EXTERNAL",
-                    "MANUAL",
-                    "PENDING",
-                    "Dup",
-                    "IDEMP:1"))
+                    "A4",
+                    "PORTRAIT",
+                    1,
+                    1))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO company_pdf_settings (id, company_id, page_size, page_orientation, header_enabled, footer_enabled) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID().toString(),
+                    companyB.toString(),
+                    "INVALID_SIZE",
+                    "PORTRAIT",
+                    1,
+                    1))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 }

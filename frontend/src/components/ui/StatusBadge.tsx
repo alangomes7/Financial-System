@@ -86,6 +86,7 @@ export function getStatusTone(status: string): BadgeTone {
     case "CANCELLATION":
       return "neutral";
     case "SALE":
+    case "SALLE":
     case "EXTERNAL":
       return "purple";
     default:
@@ -102,6 +103,7 @@ export function EnumBadge({
     | "saleStatus"
     | "saleFinancialStatus"
     | "reservationStatus"
+    | "reservationFinancialStatus"
     | "installmentStatus"
     | "paymentMethod"
     | "paymentStatus"

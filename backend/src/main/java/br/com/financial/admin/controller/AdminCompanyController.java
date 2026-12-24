@@ -2,6 +2,7 @@ package br.com.financial.admin.controller;
 
 import br.com.financial.company.dto.CompanyResponse;
 import br.com.financial.company.dto.CreateCompanyRequest;
+import br.com.financial.company.dto.ResetCompanyCredentialsRequest;
 import br.com.financial.company.dto.UpdateCompanyRequest;
 import br.com.financial.company.entity.CompanyStatus;
 import br.com.financial.company.service.CompanyService;
@@ -50,6 +51,12 @@ public class AdminCompanyController {
   public ResponseEntity<CompanyResponse> updateCompany(
       @PathVariable UUID id, @Valid @RequestBody UpdateCompanyRequest request) {
     return ResponseEntity.ok(companyService.updateCompany(id, request));
+  }
+
+  @PutMapping("/{id}/credentials")
+  public ResponseEntity<CompanyResponse> resetCompanyCredentials(
+      @PathVariable UUID id, @Valid @RequestBody ResetCompanyCredentialsRequest request) {
+    return ResponseEntity.ok(companyService.resetCompanyCredentials(id, request));
   }
 
   @PostMapping("/{id}/activate")

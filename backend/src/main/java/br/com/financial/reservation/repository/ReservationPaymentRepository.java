@@ -11,11 +11,20 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface ReservationPaymentRepository extends JpaRepository<ReservationPayment, UUID> {
+public interface ReservationPaymentRepository
+    extends JpaRepository<ReservationPayment, UUID>, JpaSpecificationExecutor<ReservationPayment> {
+
+  Optional<ReservationPayment> findByIdAndCompanyId(UUID id, UUID companyId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT p FROM ReservationPayment p WHERE p.id = :id AND p.companyId = :companyId")
+  Optional<ReservationPayment> findByIdAndCompanyIdForUpdate(
+      @Param("id") UUID id, @Param("companyId") UUID companyId);
 
   Optional<ReservationPayment> findByIdAndCompanyIdAndReservationId(
       UUID id, UUID companyId, UUID reservationId);
@@ -30,6 +39,9 @@ public interface ReservationPaymentRepository extends JpaRepository<ReservationP
 
   List<ReservationPayment> findAllByCompanyIdOrderByPaymentDateDescCreatedAtDesc(UUID companyId);
 
+  List<ReservationPayment> findAllByCompanyIdAndStatusOrderByPaymentDateDescCreatedAtDesc(
+      UUID companyId, PaymentStatus status);
+
   List<ReservationPayment> findAllByCompanyIdAndReservationIdOrderByPaymentDateDescCreatedAtDesc(
       UUID companyId, UUID reservationId);
 
@@ -37,8 +49,14 @@ public interface ReservationPaymentRepository extends JpaRepository<ReservationP
       findAllByCompanyIdAndReservationIdInOrderByPaymentDateDescCreatedAtDesc(
           UUID companyId, Collection<UUID> reservationIds);
 
+  List<ReservationPayment>
+      findAllByCompanyIdAndReservationInstallmentIdInOrderByPaymentDateDescCreatedAtDesc(
+          UUID companyId, Collection<UUID> installmentIds);
+
   boolean existsByCompanyIdAndReservationIdAndStatus(
       UUID companyId, UUID reservationId, PaymentStatus status);
+
+  void deleteAllByCompanyIdAndReservationId(UUID companyId, UUID reservationId);
 
   @Query(
       """

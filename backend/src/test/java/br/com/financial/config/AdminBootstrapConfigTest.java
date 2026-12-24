@@ -1,6 +1,7 @@
 package br.com.financial.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -14,6 +15,7 @@ import br.com.financial.company.repository.CompanyAccountRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 class AdminBootstrapConfigTest {
@@ -104,6 +106,45 @@ class AdminBootstrapConfigTest {
 
     verify(systemAdminRepository, never()).save(any());
     verifyNoInteractions(passwordEncoder);
+  }
+
+  @Test
+  void shouldBeIdempotentWhenConcurrentStartupCreatesAdminFirst() throws Exception {
+    AdminBootstrapProperties props = new AdminBootstrapProperties();
+    props.setEnabled(true);
+    props.setEmail("superadmin@example.com");
+    props.setPassword("InitialPass123!");
+
+    when(systemAdminRepository.existsByEmailIgnoreCase("superadmin@example.com"))
+        .thenReturn(false, true);
+    when(companyAccountRepository.existsByEmailIgnoreCase("superadmin@example.com"))
+        .thenReturn(false);
+    when(passwordEncoder.encode("InitialPass123!")).thenReturn("encoded-hash");
+    when(systemAdminRepository.save(any(SystemAdmin.class)))
+        .thenThrow(new DataIntegrityViolationException("duplicate key"));
+
+    runBootstrap(props);
+
+    verify(systemAdminRepository).save(any(SystemAdmin.class));
+  }
+
+  @Test
+  void shouldRethrowDataIntegrityViolationWhenAdminStillMissing() {
+    AdminBootstrapProperties props = new AdminBootstrapProperties();
+    props.setEnabled(true);
+    props.setEmail("superadmin@example.com");
+    props.setPassword("InitialPass123!");
+
+    when(systemAdminRepository.existsByEmailIgnoreCase("superadmin@example.com"))
+        .thenReturn(false, false);
+    when(companyAccountRepository.existsByEmailIgnoreCase("superadmin@example.com"))
+        .thenReturn(false);
+    when(passwordEncoder.encode("InitialPass123!")).thenReturn("encoded-hash");
+    when(systemAdminRepository.save(any(SystemAdmin.class)))
+        .thenThrow(new DataIntegrityViolationException("unrelated constraint"));
+
+    assertThatThrownBy(() -> runBootstrap(props))
+        .isInstanceOf(DataIntegrityViolationException.class);
   }
 
   private void runBootstrap(AdminBootstrapProperties props) throws Exception {

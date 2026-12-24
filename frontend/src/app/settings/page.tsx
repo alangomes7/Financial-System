@@ -6,10 +6,11 @@ import {
   ArchiveRestore,
   Building2,
   Download,
+  FileText,
   FolderOpen,
   HardDriveDownload,
   Lock,
-  Palette,
+  Monitor,
   ShieldCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -24,10 +25,12 @@ import { useAuth } from "@/lib/auth-context";
 import { saveDownloadedFile } from "@/lib/file-saver";
 import {
   applyStagedDesktopRestore,
+  getDesktopAutostartEnabled,
   getDesktopEnvironmentInfo,
   isDesktopMode,
   pickBackupOpenPath,
   pickBackupSavePath,
+  setDesktopAutostartEnabled,
   setDesktopRuntimeConfig,
   type DesktopEnvironmentInfo,
 } from "@/lib/desktop-runtime";
@@ -78,22 +81,45 @@ function SettingsContent() {
     retentionCount: 7,
   });
   const [savingSchedule, setSavingSchedule] = useState(false);
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [togglingAutostart, setTogglingAutostart] = useState(false);
 
   const loadDesktopBackups = useCallback(async () => {
     if (!desktopMode) return;
     try {
-      const [listRes, envRes, schedRes] = await Promise.all([
+      const [listRes, envRes, schedRes, autostartRes] = await Promise.all([
         desktopBackupApi.list(),
         getDesktopEnvironmentInfo().catch(() => null),
         desktopBackupApi.getSchedule().catch(() => null),
+        getDesktopAutostartEnabled().catch(() => false),
       ]);
       setBackups(listRes);
       if (envRes) setDesktopEnv(envRes);
       if (schedRes) setSchedule(schedRes);
+      setAutostartEnabled(Boolean(autostartRes));
     } catch {
       // ignore background backup list errors
     }
   }, [desktopMode]);
+
+  const handleToggleAutostart = async (nextEnabled: boolean) => {
+    setTogglingAutostart(true);
+    try {
+      const confirmed = await setDesktopAutostartEnabled(nextEnabled);
+      setAutostartEnabled(confirmed);
+      toast.success(
+        confirmed
+          ? t.desktop.autostartSavedEnabledToast
+          : t.desktop.autostartSavedDisabledToast
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : t.common.unexpectedError
+      );
+    } finally {
+      setTogglingAutostart(false);
+    }
+  };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -271,7 +297,7 @@ function SettingsContent() {
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <Palette className="h-4 w-4" />
+          <FileText className="h-4 w-4" />
           <span>{t.settings.brandingTab}</span>
         </button>
         {desktopMode && (
@@ -490,6 +516,30 @@ function SettingsContent() {
               </button>
             </div>
           </form>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+                  <Monitor className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 space-y-1 text-sm">
+                  <h3 className="font-bold text-slate-900">{t.desktop.startupTitle}</h3>
+                  <p className="text-slate-600">{t.desktop.startupDescription}</p>
+                </div>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  disabled={togglingAutostart}
+                  checked={autostartEnabled}
+                  onChange={(e) => void handleToggleAutostart(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+                />
+                <span>{t.desktop.autostartToggleLabel}</span>
+              </label>
+            </div>
+          </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
             <div className="flex items-start gap-3">

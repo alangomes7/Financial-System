@@ -1,5 +1,7 @@
 package br.com.financial.reservation.dto;
 
+import br.com.financial.reservation.entity.InstallmentConfigurationMode;
+import br.com.financial.reservation.entity.ReservationStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -16,23 +18,91 @@ import java.util.UUID;
 
 public record CreateReservationRequest(
     @NotNull(message = "Customer ID is required") UUID customerId,
-    @NotEmpty(message = "Reservation must contain at least one bird or product")
+    @NotEmpty(message = "Reservation must contain at least one product")
         @Valid
         List<CreateReservationItemRequest> items,
     Instant reservationDate,
     LocalDate expectedDeliveryDate,
     @NotNull(message = "Agreed total amount is required")
-        @DecimalMin(value = "0.01", message = "Total amount must be greater than zero")
+        @DecimalMin(value = "0.00", message = "Total amount cannot be negative")
         @Digits(integer = 10, fraction = 2)
         BigDecimal totalAmount,
+    @DecimalMin(value = "0.00", message = "Discount amount cannot be negative")
+        @Digits(integer = 10, fraction = 2)
+        BigDecimal discountAmount,
     @Size(max = 2000) String notes,
     @Min(value = 1, message = "Installment count must be at least 1")
         @Max(value = 120, message = "Installment count cannot exceed 120")
         Integer installmentCount,
     LocalDate firstDueDate,
+    @Min(value = 1, message = "Installment interval days must be at least 1")
+        @Max(value = 365, message = "Installment interval days cannot exceed 365")
+        Integer installmentIntervalDays,
     @Min(value = 1, message = "Payment day must be between 1 and 28")
         @Max(value = 28, message = "Payment day must be between 1 and 28")
-        Integer paymentDay) {
+        Integer paymentDay,
+    ReservationStatus initialStatus,
+    InstallmentConfigurationMode installmentConfigurationMode,
+    @Valid List<ReservationInstallmentInputRequest> installments) {
+
+  public CreateReservationRequest(
+      UUID customerId,
+      List<CreateReservationItemRequest> items,
+      Instant reservationDate,
+      LocalDate expectedDeliveryDate,
+      BigDecimal totalAmount,
+      BigDecimal discountAmount,
+      String notes,
+      Integer installmentCount,
+      LocalDate firstDueDate,
+      Integer installmentIntervalDays,
+      Integer paymentDay,
+      ReservationStatus initialStatus) {
+    this(
+        customerId,
+        items,
+        reservationDate,
+        expectedDeliveryDate,
+        totalAmount,
+        discountAmount,
+        notes,
+        installmentCount,
+        firstDueDate,
+        installmentIntervalDays,
+        paymentDay,
+        initialStatus,
+        null,
+        null);
+  }
+
+  public CreateReservationRequest(
+      UUID customerId,
+      List<CreateReservationItemRequest> items,
+      Instant reservationDate,
+      LocalDate expectedDeliveryDate,
+      BigDecimal totalAmount,
+      BigDecimal discountAmount,
+      String notes,
+      Integer installmentCount,
+      LocalDate firstDueDate,
+      Integer installmentIntervalDays,
+      Integer paymentDay) {
+    this(
+        customerId,
+        items,
+        reservationDate,
+        expectedDeliveryDate,
+        totalAmount,
+        discountAmount,
+        notes,
+        installmentCount,
+        firstDueDate,
+        installmentIntervalDays,
+        paymentDay,
+        null,
+        null,
+        null);
+  }
 
   public CreateReservationRequest(
       UUID customerId,
@@ -47,7 +117,12 @@ public record CreateReservationRequest(
         reservationDate,
         expectedDeliveryDate,
         totalAmount,
+        BigDecimal.ZERO,
         notes,
+        null,
+        null,
+        null,
+        null,
         null,
         null,
         null);

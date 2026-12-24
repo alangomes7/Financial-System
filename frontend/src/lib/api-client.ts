@@ -1,21 +1,28 @@
 import type {
-  AccountType,
   ApiErrorResponse,
   AuthTokenResponse,
   FieldValidationError,
 } from "@/types/api";
 import { getApiBaseUrl, getDesktopApiToken } from "./desktop-runtime";
+import {
+  AUTH_STORAGE_KEY,
+  authTokenToStoredSession,
+  getStoredSession,
+  hydrateStoredSession,
+  parseStoredSessionJson,
+  saveStoredSession,
+  type StoredSession,
+} from "./session-storage";
 
-export const AUTH_STORAGE_KEY = "financial_auth_session";
-
-export interface StoredSession {
-  accessToken: string;
-  refreshToken: string;
-  accountType: AccountType;
-  accountId: string;
-  companyId: string | null;
-  email: string;
-}
+export {
+  AUTH_STORAGE_KEY,
+  authTokenToStoredSession,
+  getStoredSession,
+  hydrateStoredSession,
+  parseStoredSessionJson,
+  saveStoredSession,
+  type StoredSession,
+};
 
 export class ApiError extends Error {
   status: number;
@@ -37,45 +44,6 @@ export class ApiError extends Error {
     }
     return map;
   }
-}
-
-export function getStoredSession(): StoredSession | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredSession>;
-    if (!parsed.accessToken || !parsed.refreshToken || !parsed.accountType) {
-      return null;
-    }
-    return parsed as StoredSession;
-  } catch {
-    return null;
-  }
-}
-
-export function saveStoredSession(session: StoredSession | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (!session) {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    } else {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
-    }
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function authTokenToStoredSession(res: AuthTokenResponse): StoredSession {
-  return {
-    accessToken: res.accessToken,
-    refreshToken: res.refreshToken,
-    accountType: res.accountType,
-    accountId: res.accountId,
-    companyId: res.companyId,
-    email: res.email,
-  };
 }
 
 let unauthorizedListener: (() => void) | null = null;
@@ -144,6 +112,7 @@ export interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
+  headers?: Record<string, string>;
   skipAuth?: boolean;
   skipRefresh?: boolean;
 }
@@ -183,18 +152,26 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, query, skipAuth = false, skipRefresh = false } = options;
+  const {
+    method = "GET",
+    body,
+    query,
+    headers: customHeaders,
+    skipAuth = false,
+    skipRefresh = false,
+  } = options;
 
   const session = skipAuth ? null : getStoredSession();
   const headers = withDesktopHeaders({
     Accept: "application/json",
+    ...(customHeaders || {}),
   });
 
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
 
-  if (session?.accessToken) {
+  if (session?.accessToken && !headers["Authorization"]) {
     headers["Authorization"] = `Bearer ${session.accessToken}`;
   }
 
@@ -361,21 +338,30 @@ function parseContentDispositionFileName(headerValue: string | null): string | n
 export async function apiFetchBlob(
   path: string,
   options: {
+    method?: "GET" | "POST";
+    body?: unknown;
     query?: Record<string, string | number | boolean | undefined | null>;
     skipRefresh?: boolean;
   } = {}
 ): Promise<BlobFetchResult> {
-  const { query, skipRefresh = false } = options;
+  const { method = "GET", body, query, skipRefresh = false } = options;
   const session = getStoredSession();
   const headers = withDesktopHeaders({});
   if (session?.accessToken) {
     headers["Authorization"] = `Bearer ${session.accessToken}`;
   }
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
 
   const url = buildUrl(path, query);
   let response: Response;
   try {
-    response = await fetch(url, { method: "GET", headers });
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
   } catch {
     backendUnavailableListener?.(true);
     throw new ApiError(0, "Unable to reach the Financial System service.", []);

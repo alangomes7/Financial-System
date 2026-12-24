@@ -31,7 +31,7 @@ public class ReservationInstallment {
   @Column(name = "reservation_id", nullable = false, updatable = false)
   private UUID reservationId;
 
-  @Column(name = "installment_number", nullable = false, updatable = false)
+  @Column(name = "installment_number", nullable = false)
   private Integer installmentNumber;
 
   @Column(name = "amount", nullable = false, precision = 12, scale = 2)
@@ -42,6 +42,12 @@ public class ReservationInstallment {
 
   @Column(name = "due_date")
   private LocalDate dueDate;
+
+  @Column(name = "manual_amount", nullable = false)
+  private boolean manualAmount = false;
+
+  @Column(name = "description", length = 180)
+  private String description;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;

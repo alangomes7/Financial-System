@@ -147,7 +147,7 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
             get("/api/reservations/{id}", created.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("PARTIALLY_PAID"))
+        .andExpect(jsonPath("$.financialStatus").value("PARTIALLY_PAID"))
         .andExpect(jsonPath("$.paidAmount").value(3500.0))
         .andExpect(jsonPath("$.outstandingBalance").value(1500.0))
         .andExpect(jsonPath("$.paymentCompletionPercentage").value(70.0))
@@ -182,7 +182,7 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
             get("/api/reservations/{id}", created.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("FULLY_PAID"))
+        .andExpect(jsonPath("$.financialStatus").value("PAID"))
         .andExpect(jsonPath("$.paidAmount").value(5000.0))
         .andExpect(jsonPath("$.outstandingBalance").value(0.0))
         .andExpect(jsonPath("$.paymentCompletionPercentage").value(100.0));
@@ -204,7 +204,7 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
             get("/api/reservations/{id}", created.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("PARTIALLY_PAID"))
+        .andExpect(jsonPath("$.financialStatus").value("PARTIALLY_PAID"))
         .andExpect(jsonPath("$.paidAmount").value(4500.0))
         .andExpect(jsonPath("$.outstandingBalance").value(500.0))
         .andExpect(jsonPath("$.payments.length()").value(5));
@@ -220,7 +220,7 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
                         new UpdateReservationRequest(null, new BigDecimal("4000.00"), "Invalid"))))
         .andExpect(status().isConflict());
 
-    // Pay remaining 500 -> FULLY_PAID -> Deliver
+    // Pay remaining 500 -> PAID (financial status derived from balance)
     recordPayment(
         companyATokens.accessToken(),
         created.id(),
@@ -230,11 +230,12 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
 
     mockMvc
         .perform(
-            post("/api/reservations/{id}/deliver", created.id())
+            get("/api/reservations/{id}", created.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("DELIVERED"))
-        .andExpect(jsonPath("$.deliveredAt").isNotEmpty());
+        .andExpect(jsonPath("$.status").value("SALLE"))
+        .andExpect(jsonPath("$.financialStatus").value("PAID"))
+        .andExpect(jsonPath("$.outstandingBalance").value(0.0));
 
     // Export Reservation PDF & verify contents
     MvcResult pdfResult =
@@ -246,7 +247,13 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
             .andExpect(header().string(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PDF_VALUE))
             .andReturn();
     String pdfText = extractPdfText(pdfResult.getResponse().getContentAsByteArray());
-    assertThat(pdfText).contains("Aviario Alpha").contains("Joao Silva").contains("Arara Azul");
+    assertThat(pdfResult.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).contains("no-store");
+    assertThat(pdfResult.getResponse().getHeader(HttpHeaders.CONTENT_DISPOSITION)).contains("Joao Silva - Arara Azul");
+    assertThat(pdfText)
+        .contains("Aviario Alpha")
+        .contains("Joao Silva")
+        .contains("Arara Azul")
+        .contains("Comprovante de Venda");
 
     // Multi-tenant isolation: Company B cannot see Company A's reservation or PDF
     mockMvc
@@ -340,7 +347,7 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.totalReservationsCount").value(3))
         .andExpect(jsonPath("$.activeReservationsCount").value(2))
-        .andExpect(jsonPath("$.deliveredCount").value(1))
+        .andExpect(jsonPath("$.salleCount").value(1))
         .andExpect(jsonPath("$.cancelledCount").value(1));
   }
 
@@ -484,7 +491,7 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
       for (int i = 1; i <= reader.getNumberOfPages(); i++) {
         sb.append(extractor.getTextFromPage(i)).append('\n');
       }
-      return sb.toString().replace('\u00a0', ' ').replaceAll(" +", " ");
+      return sb.toString().replace('\u00a0', ' ').replaceAll("\\s+", " ").trim();
     }
   }
 }

@@ -14,6 +14,13 @@ import org.springframework.data.repository.query.Param;
 public interface ReservationInstallmentRepository
     extends JpaRepository<ReservationInstallment, UUID> {
 
+  Optional<ReservationInstallment> findByIdAndCompanyId(UUID id, UUID companyId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT ri FROM ReservationInstallment ri WHERE ri.id = :id AND ri.companyId = :companyId")
+  Optional<ReservationInstallment> findByIdAndCompanyIdForUpdate(
+      @Param("id") UUID id, @Param("companyId") UUID companyId);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
       "SELECT ri FROM ReservationInstallment ri WHERE ri.id = :id AND ri.companyId = :companyId AND ri.reservationId = :reservationId")
@@ -29,8 +36,13 @@ public interface ReservationInstallmentRepository
       findAllByCompanyIdAndReservationIdInOrderByReservationIdAscInstallmentNumberAsc(
           UUID companyId, Collection<UUID> reservationIds);
 
+  List<ReservationInstallment> findAllByCompanyIdOrderByDueDateAscInstallmentNumberAsc(
+      UUID companyId);
+
   @Query(
       "SELECT COALESCE(MAX(ri.installmentNumber), 0) FROM ReservationInstallment ri WHERE ri.companyId = :companyId AND ri.reservationId = :reservationId")
   int findMaxInstallmentNumberByCompanyIdAndReservationId(
       @Param("companyId") UUID companyId, @Param("reservationId") UUID reservationId);
+
+  void deleteAllByCompanyIdAndReservationId(UUID companyId, UUID reservationId);
 }

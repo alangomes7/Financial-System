@@ -4,12 +4,8 @@ import br.com.financial.common.exception.BadRequestException;
 import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ResourceNotFoundException;
 import br.com.financial.customer.repository.CustomerRepository;
-import br.com.financial.installment.entity.Installment;
-import br.com.financial.installment.repository.InstallmentRepository;
-import br.com.financial.payment.entity.Payment;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
-import br.com.financial.payment.repository.PaymentRepository;
 import br.com.financial.reconciliation.dto.ApplyCustomerCreditRequest;
 import br.com.financial.reconciliation.dto.CustomerCreditResponse;
 import br.com.financial.reconciliation.dto.CustomerDebitResponse;
@@ -35,11 +31,6 @@ import br.com.financial.reservation.entity.ReservationStatus;
 import br.com.financial.reservation.repository.ReservationInstallmentRepository;
 import br.com.financial.reservation.repository.ReservationPaymentRepository;
 import br.com.financial.reservation.repository.ReservationRepository;
-import br.com.financial.reservation.service.ReservationCalculationService;
-import br.com.financial.reservation.service.ReservationCalculationService.ReservationFinancialSummary;
-import br.com.financial.sale.entity.Sale;
-import br.com.financial.sale.entity.SaleStatus;
-import br.com.financial.sale.repository.SaleRepository;
 import br.com.financial.security.TenantAccessGuard;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -62,13 +53,9 @@ public class PaymentReconciliationService {
 
   private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
 
-  private final InstallmentRepository installmentRepository;
-  private final PaymentRepository paymentRepository;
-  private final SaleRepository saleRepository;
   private final ReservationRepository reservationRepository;
   private final ReservationInstallmentRepository reservationInstallmentRepository;
   private final ReservationPaymentRepository reservationPaymentRepository;
-  private final ReservationCalculationService reservationCalculationService;
   private final CustomerRepository customerRepository;
   private final CustomerCreditRepository customerCreditRepository;
   private final CustomerCreditApplicationRepository customerCreditApplicationRepository;
@@ -78,129 +65,14 @@ public class PaymentReconciliationService {
   private final Clock clock;
 
   @Transactional
-  public void reconcileSale(
-      UUID companyId, Sale sale, UUID triggerPaymentId, boolean carryForwardUnderpayment) {
-    List<Installment> installments =
-        installmentRepository.findAllByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
-            companyId, sale.getId());
-    if (installments.isEmpty()) {
-      return;
-    }
-
-    List<UUID> installmentIds = installments.stream().map(Installment::getId).toList();
-    Map<UUID, BigDecimal> paidByInstallment =
-        paymentRepository.findConfirmedPaidTotalsMap(companyId, installmentIds);
-
-    int n = installments.size();
-    BigDecimal[] prevAmounts = new BigDecimal[n];
-    BigDecimal[] newAmounts = new BigDecimal[n];
-    BigDecimal[] paidAmounts = new BigDecimal[n];
-    BigDecimal totalPaid = ZERO;
-
-    for (int i = 0; i < n; i++) {
-      Installment inst = installments.get(i);
-      if (inst.getOriginalAmount() == null) {
-        inst.setOriginalAmount(normalize(inst.getAmount()));
-      }
-      prevAmounts[i] = normalize(inst.getAmount());
-      newAmounts[i] = normalize(inst.getOriginalAmount());
-      BigDecimal paid = normalize(paidByInstallment.getOrDefault(inst.getId(), ZERO));
-      paidAmounts[i] = paid;
-      totalPaid = totalPaid.add(paid);
-    }
-
-    List<PaymentReconciliationAdjustment> adjustments = new ArrayList<>();
-
-    // Pass 1: Underpayment reconciliation — automatically move shortfall to the final installment
-    if (n > 1) {
-      int lastIdx = n - 1;
-      for (int i = 0; i < lastIdx; i++) {
-        boolean underpaid =
-            paidAmounts[i].compareTo(ZERO) > 0 && paidAmounts[i].compareTo(newAmounts[i]) < 0;
-        if (underpaid) {
-          BigDecimal diff = newAmounts[i].subtract(paidAmounts[i]).setScale(2, RoundingMode.HALF_UP);
-          newAmounts[i] = paidAmounts[i];
-          newAmounts[lastIdx] = newAmounts[lastIdx].add(diff).setScale(2, RoundingMode.HALF_UP);
-          if (prevAmounts[i].compareTo(newAmounts[i]) != 0) {
-            adjustments.add(
-                buildAdjustment(
-                    companyId,
-                    sale.getCustomerId(),
-                    FinancialSourceType.SALE,
-                    sale.getId(),
-                    triggerPaymentId,
-                    installments.get(lastIdx).getId(),
-                    ReconciliationAdjustmentType.UNDERPAYMENT_CARRY_FORWARD,
-                    diff,
-                    "Underpayment from installment "
-                        + installments.get(i).getInstallmentNumber()
-                        + " carried forward to installment "
-                        + installments.get(lastIdx).getInstallmentNumber()));
-          }
-        }
-      }
-    }
-
-    // Pass 2: Overpayment reconciliation — deduct excess backward from the final installment
-    for (int i = 0; i < n; i++) {
-      BigDecimal excess = paidAmounts[i].subtract(newAmounts[i]);
-      if (excess.compareTo(ZERO) > 0) {
-        for (int j = n - 1; j >= 0 && excess.compareTo(ZERO) > 0; j--) {
-          if (j == i) {
-            continue;
-          }
-          BigDecimal available = newAmounts[j].subtract(paidAmounts[j]).max(ZERO);
-          BigDecimal reduction = available.min(excess);
-          if (reduction.compareTo(ZERO) > 0) {
-            newAmounts[j] = newAmounts[j].subtract(reduction).setScale(2, RoundingMode.HALF_UP);
-            excess = excess.subtract(reduction).setScale(2, RoundingMode.HALF_UP);
-            adjustments.add(
-                buildAdjustment(
-                    companyId,
-                    sale.getCustomerId(),
-                    FinancialSourceType.SALE,
-                    sale.getId(),
-                    triggerPaymentId,
-                    installments.get(j).getId(),
-                    ReconciliationAdjustmentType.OVERPAYMENT_APPLIED,
-                    reduction,
-                    "Overpayment from installment "
-                        + installments.get(i).getInstallmentNumber()
-                        + " applied to installment "
-                        + installments.get(j).getInstallmentNumber()));
-          }
-        }
-      }
-    }
-
-    boolean changed = false;
-    for (int i = 0; i < n; i++) {
-      Installment inst = installments.get(i);
-      if (normalize(inst.getAmount()).compareTo(newAmounts[i]) != 0) {
-        inst.setAmount(newAmounts[i]);
-        changed = true;
-      }
-    }
-    if (changed) {
-      installmentRepository.saveAll(installments);
-    }
-
-    if (!adjustments.isEmpty()) {
-      adjustmentRepository.saveAll(adjustments);
-    }
-  }
-
-  @Transactional
   public void reconcileReservation(
       UUID companyId,
       Reservation reservation,
       UUID triggerPaymentId,
       boolean carryForwardUnderpayment) {
-    List<ReservationInstallment> installments =
-        reservationInstallmentRepository
-            .findAllByCompanyIdAndReservationIdOrderByInstallmentNumberAsc(
-                companyId, reservation.getId());
-
+    // Scheduled installment amounts are strictly independent of actual payments received.
+    // Partial payments, multiple payments, cancellations, and refunds must preserve each
+    // installment's scheduled amount and payment history without mutating scheduled amounts.
     BigDecimal reservationTotal = normalize(reservation.getTotalAmount());
     BigDecimal totalPaid =
         normalize(
@@ -208,123 +80,50 @@ public class PaymentReconciliationService {
                 companyId, reservation.getId()));
     List<PaymentReconciliationAdjustment> adjustments = new ArrayList<>();
 
-    if (!installments.isEmpty()) {
-      List<UUID> installmentIds =
-          installments.stream().map(ReservationInstallment::getId).toList();
-      Map<UUID, BigDecimal> paidByInstallment =
-          new HashMap<>(
-              reservationPaymentRepository.findConfirmedPaidTotalsByInstallmentMap(
-                  companyId, installmentIds));
-
-      int n = installments.size();
-      BigDecimal[] prevAmounts = new BigDecimal[n];
-      BigDecimal[] newAmounts = new BigDecimal[n];
-      BigDecimal[] paidAmounts = new BigDecimal[n];
-
-      for (int i = 0; i < n; i++) {
-        ReservationInstallment inst = installments.get(i);
-        if (inst.getOriginalAmount() == null) {
-          inst.setOriginalAmount(normalize(inst.getAmount()));
-        }
-        prevAmounts[i] = normalize(inst.getAmount());
-        newAmounts[i] = normalize(inst.getOriginalAmount());
-        paidAmounts[i] = normalize(paidByInstallment.getOrDefault(inst.getId(), ZERO));
-      }
-
-      // Pass 1: Underpayment reconciliation — automatically move shortfall to the final installment
-      if (n > 1) {
-        int lastIdx = n - 1;
-        for (int i = 0; i < lastIdx; i++) {
-          boolean underpaid =
-              paidAmounts[i].compareTo(ZERO) > 0 && paidAmounts[i].compareTo(newAmounts[i]) < 0;
-          if (underpaid) {
-            BigDecimal diff =
-                newAmounts[i].subtract(paidAmounts[i]).setScale(2, RoundingMode.HALF_UP);
-            newAmounts[i] = paidAmounts[i];
-            newAmounts[lastIdx] = newAmounts[lastIdx].add(diff).setScale(2, RoundingMode.HALF_UP);
-            if (prevAmounts[i].compareTo(newAmounts[i]) != 0) {
-              adjustments.add(
-                  buildAdjustment(
-                      companyId,
-                      reservation.getCustomerId(),
-                      FinancialSourceType.RESERVATION,
-                      reservation.getId(),
-                      triggerPaymentId,
-                      installments.get(lastIdx).getId(),
-                      ReconciliationAdjustmentType.UNDERPAYMENT_CARRY_FORWARD,
-                      diff,
-                      "Underpayment from reservation installment "
-                          + installments.get(i).getInstallmentNumber()
-                          + " carried forward to installment "
-                          + installments.get(lastIdx).getInstallmentNumber()));
-            }
-          }
-        }
-      }
-
-      // Pass 2: Overpayment reconciliation — deduct excess backward from the final installment
-      for (int i = 0; i < n; i++) {
-        BigDecimal excess = paidAmounts[i].subtract(newAmounts[i]);
-        if (excess.compareTo(ZERO) > 0) {
-          for (int j = n - 1; j >= 0 && excess.compareTo(ZERO) > 0; j--) {
-            if (j == i) {
-              continue;
-            }
-            BigDecimal available = newAmounts[j].subtract(paidAmounts[j]).max(ZERO);
-            BigDecimal reduction = available.min(excess);
-            if (reduction.compareTo(ZERO) > 0) {
-              newAmounts[j] = newAmounts[j].subtract(reduction).setScale(2, RoundingMode.HALF_UP);
-              excess = excess.subtract(reduction).setScale(2, RoundingMode.HALF_UP);
-              adjustments.add(
-                  buildAdjustment(
-                      companyId,
-                      reservation.getCustomerId(),
-                      FinancialSourceType.RESERVATION,
-                      reservation.getId(),
-                      triggerPaymentId,
-                      installments.get(j).getId(),
-                      ReconciliationAdjustmentType.OVERPAYMENT_APPLIED,
-                      reduction,
-                      "Overpayment from reservation installment "
-                          + installments.get(i).getInstallmentNumber()
-                          + " applied to installment "
-                          + installments.get(j).getInstallmentNumber()));
-            }
-          }
-        }
-      }
-
-      boolean changed = false;
-      for (int i = 0; i < n; i++) {
-        ReservationInstallment inst = installments.get(i);
-        if (normalize(inst.getAmount()).compareTo(newAmounts[i]) != 0) {
-          inst.setAmount(newAmounts[i]);
-          changed = true;
-        }
-      }
-      if (changed) {
-        reservationInstallmentRepository.saveAll(installments);
-      }
+    if (totalPaid.compareTo(reservationTotal) <= 0) {
+      // Ensure any previously generated unconsumed overpayment credit is reversed if a payment was
+      // cancelled, refunded, or reduced.
+      reconcileCreditAndDebit(
+          companyId,
+          reservation.getCustomerId(),
+          FinancialSourceType.RESERVATION,
+          reservation.getId(),
+          triggerPaymentId,
+          reservationTotal,
+          totalPaid,
+          false,
+          adjustments);
     }
 
     if (!adjustments.isEmpty()) {
       adjustmentRepository.saveAll(adjustments);
     }
+    // Lifecycle status (PENDING/CONFIRMED/SALLE/CANCELLED) is strictly manual
+    // and must never be overwritten by payment reconciliation.
+  }
 
-    int confirmedCount =
-        (int)
-            reservationPaymentRepository
-                .findAllByCompanyIdAndReservationIdOrderByPaymentDateDescCreatedAtDesc(
-                    companyId, reservation.getId())
-                .stream()
-                .filter(p -> p.getStatus() == PaymentStatus.CONFIRMED)
-                .count();
-    ReservationFinancialSummary summary =
-        reservationCalculationService.calculate(
-            reservation.getStatus(), reservationTotal, totalPaid, confirmedCount);
-    if (reservation.getStatus() != summary.derivedStatus()) {
-      reservation.setStatus(summary.derivedStatus());
-      reservationRepository.save(reservation);
+  public void syncReservationCompletionCredit(UUID companyId, Reservation reservation) {
+    BigDecimal reservationTotal = normalize(reservation.getTotalAmount());
+    BigDecimal totalPaid =
+        normalize(
+            reservationPaymentRepository.sumConfirmedAmountByCompanyIdAndReservationId(
+                companyId, reservation.getId()));
+    if (totalPaid.compareTo(reservationTotal) <= 0) {
+      return;
+    }
+    List<PaymentReconciliationAdjustment> adjustments = new ArrayList<>();
+    reconcileCreditAndDebit(
+        companyId,
+        reservation.getCustomerId(),
+        FinancialSourceType.RESERVATION,
+        reservation.getId(),
+        null,
+        reservationTotal,
+        totalPaid,
+        false,
+        adjustments);
+    if (!adjustments.isEmpty()) {
+      adjustmentRepository.saveAll(adjustments);
     }
   }
 
@@ -358,101 +157,40 @@ public class PaymentReconciliationService {
     UUID createdPaymentId;
     UUID resolvedInstallmentId = request.targetInstallmentId();
 
-    if (request.targetType() == FinancialSourceType.SALE) {
-      Sale sale =
-          saleRepository
-              .findByIdAndCompanyId(request.targetId(), companyId)
-              .orElseThrow(() -> new ResourceNotFoundException("Target sale not found"));
-      if (!sale.getCustomerId().equals(credit.getCustomerId())) {
-        throw new ConflictException("Customer credit belongs to a different customer");
-      }
-      if (sale.getStatus() != SaleStatus.CONFIRMED) {
-        throw new ConflictException("Cannot apply credit to an unconfirmed or cancelled sale");
-      }
-
-      List<Installment> installments =
-          installmentRepository.findAllByCompanyIdAndSaleIdOrderByInstallmentNumberAsc(
-              companyId, sale.getId());
-      if (installments.isEmpty()) {
-        throw new ConflictException("Target sale has no installments");
-      }
-
-      Installment targetInst;
-      if (resolvedInstallmentId != null) {
-        targetInst =
-            installmentRepository
-                .findByIdAndCompanyIdForUpdate(resolvedInstallmentId, companyId)
-                .orElseThrow(() -> new ResourceNotFoundException("Target installment not found"));
-        if (!targetInst.getSaleId().equals(sale.getId())) {
-          throw new BadRequestException("Installment does not belong to the target sale");
-        }
-      } else {
-        Map<UUID, BigDecimal> paidMap =
-            paymentRepository.findConfirmedPaidTotalsMap(
-                companyId, installments.stream().map(Installment::getId).toList());
-        targetInst =
-            installments.stream()
-                .filter(
-                    inst ->
-                        normalize(inst.getAmount())
-                                .subtract(normalize(paidMap.getOrDefault(inst.getId(), ZERO)))
-                                .compareTo(ZERO)
-                            > 0)
-                .findFirst()
-                .orElse(installments.getLast());
-        resolvedInstallmentId = targetInst.getId();
-      }
-
-      Payment payment = new Payment();
-      payment.setCompanyId(companyId);
-      payment.setInstallmentId(targetInst.getId());
-      payment.setAmount(applyAmount);
-      payment.setPaymentMethod(PaymentMethod.OTHER);
-      payment.setPaymentDate(Instant.now(clock));
-      payment.setStatus(PaymentStatus.CONFIRMED);
-      payment.setTransactionReference("CREDIT:" + credit.getId());
-      payment.setNotes(note);
-      payment = paymentRepository.saveAndFlush(payment);
-      createdPaymentId = payment.getId();
-
-      reconcileSale(companyId, sale, createdPaymentId, false);
-    } else {
-      Reservation reservation =
-          reservationRepository
-              .findByIdAndCompanyIdForUpdate(request.targetId(), companyId)
-              .orElseThrow(() -> new ResourceNotFoundException("Target reservation not found"));
-      if (!reservation.getCustomerId().equals(credit.getCustomerId())) {
-        throw new ConflictException("Customer credit belongs to a different customer");
-      }
-      if (reservation.getStatus() == ReservationStatus.CANCELLED
-          || reservation.getStatus() == ReservationStatus.DELIVERED) {
-        throw new ConflictException(
-            "Cannot apply credit to a delivered or cancelled reservation");
-      }
-
-      if (resolvedInstallmentId != null) {
-        reservationInstallmentRepository
-            .findByIdAndCompanyIdAndReservationIdForUpdate(
-                resolvedInstallmentId, companyId, reservation.getId())
-            .orElseThrow(
-                () -> new ResourceNotFoundException("Target reservation installment not found"));
-      }
-
-      ReservationPayment payment = new ReservationPayment();
-      payment.setCompanyId(companyId);
-      payment.setReservationId(reservation.getId());
-      payment.setReservationInstallmentId(resolvedInstallmentId);
-      payment.setAmount(applyAmount);
-      payment.setPaymentMethod(PaymentMethod.OTHER);
-      payment.setPaymentDate(Instant.now(clock));
-      payment.setStatus(PaymentStatus.CONFIRMED);
-      payment.setTransactionReference("CREDIT:" + credit.getId());
-      payment.setNotes(note);
-      payment = reservationPaymentRepository.saveAndFlush(payment);
-      createdPaymentId = payment.getId();
-
-      reconcileReservation(companyId, reservation, createdPaymentId, false);
+    Reservation reservation =
+        reservationRepository
+            .findByIdAndCompanyIdForUpdate(request.targetId(), companyId)
+            .orElseThrow(() -> new ResourceNotFoundException("Target reservation not found"));
+    if (!reservation.getCustomerId().equals(credit.getCustomerId())) {
+      throw new ConflictException("Customer credit belongs to a different customer");
     }
+    if (reservation.getStatus().isTerminal()) {
+      throw new ConflictException(
+          "Cannot apply credit to a cancelled reservation");
+    }
+
+    if (resolvedInstallmentId != null) {
+      reservationInstallmentRepository
+          .findByIdAndCompanyIdAndReservationIdForUpdate(
+              resolvedInstallmentId, companyId, reservation.getId())
+          .orElseThrow(
+              () -> new ResourceNotFoundException("Target reservation installment not found"));
+    }
+
+    ReservationPayment payment = new ReservationPayment();
+    payment.setCompanyId(companyId);
+    payment.setReservationId(reservation.getId());
+    payment.setReservationInstallmentId(resolvedInstallmentId);
+    payment.setAmount(applyAmount);
+    payment.setPaymentMethod(PaymentMethod.OTHER);
+    payment.setPaymentDate(Instant.now(clock));
+    payment.setStatus(PaymentStatus.CONFIRMED);
+    payment.setTransactionReference("CREDIT:" + credit.getId());
+    payment.setNotes(note);
+    payment = reservationPaymentRepository.saveAndFlush(payment);
+    createdPaymentId = payment.getId();
+
+    reconcileReservation(companyId, reservation, createdPaymentId, false);
 
     BigDecimal newConsumed = normalize(credit.getConsumedAmount()).add(applyAmount);
     BigDecimal newAvailable = normalize(credit.getOriginalAmount()).subtract(newConsumed).max(ZERO);
@@ -467,7 +205,7 @@ public class PaymentReconciliationService {
     CustomerCreditApplication application = new CustomerCreditApplication();
     application.setCompanyId(companyId);
     application.setCreditId(credit.getId());
-    application.setTargetType(request.targetType());
+    application.setTargetType(FinancialSourceType.RESERVATION);
     application.setTargetId(request.targetId());
     application.setTargetInstallmentId(resolvedInstallmentId);
     application.setAmount(applyAmount);

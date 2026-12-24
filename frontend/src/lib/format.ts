@@ -365,3 +365,17 @@ export function formatReservationPaymentLabel(
       : "";
   return `${resRef} — ${payWord} ${opts.paymentNumber}${totalPart}`;
 }
+
+export function isSalleRecord(record: {
+  status?: string | null;
+  origin?: string | null;
+}): boolean {
+  return (
+    record.status === "SALLE" ||
+    record.origin === "SALLE"
+  );
+}
+
+export function isDirectSalleRecord(record: { origin?: string | null }): boolean {
+  return record.origin === "SALLE";
+}

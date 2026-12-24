@@ -35,12 +35,20 @@ public class JwtTokenService {
 
   private final AuthProperties authProperties;
   private final Clock clock;
+  private final RevokedTokenService revokedTokenService;
   private final JwtEncoder jwtEncoder;
   private final NimbusJwtDecoder jwtDecoder;
 
   public JwtTokenService(AuthProperties authProperties, Clock clock) {
+    this(authProperties, clock, new RevokedTokenService(clock));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public JwtTokenService(
+      AuthProperties authProperties, Clock clock, RevokedTokenService revokedTokenService) {
     this.authProperties = authProperties;
     this.clock = clock;
+    this.revokedTokenService = revokedTokenService;
 
     if (!StringUtils.hasText(authProperties.getJwtSecret())) {
       throw new IllegalStateException("app.auth.jwt-secret must be configured");
@@ -99,6 +107,10 @@ public class JwtTokenService {
       throw new UnauthorizedException("Invalid or expired token");
     }
 
+    if (revokedTokenService != null && revokedTokenService.isRevoked(jwt.getId())) {
+      throw new UnauthorizedException("Session has been revoked");
+    }
+
     String tokenTypeClaim = jwt.getClaimAsString(CLAIM_TOKEN_TYPE);
     if (!expectedType.name().equals(tokenTypeClaim)) {
       throw new UnauthorizedException("Invalid token type");
@@ -120,6 +132,18 @@ public class JwtTokenService {
     }
 
     return new AuthenticatedPrincipal(accountId, accountType, companyId, email);
+  }
+
+  public void revokeIfValid(String token) {
+    if (!StringUtils.hasText(token) || revokedTokenService == null) {
+      return;
+    }
+    try {
+      Jwt jwt = jwtDecoder.decode(token.trim());
+      revokedTokenService.revokeToken(jwt.getId(), jwt.getExpiresAt());
+    } catch (JwtException | IllegalArgumentException ignored) {
+      // already invalid or expired; no revocation entry needed
+    }
   }
 
   private String generateToken(

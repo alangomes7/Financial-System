@@ -3,5 +3,10 @@
   "identifier": "default",
   "description": "Default capability for the main Financial System desktop window",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default", "opener:default"]
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "opener:default",
+    "autostart:default"
+  ]
 }

@@ -1,14 +1,21 @@
 package br.com.financial.auth.controller;
 
 import br.com.financial.auth.dto.AuthTokenResponse;
+import br.com.financial.auth.dto.ChangePasswordRequest;
 import br.com.financial.auth.dto.LoginRequest;
+import br.com.financial.auth.dto.LogoutRequest;
 import br.com.financial.auth.dto.RefreshTokenRequest;
 import br.com.financial.auth.service.AuthService;
+import br.com.financial.security.AuthenticatedPrincipal;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -28,5 +35,22 @@ public class AdminAuthController {
   public ResponseEntity<AuthTokenResponse> refresh(
       @Valid @RequestBody RefreshTokenRequest request) {
     return ResponseEntity.ok(authService.refreshAdminToken(request));
+  }
+
+  @PostMapping("/change-password")
+  @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+  public ResponseEntity<Void> changePassword(
+      @AuthenticationPrincipal AuthenticatedPrincipal principal,
+      @Valid @RequestBody ChangePasswordRequest request) {
+    authService.changeAdminPassword(principal, request);
+    return ResponseEntity.noContent().build();
+  }
+
+  @PostMapping("/logout")
+  public ResponseEntity<Void> logout(
+      @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+      @RequestBody(required = false) LogoutRequest request) {
+    authService.logout(authorization, request);
+    return ResponseEntity.noContent().build();
   }
 }

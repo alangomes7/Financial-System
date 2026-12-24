@@ -8,6 +8,7 @@ import br.com.financial.common.validation.CtfValidator;
 import br.com.financial.common.validation.TaxIdentifierValidator;
 import br.com.financial.company.dto.CompanyResponse;
 import br.com.financial.company.dto.CreateCompanyRequest;
+import br.com.financial.company.dto.ResetCompanyCredentialsRequest;
 import br.com.financial.company.dto.UpdateCompanyRequest;
 import br.com.financial.company.entity.Company;
 import br.com.financial.company.entity.CompanyAccount;
@@ -135,12 +136,43 @@ public class CompanyService {
     company.setCpf(identification.cpf());
     company.setCtfNumber(identification.ctfNumber());
     company.setName(request.name().trim());
+    company.setLegalName(trimToNull(request.legalName()));
     company.setEmail(normalizeEmail(request.email()));
     company.setPhone(trimToNull(request.phone()));
+    company.setWhatsapp(trimToNull(request.whatsapp()));
+    company.setWebsite(trimToNull(request.website()));
+    company.setAdditionalInformation(trimToNull(request.additionalInformation()));
     company.setAddress(companyMapper.toAddress(request.address()));
     company = companyRepository.save(company);
 
     CompanyAccount account = companyAccountRepository.findByCompanyId(id).orElse(null);
+    return companyMapper.toResponse(company, account);
+  }
+
+  @Transactional
+  public CompanyResponse resetCompanyCredentials(
+      UUID id, ResetCompanyCredentialsRequest request) {
+    Company company = findCompanyById(id);
+    CompanyAccount account =
+        companyAccountRepository
+            .findByCompanyId(id)
+            .orElseThrow(() -> new ResourceNotFoundException("Company account not found"));
+
+    String newEmail = normalizeEmail(request.accountEmail());
+    if (companyAccountRepository.existsByEmailIgnoreCaseAndIdNot(newEmail, account.getId())
+        || systemAdminRepository.existsByEmailIgnoreCase(newEmail)) {
+      throw new ConflictException("An account with this email already exists");
+    }
+
+    account.setEmail(newEmail);
+    if (request.accountPassword() != null) {
+      if (!StringUtils.hasText(request.accountPassword())) {
+        throw new BadRequestException("Account password must not be blank");
+      }
+      account.setPasswordHash(passwordEncoder.encode(request.accountPassword()));
+    }
+
+    account = companyAccountRepository.save(account);
     return companyMapper.toResponse(company, account);
   }
 

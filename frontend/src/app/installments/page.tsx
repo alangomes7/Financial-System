@@ -130,7 +130,7 @@ function InstallmentsContent() {
                     <tr key={inst.id} className="hover:bg-slate-50/70">
                       <td className="tabular-nums px-5 py-3.5 font-semibold text-slate-900">
                         <Link
-                          href={`/sales/detail?id=${inst.saleId}`}
+                          href={`/reservations/detail?id=${inst.saleId}`}
                           className="hover:text-indigo-600"
                         >
                           {formatSaleInstallmentLabel(
@@ -192,7 +192,7 @@ function InstallmentsContent() {
                             </button>
                           )}
                           <Link
-                            href={`/sales/detail?id=${inst.saleId}`}
+                            href={`/reservations/detail?id=${inst.saleId}`}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -266,7 +266,7 @@ function InstallmentsContent() {
                     </button>
                   )}
                   <Link
-                    href={`/sales/detail?id=${inst.saleId}`}
+                    href={`/reservations/detail?id=${inst.saleId}`}
                     className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700"
                   >
                     {t.installments.viewSale}

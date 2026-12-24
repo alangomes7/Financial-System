@@ -1,7 +1,10 @@
+mod auth_store;
 mod backend;
 mod external_url;
 mod file_save;
+mod tray;
 
+use auth_store::SecureAuthStore;
 use backend::{BackendManager, BackendStatusPayload, DesktopPaths};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -14,8 +17,14 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tray::{
+    hide_main_window_to_tray, restore_and_focus_main_window, setup_system_tray,
+    should_start_hidden_in_tray, trigger_explicit_exit, WindowLifecycleState,
+    AUTOSTART_MINIMIZED_ARG, MAIN_WINDOW_LABEL,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,12 +82,66 @@ fn retry_backend_start(manager: tauri::State<'_, Arc<BackendManager>>) -> Result
 }
 
 #[tauri::command]
-fn quit_desktop_app(
-    app: tauri::AppHandle,
-    manager: tauri::State<'_, Arc<BackendManager>>,
-) {
-    manager.shutdown();
-    app.exit(0);
+fn quit_desktop_app(app: tauri::AppHandle) {
+    let handle = app.clone();
+    std::thread::Builder::new()
+        .name("desktop-quit-cmd".to_string())
+        .spawn(move || trigger_explicit_exit(&handle))
+        .ok();
+}
+
+#[tauri::command]
+fn restore_main_window(app: tauri::AppHandle) {
+    restore_and_focus_main_window(&app);
+}
+
+#[tauri::command]
+fn load_secure_auth_session(
+    store: tauri::State<'_, Arc<SecureAuthStore>>,
+) -> Result<Option<String>, String> {
+    store.load_session()
+}
+
+#[tauri::command]
+fn save_secure_auth_session(
+    store: tauri::State<'_, Arc<SecureAuthStore>>,
+    session_json: Option<String>,
+) -> Result<(), String> {
+    store.save_session(session_json)
+}
+
+#[tauri::command]
+fn clear_secure_auth_session(
+    store: tauri::State<'_, Arc<SecureAuthStore>>,
+) -> Result<(), String> {
+    store.clear_session()
+}
+
+#[tauri::command]
+fn get_autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|err| format!("Unable to read Windows startup configuration: {err}"))
+}
+
+#[tauri::command]
+fn set_autostart_enabled(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let autolaunch = app.autolaunch();
+    if enabled {
+        autolaunch
+            .enable()
+            .map_err(|err| format!("Unable to enable Windows automatic startup: {err}"))?;
+    } else {
+        let is_currently_enabled = autolaunch.is_enabled().unwrap_or(false);
+        if is_currently_enabled {
+            autolaunch
+                .disable()
+                .map_err(|err| format!("Unable to disable Windows automatic startup: {err}"))?;
+        }
+    }
+    autolaunch
+        .is_enabled()
+        .map_err(|err| format!("Unable to verify Windows startup configuration: {err}"))
 }
 
 #[tauri::command]
@@ -241,15 +304,64 @@ async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), Str
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            restore_and_focus_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_MINIMIZED_ARG]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| {
+            if window.label() != MAIN_WINDOW_LABEL {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let exit_requested = window
+                    .app_handle()
+                    .try_state::<Arc<WindowLifecycleState>>()
+                    .map(|state| state.is_exit_requested())
+                    .unwrap_or(false);
+
+                if !exit_requested {
+                    api.prevent_close();
+                    if let Some(lifecycle) = window
+                        .app_handle()
+                        .try_state::<Arc<WindowLifecycleState>>()
+                    {
+                        hide_main_window_to_tray(window, &lifecycle);
+                    } else {
+                        let _ = window.hide();
+                    }
+                }
+            }
+        })
         .setup(|app| {
             let paths = resolve_desktop_paths(app.handle())?;
             let resource_dir = app.path().resource_dir().ok();
             let version = app.package_info().version.to_string();
             let manager = BackendManager::new(paths, resource_dir, version);
             manager.start_async();
+
+            let auth_store = Arc::new(SecureAuthStore::default());
+            let lifecycle_state = Arc::new(WindowLifecycleState::default());
+
             app.manage(manager);
+            app.manage(auth_store);
+            app.manage(Arc::clone(&lifecycle_state));
+
+            setup_system_tray(app.handle())
+                .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
+
+            if should_start_hidden_in_tray(std::env::args()) {
+                if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                    let is_max = main_win.is_maximized().unwrap_or(false);
+                    lifecycle_state.record_pre_hide_maximized(is_max);
+                    let _ = main_win.hide();
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -257,6 +369,12 @@ pub fn run() {
             get_backend_status,
             retry_backend_start,
             quit_desktop_app,
+            restore_main_window,
+            load_secure_auth_session,
+            save_secure_auth_session,
+            clear_secure_auth_session,
+            get_autostart_enabled,
+            set_autostart_enabled,
             pick_backup_save_path,
             pick_backup_open_path,
             pick_save_file_path,
@@ -268,15 +386,24 @@ pub fn run() {
         .expect("error while building Financial System desktop shell");
 
     app.run(|app_handle, event| match event {
-        RunEvent::WindowEvent {
-            event: WindowEvent::CloseRequested { .. },
-            ..
-        } => {
+        RunEvent::ExitRequested { api, code, .. } => {
+            let explicit_exit = app_handle
+                .try_state::<Arc<WindowLifecycleState>>()
+                .map(|state| state.is_exit_requested())
+                .unwrap_or(false);
+
+            // Prevent accidental termination when all windows are hidden unless
+            // explicit Exit Application or OS shutdown (code.is_none() / explicit) occurs.
+            if !explicit_exit && code.is_none() {
+                api.prevent_exit();
+                return;
+            }
+
             if let Some(manager) = app_handle.try_state::<Arc<BackendManager>>() {
                 manager.shutdown();
             }
         }
-        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+        RunEvent::Exit => {
             if let Some(manager) = app_handle.try_state::<Arc<BackendManager>>() {
                 manager.shutdown();
             }

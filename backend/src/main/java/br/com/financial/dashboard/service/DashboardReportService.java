@@ -11,27 +11,27 @@ import br.com.financial.dashboard.dto.InventoryReportResponse;
 import br.com.financial.dashboard.dto.MonthlyFinancialReportItemResponse;
 import br.com.financial.dashboard.dto.MonthlyFinancialReportResponse;
 import br.com.financial.dashboard.dto.OverdueInstallmentResponse;
-import br.com.financial.installment.dto.InstallmentResponse;
-import br.com.financial.installment.entity.Installment;
-import br.com.financial.installment.repository.InstallmentRepository;
 import br.com.financial.installment.service.FinancialStatusService;
 import br.com.financial.installment.service.FinancialStatusService.InstallmentFinancialSummary;
 import br.com.financial.payment.dto.PaymentResponse;
-import br.com.financial.payment.entity.Payment;
 import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.payment.mapper.PaymentMapper;
-import br.com.financial.payment.repository.PaymentRepository;
 import br.com.financial.payment.service.PaymentSequenceCalculator;
 import br.com.financial.payment.service.PaymentSequenceCalculator.PaymentPosition;
 import br.com.financial.product.entity.Product;
 import br.com.financial.product.repository.ProductRepository;
 import br.com.financial.reconciliation.dto.CustomerReconciliationSummaryResponse;
 import br.com.financial.reconciliation.service.PaymentReconciliationService;
-import br.com.financial.sale.dto.SaleResponse;
-import br.com.financial.sale.entity.Sale;
-import br.com.financial.sale.entity.SaleStatus;
-import br.com.financial.sale.repository.SaleRepository;
-import br.com.financial.sale.service.SaleService;
+import br.com.financial.reservation.dto.ReservationInstallmentResponse;
+import br.com.financial.reservation.dto.ReservationResponse;
+import br.com.financial.reservation.entity.Reservation;
+import br.com.financial.reservation.entity.ReservationInstallment;
+import br.com.financial.reservation.entity.ReservationPayment;
+import br.com.financial.reservation.entity.ReservationStatus;
+import br.com.financial.reservation.repository.ReservationInstallmentRepository;
+import br.com.financial.reservation.repository.ReservationPaymentRepository;
+import br.com.financial.reservation.repository.ReservationRepository;
+import br.com.financial.reservation.service.ReservationService;
 import br.com.financial.security.TenantAccessGuard;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -58,13 +58,13 @@ public class DashboardReportService {
 
   private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
 
-  private final SaleRepository saleRepository;
-  private final InstallmentRepository installmentRepository;
-  private final PaymentRepository paymentRepository;
+  private final ReservationRepository reservationRepository;
+  private final ReservationInstallmentRepository reservationInstallmentRepository;
+  private final ReservationPaymentRepository reservationPaymentRepository;
   private final CustomerRepository customerRepository;
   private final ProductRepository productRepository;
   private final FinancialStatusService financialStatusService;
-  private final SaleService saleService;
+  private final ReservationService reservationService;
   private final PaymentMapper paymentMapper;
   private final PaymentReconciliationService paymentReconciliationService;
   private final TenantAccessGuard tenantAccessGuard;
@@ -74,46 +74,47 @@ public class DashboardReportService {
   public FinancialSummaryResponse getFinancialSummary() {
     UUID companyId = tenantAccessGuard.requireTenantId();
 
-    List<Sale> allSales =
-        saleRepository.findAllByCompanyIdOrderBySaleDateDescCreatedAtDesc(companyId);
+    List<Reservation> allReservations =
+        reservationRepository.findAllByCompanyIdOrderByReservationDateDescCreatedAtDesc(companyId);
 
-    long confirmedSalesCount = 0;
-    long draftSalesCount = 0;
-    long cancelledSalesCount = 0;
-    BigDecimal totalSalesAmount = ZERO;
-    List<UUID> confirmedSaleIds = new ArrayList<>();
+    long activeCount = 0;
+    long pendingCount = 0;
+    long cancelledCount = 0;
+    BigDecimal totalAmount = ZERO;
+    List<UUID> activeIds = new ArrayList<>();
 
-    for (Sale sale : allSales) {
-      switch (sale.getStatus()) {
-        case CONFIRMED -> {
-          confirmedSalesCount++;
-          totalSalesAmount = totalSalesAmount.add(sale.getTotalAmount());
-          confirmedSaleIds.add(sale.getId());
-        }
-        case DRAFT -> draftSalesCount++;
-        case CANCELLED -> cancelledSalesCount++;
+    for (Reservation r : allReservations) {
+      if (r.getStatus() == ReservationStatus.CANCELLED) {
+        cancelledCount++;
+      } else if (r.getStatus() == ReservationStatus.PENDING) {
+        pendingCount++;
+        totalAmount = totalAmount.add(r.getTotalAmount());
+        activeIds.add(r.getId());
+      } else {
+        activeCount++;
+        totalAmount = totalAmount.add(r.getTotalAmount());
+        activeIds.add(r.getId());
       }
     }
 
-    List<Payment> confirmedPayments =
-        paymentRepository.findAllByCompanyIdAndStatusOrderByPaymentDateDescCreatedAtDesc(
+    List<ReservationPayment> confirmedPayments =
+        reservationPaymentRepository.findAllByCompanyIdAndStatusOrderByPaymentDateDescCreatedAtDesc(
             companyId, PaymentStatus.CONFIRMED);
     BigDecimal totalReceivedPayments =
         confirmedPayments.stream()
-            .map(Payment::getAmount)
+            .map(ReservationPayment::getAmount)
             .reduce(ZERO, BigDecimal::add)
-            .setScale(2, RoundingMode.UNNECESSARY);
+            .setScale(2, RoundingMode.HALF_UP);
 
     BigDecimal totalOutstandingBalance = ZERO;
     long overdueInstallmentsCount = 0;
     BigDecimal overdueAmount = ZERO;
 
-    if (!confirmedSaleIds.isEmpty()) {
-      ConfirmedInstallmentContext context =
-          loadConfirmedInstallments(companyId, confirmedSaleIds);
+    if (!activeIds.isEmpty()) {
+      ConfirmedInstallmentContext context = loadInstallments(companyId, activeIds);
       LocalDate today = LocalDate.now(clock);
 
-      for (Installment installment : context.installments()) {
+      for (ReservationInstallment installment : context.installments()) {
         InstallmentFinancialSummary summary = summarizeInstallment(installment, context, today);
         totalOutstandingBalance = totalOutstandingBalance.add(summary.outstandingBalance());
         if (summary.overdue()) {
@@ -124,47 +125,50 @@ public class DashboardReportService {
     }
 
     return new FinancialSummaryResponse(
-        confirmedSalesCount,
-        draftSalesCount,
-        cancelledSalesCount,
-        totalSalesAmount.setScale(2, RoundingMode.UNNECESSARY),
+        activeCount,
+        pendingCount,
+        cancelledCount,
+        totalAmount.setScale(2, RoundingMode.HALF_UP),
         confirmedPayments.size(),
         totalReceivedPayments,
-        totalOutstandingBalance.setScale(2, RoundingMode.UNNECESSARY),
+        totalOutstandingBalance.setScale(2, RoundingMode.HALF_UP),
         overdueInstallmentsCount,
-        overdueAmount.setScale(2, RoundingMode.UNNECESSARY));
+        overdueAmount.setScale(2, RoundingMode.HALF_UP));
   }
 
   @Transactional(readOnly = true)
   public List<OverdueInstallmentResponse> getOverdueInstallments() {
     UUID companyId = tenantAccessGuard.requireTenantId();
-    List<Sale> confirmedSales =
-        saleRepository.findAllByCompanyIdAndStatusOrderBySaleDateDescCreatedAtDesc(
-            companyId, SaleStatus.CONFIRMED);
+    List<Reservation> activeReservations =
+        reservationRepository.findAllByCompanyIdOrderByReservationDateDescCreatedAtDesc(companyId)
+            .stream()
+            .filter(r -> r.getStatus() != ReservationStatus.CANCELLED)
+            .toList();
 
-    if (confirmedSales.isEmpty()) {
+    if (activeReservations.isEmpty()) {
       return List.of();
     }
 
-    Map<UUID, Sale> salesBySaleId =
-        confirmedSales.stream().collect(Collectors.toMap(Sale::getId, s -> s));
+    Map<UUID, Reservation> byId =
+        activeReservations.stream().collect(Collectors.toMap(Reservation::getId, r -> r));
     ConfirmedInstallmentContext context =
-        loadConfirmedInstallments(companyId, salesBySaleId.keySet().stream().toList());
-    Map<UUID, Integer> totalInstallmentsBySaleId =
+        loadInstallments(companyId, byId.keySet().stream().toList());
+    Map<UUID, Integer> totalInstallmentsByResId =
         context.installments().stream()
             .collect(
                 Collectors.groupingBy(
-                    Installment::getSaleId, Collectors.summingInt(ignored -> 1)));
+                    ReservationInstallment::getReservationId,
+                    Collectors.summingInt(ignored -> 1)));
 
     if (context.installments().isEmpty()) {
       return List.of();
     }
 
     LocalDate today = LocalDate.now(clock);
-    List<Installment> overdueInstallments = new ArrayList<>();
+    List<ReservationInstallment> overdueInstallments = new ArrayList<>();
     Map<UUID, InstallmentFinancialSummary> summariesById = new HashMap<>();
 
-    for (Installment installment : context.installments()) {
+    for (ReservationInstallment installment : context.installments()) {
       InstallmentFinancialSummary summary = summarizeInstallment(installment, context, today);
       if (summary.overdue()) {
         overdueInstallments.add(installment);
@@ -178,7 +182,7 @@ public class DashboardReportService {
 
     Set<UUID> customerIds =
         overdueInstallments.stream()
-            .map(i -> salesBySaleId.get(i.getSaleId()).getCustomerId())
+            .map(i -> byId.get(i.getReservationId()).getCustomerId())
             .collect(Collectors.toSet());
     Map<UUID, String> customerNamesById =
         customerRepository.findAllByIdInAndCompanyId(customerIds, companyId).stream()
@@ -186,25 +190,25 @@ public class DashboardReportService {
 
     return overdueInstallments.stream()
         .sorted(
-            Comparator.comparing(Installment::getDueDate)
-                .thenComparing(Installment::getInstallmentNumber))
+            Comparator.comparing(ReservationInstallment::getDueDate)
+                .thenComparing(ReservationInstallment::getInstallmentNumber))
         .map(
             installment -> {
               InstallmentFinancialSummary summary = summariesById.get(installment.getId());
-              Sale sale = salesBySaleId.get(installment.getSaleId());
-              UUID customerId = sale.getCustomerId();
+              Reservation res = byId.get(installment.getReservationId());
+              UUID customerId = res.getCustomerId();
               long daysOverdue = ChronoUnit.DAYS.between(installment.getDueDate(), today);
               return new OverdueInstallmentResponse(
                   installment.getId(),
-                  installment.getSaleId(),
-                  sale.getSaleNumber(),
+                  installment.getReservationId(),
+                  res.getReservationNumber(),
                   customerId,
                   customerNamesById.getOrDefault(customerId, ""),
                   installment.getInstallmentNumber(),
-                  totalInstallmentsBySaleId.get(installment.getSaleId()),
+                  totalInstallmentsByResId.get(installment.getReservationId()),
                   installment.getDueDate(),
                   daysOverdue,
-                  installment.getAmount().setScale(2, RoundingMode.UNNECESSARY),
+                  installment.getAmount().setScale(2, RoundingMode.HALF_UP),
                   summary.paidAmount(),
                   summary.outstandingBalance(),
                   summary.status());
@@ -220,16 +224,18 @@ public class DashboardReportService {
       throw new BadRequestException("Year must be between 2000 and 2100");
     }
 
-    List<Sale> confirmedSales =
-        saleRepository.findAllByCompanyIdAndStatusOrderBySaleDateDescCreatedAtDesc(
-            companyId, SaleStatus.CONFIRMED);
-    List<UUID> confirmedSaleIds = confirmedSales.stream().map(Sale::getId).toList();
+    List<Reservation> activeReservations =
+        reservationRepository.findAllByCompanyIdOrderByReservationDateDescCreatedAtDesc(companyId)
+            .stream()
+            .filter(r -> r.getStatus() != ReservationStatus.CANCELLED)
+            .toList();
+    List<UUID> activeIds = activeReservations.stream().map(Reservation::getId).toList();
     ConfirmedInstallmentContext installmentContext =
-        confirmedSaleIds.isEmpty()
+        activeIds.isEmpty()
             ? new ConfirmedInstallmentContext(List.of(), Map.of())
-            : loadConfirmedInstallments(companyId, confirmedSaleIds);
-    List<Payment> confirmedPayments =
-        paymentRepository.findAllByCompanyIdAndStatusOrderByPaymentDateDescCreatedAtDesc(
+            : loadInstallments(companyId, activeIds);
+    List<ReservationPayment> confirmedPayments =
+        reservationPaymentRepository.findAllByCompanyIdAndStatusOrderByPaymentDateDescCreatedAtDesc(
             companyId, PaymentStatus.CONFIRMED);
 
     LocalDate today = LocalDate.now(clock);
@@ -238,16 +244,16 @@ public class DashboardReportService {
       buckets.put(m, new MonthAccumulator());
     }
 
-    for (Sale sale : confirmedSales) {
-      LocalDate utcDate = sale.getSaleDate().atOffset(ZoneOffset.UTC).toLocalDate();
+    for (Reservation res : activeReservations) {
+      LocalDate utcDate = res.getReservationDate().atOffset(ZoneOffset.UTC).toLocalDate();
       if (utcDate.getYear() == year) {
         MonthAccumulator acc = buckets.get(utcDate.getMonthValue());
         acc.salesCount++;
-        acc.totalSalesAmount = acc.totalSalesAmount.add(sale.getTotalAmount());
+        acc.totalSalesAmount = acc.totalSalesAmount.add(res.getTotalAmount());
       }
     }
 
-    for (Payment payment : confirmedPayments) {
+    for (ReservationPayment payment : confirmedPayments) {
       LocalDate utcDate = payment.getPaymentDate().atOffset(ZoneOffset.UTC).toLocalDate();
       if (utcDate.getYear() == year) {
         MonthAccumulator acc = buckets.get(utcDate.getMonthValue());
@@ -256,8 +262,8 @@ public class DashboardReportService {
       }
     }
 
-    for (Installment installment : installmentContext.installments()) {
-      if (installment.getDueDate().getYear() == year) {
+    for (ReservationInstallment installment : installmentContext.installments()) {
+      if (installment.getDueDate() != null && installment.getDueDate().getYear() == year) {
         InstallmentFinancialSummary summary =
             summarizeInstallment(installment, installmentContext, today);
         MonthAccumulator acc = buckets.get(installment.getDueDate().getMonthValue());
@@ -274,8 +280,8 @@ public class DashboardReportService {
 
     for (int m = 1; m <= 12; m++) {
       MonthAccumulator acc = buckets.get(m);
-      BigDecimal monthSales = acc.totalSalesAmount.setScale(2, RoundingMode.UNNECESSARY);
-      BigDecimal monthReceived = acc.totalReceivedAmount.setScale(2, RoundingMode.UNNECESSARY);
+      BigDecimal monthSales = acc.totalSalesAmount.setScale(2, RoundingMode.HALF_UP);
+      BigDecimal monthReceived = acc.totalReceivedAmount.setScale(2, RoundingMode.HALF_UP);
       annualSales = annualSales.add(monthSales);
       annualReceived = annualReceived.add(monthReceived);
 
@@ -288,14 +294,14 @@ public class DashboardReportService {
               monthSales,
               acc.receivedPaymentsCount,
               monthReceived,
-              acc.scheduledInstallmentsAmount.setScale(2, RoundingMode.UNNECESSARY),
-              acc.outstandingInstallmentsAmount.setScale(2, RoundingMode.UNNECESSARY)));
+              acc.scheduledInstallmentsAmount.setScale(2, RoundingMode.HALF_UP),
+              acc.outstandingInstallmentsAmount.setScale(2, RoundingMode.HALF_UP)));
     }
 
     return new MonthlyFinancialReportResponse(
         year,
-        annualSales.setScale(2, RoundingMode.UNNECESSARY),
-        annualReceived.setScale(2, RoundingMode.UNNECESSARY),
+        annualSales.setScale(2, RoundingMode.HALF_UP),
+        annualReceived.setScale(2, RoundingMode.HALF_UP),
         months);
   }
 
@@ -307,93 +313,102 @@ public class DashboardReportService {
             .findByIdAndCompanyId(customerId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Customer not found"));
 
-    List<SaleResponse> sales = saleService.listSales(customerId, null);
+    List<ReservationResponse> reservations =
+        reservationService.listReservations(customerId, null, null);
 
-    long confirmedSalesCount = 0;
-    long cancelledSalesCount = 0;
-    BigDecimal totalSalesAmount = ZERO;
+    long activeCount = 0;
+    long cancelledCount = 0;
+    BigDecimal totalAmount = ZERO;
     BigDecimal totalPaidAmount = ZERO;
     BigDecimal totalOutstandingBalance = ZERO;
     long overdueInstallmentsCount = 0;
     BigDecimal overdueAmount = ZERO;
-    List<UUID> allInstallmentIds = new ArrayList<>();
+    LocalDate today = LocalDate.now(clock);
 
-    for (SaleResponse sale : sales) {
-      if (sale.status() == SaleStatus.CONFIRMED) {
-        confirmedSalesCount++;
-        totalSalesAmount = totalSalesAmount.add(sale.totalAmount());
-        totalPaidAmount = totalPaidAmount.add(sale.paidAmount());
-        totalOutstandingBalance = totalOutstandingBalance.add(sale.outstandingBalance());
+    for (ReservationResponse res : reservations) {
+      if (res.status() == ReservationStatus.CANCELLED) {
+        cancelledCount++;
+      } else {
+        activeCount++;
+        totalAmount = totalAmount.add(res.totalAmount());
+        totalPaidAmount = totalPaidAmount.add(res.paidAmount());
+        totalOutstandingBalance = totalOutstandingBalance.add(res.outstandingBalance());
 
-        for (InstallmentResponse installment : sale.installments()) {
-          if (installment.overdue()) {
+        for (ReservationInstallmentResponse inst : res.installments()) {
+          if (inst.dueDate() != null
+              && inst.outstandingBalance().compareTo(ZERO) > 0
+              && inst.dueDate().isBefore(today)) {
             overdueInstallmentsCount++;
-            overdueAmount = overdueAmount.add(installment.outstandingBalance());
+            overdueAmount = overdueAmount.add(inst.outstandingBalance());
           }
         }
-      } else if (sale.status() == SaleStatus.CANCELLED) {
-        cancelledSalesCount++;
-      }
-
-      for (InstallmentResponse installment : sale.installments()) {
-        allInstallmentIds.add(installment.id());
       }
     }
 
-    Map<UUID, InstallmentResponse> installmentsById = new HashMap<>();
-    for (SaleResponse sale : sales) {
-      for (InstallmentResponse installment : sale.installments()) {
-        installmentsById.put(installment.id(), installment);
+    Map<UUID, ReservationResponse> byId = new HashMap<>();
+    Map<UUID, ReservationInstallmentResponse> installmentsById = new HashMap<>();
+    for (ReservationResponse res : reservations) {
+      byId.put(res.id(), res);
+      for (ReservationInstallmentResponse inst : res.installments()) {
+        installmentsById.put(inst.id(), inst);
       }
     }
 
-    List<Payment> rawPayments =
-        allInstallmentIds.isEmpty()
+    Set<UUID> resIds = byId.keySet();
+    List<ReservationPayment> rawPayments =
+        resIds.isEmpty()
             ? List.of()
-            : paymentRepository
-                .findAllByCompanyIdAndInstallmentIdInOrderByPaymentDateDescCreatedAtDesc(
-                    companyId, allInstallmentIds);
+            : reservationPaymentRepository
+                .findAllByCompanyIdAndReservationIdInOrderByPaymentDateDescCreatedAtDesc(
+                    companyId, resIds);
 
-    Map<UUID, List<Installment>> installmentsBySaleId =
-        sales.isEmpty()
+    Map<UUID, Reservation> entitiesById =
+        resIds.isEmpty()
             ? Map.of()
-            : installmentRepository
-                .findAllByCompanyIdAndSaleIdInOrderBySaleIdAscInstallmentNumberAsc(
-                    companyId, sales.stream().map(SaleResponse::id).collect(Collectors.toSet()))
-                .stream()
-                .collect(Collectors.groupingBy(Installment::getSaleId));
+            : reservationRepository.findAllById(resIds).stream()
+                .filter(r -> companyId.equals(r.getCompanyId()))
+                .collect(Collectors.toMap(Reservation::getId, r -> r));
 
-    Map<UUID, List<Payment>> paymentsBySaleId = new HashMap<>();
-    for (Payment p : rawPayments) {
-      InstallmentResponse inst = installmentsById.get(p.getInstallmentId());
-      if (inst != null) {
-        paymentsBySaleId.computeIfAbsent(inst.saleId(), ignored -> new ArrayList<>()).add(p);
-      }
-    }
+    Map<UUID, List<ReservationInstallment>> installmentsByResId =
+        resIds.isEmpty()
+            ? Map.of()
+            : reservationInstallmentRepository
+                .findAllByCompanyIdAndReservationIdInOrderByReservationIdAscInstallmentNumberAsc(
+                    companyId, resIds)
+                .stream()
+                .collect(Collectors.groupingBy(ReservationInstallment::getReservationId));
+
+    Map<UUID, List<ReservationPayment>> paymentsByResId =
+        rawPayments.stream().collect(Collectors.groupingBy(ReservationPayment::getReservationId));
 
     Map<UUID, PaymentPosition> positionsByPaymentId = new HashMap<>();
-    for (SaleResponse sale : sales) {
-      positionsByPaymentId.putAll(
-          PaymentSequenceCalculator.computeForSale(
-              installmentsBySaleId.getOrDefault(sale.id(), List.of()),
-              paymentsBySaleId.getOrDefault(sale.id(), List.of())));
+    for (UUID resId : resIds) {
+      Reservation entity = entitiesById.get(resId);
+      if (entity != null) {
+        positionsByPaymentId.putAll(
+            PaymentSequenceCalculator.computeForReservation(
+                entity,
+                installmentsByResId.getOrDefault(resId, List.of()),
+                paymentsByResId.getOrDefault(resId, List.of())));
+      }
     }
 
     List<PaymentResponse> payments =
         rawPayments.stream()
             .map(
                 p -> {
-                  InstallmentResponse inst = installmentsById.get(p.getInstallmentId());
-                  if (inst == null) {
-                    return paymentMapper.toResponse(p);
-                  }
+                  ReservationResponse res = byId.get(p.getReservationId());
+                  ReservationInstallmentResponse inst =
+                      p.getReservationInstallmentId() != null
+                          ? installmentsById.get(p.getReservationInstallmentId())
+                          : null;
                   PaymentPosition pos = positionsByPaymentId.get(p.getId());
                   return paymentMapper.toResponse(
                       p,
-                      inst.saleId(),
-                      inst.saleNumber(),
-                      inst.installmentNumber(),
-                      inst.totalInstallments(),
+                      p.getReservationId(),
+                      res != null ? res.reservationNumber() : null,
+                      inst != null ? inst.installmentNumber() : null,
+                      inst != null ? inst.totalInstallments() : null,
                       pos != null ? pos.paymentNumber() : null,
                       pos != null ? pos.expectedPayments() : null);
                 })
@@ -407,14 +422,14 @@ public class DashboardReportService {
         customer.getName(),
         customer.getCpf(),
         customer.getDeletedAt() != null,
-        confirmedSalesCount,
-        cancelledSalesCount,
-        totalSalesAmount.setScale(2, RoundingMode.HALF_UP),
+        activeCount,
+        cancelledCount,
+        totalAmount.setScale(2, RoundingMode.HALF_UP),
         totalPaidAmount.setScale(2, RoundingMode.HALF_UP),
         totalOutstandingBalance.setScale(2, RoundingMode.HALF_UP),
         overdueInstallmentsCount,
         overdueAmount.setScale(2, RoundingMode.HALF_UP),
-        sales,
+        reservations,
         payments,
         reconciliation.totalAvailableCredits(),
         reconciliation.totalOutstandingDebits(),
@@ -446,9 +461,9 @@ public class DashboardReportService {
             .map(
                 product -> {
                   int qty = product.getQuantity();
-                  BigDecimal unitPrice = product.getPrice().setScale(2, RoundingMode.UNNECESSARY);
+                  BigDecimal unitPrice = product.getPrice().setScale(2, RoundingMode.HALF_UP);
                   BigDecimal totalValue =
-                      unitPrice.multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.UNNECESSARY);
+                      unitPrice.multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.HALF_UP);
                   String stockStatus;
                   if (qty == 0) {
                     stockStatus = "OUT_OF_STOCK";
@@ -475,26 +490,28 @@ public class DashboardReportService {
     return new InventoryReportResponse(
         items.size(),
         totalUnitsInStock,
-        totalInventoryValue.setScale(2, RoundingMode.UNNECESSARY),
+        totalInventoryValue.setScale(2, RoundingMode.HALF_UP),
         outOfStockCount,
         lowStockCount,
         lowStockThreshold,
         items);
   }
 
-  private ConfirmedInstallmentContext loadConfirmedInstallments(
-      UUID companyId, List<UUID> confirmedSaleIds) {
-    List<Installment> installments =
-        installmentRepository.findAllByCompanyIdAndSaleIdInOrderBySaleIdAscInstallmentNumberAsc(
-            companyId, confirmedSaleIds);
-    List<UUID> installmentIds = installments.stream().map(Installment::getId).toList();
+  private ConfirmedInstallmentContext loadInstallments(
+      UUID companyId, List<UUID> reservationIds) {
+    List<ReservationInstallment> installments =
+        reservationInstallmentRepository
+            .findAllByCompanyIdAndReservationIdInOrderByReservationIdAscInstallmentNumberAsc(
+                companyId, reservationIds);
+    List<UUID> installmentIds = installments.stream().map(ReservationInstallment::getId).toList();
     Map<UUID, BigDecimal> paidTotals =
-        paymentRepository.findConfirmedPaidTotalsMap(companyId, installmentIds);
+        reservationPaymentRepository.findConfirmedPaidTotalsByInstallmentMap(
+            companyId, installmentIds);
     return new ConfirmedInstallmentContext(installments, paidTotals);
   }
 
   private InstallmentFinancialSummary summarizeInstallment(
-      Installment installment, ConfirmedInstallmentContext context, LocalDate today) {
+      ReservationInstallment installment, ConfirmedInstallmentContext context, LocalDate today) {
     return financialStatusService.calculateInstallmentStatus(
         installment.getAmount(),
         context.paidTotals().getOrDefault(installment.getId(), BigDecimal.ZERO),
@@ -503,7 +520,7 @@ public class DashboardReportService {
   }
 
   private record ConfirmedInstallmentContext(
-      List<Installment> installments, Map<UUID, BigDecimal> paidTotals) {}
+      List<ReservationInstallment> installments, Map<UUID, BigDecimal> paidTotals) {}
 
   private static final class MonthAccumulator {
     long salesCount = 0;

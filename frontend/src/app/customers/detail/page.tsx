@@ -18,12 +18,10 @@ import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { EnumBadge, StatusBadge } from "@/components/ui/StatusBadge";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
-import { PdfShareActions, fillTemplate } from "@/components/pdf/PdfShareActions";
 import { Modal } from "@/components/ui/Modal";
 import { FormField, inputClassName } from "@/components/ui/FormField";
-import { customersApi, reconciliationApi, reservationsApi, salesApi } from "@/lib/api";
+import { customersApi, reconciliationApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { buildDatedFileName } from "@/lib/file-saver";
 import {
   formatAddressLine,
   formatCpf,
@@ -36,6 +34,8 @@ import {
   formatReservationPaymentLabel,
   formatSaleInstallmentLabel,
   formatSalePaymentLabel,
+  isDirectSalleRecord,
+  isSalleRecord,
 } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
@@ -101,34 +101,133 @@ function CustomerDetailContent() {
     void loadData();
   }, [loadData]);
 
-  const customerSlug =
-    history?.customerName.trim().toLowerCase().replace(/\s+/g, "-") ||
-    history?.customerId.slice(0, 8) ||
-    "cliente";
-
   const credits = history?.credits ?? [];
   const debits = history?.debits ?? [];
   const adjustments = history?.reconciliationAdjustments ?? [];
-  const openTargets: Array<{ key: string; type: FinancialSourceType; id: string; label: string; balance: number }> = [
-    ...(history?.sales ?? [])
-      .filter((s) => s.status === "CONFIRMED" && s.outstandingBalance > 0)
-      .map((s) => ({
-        key: `SALE:${s.id}`,
-        type: "SALE" as const,
-        id: s.id,
-        label: `Sale ${formatReferenceNumber(s.saleNumber, s.id)} (${formatCurrency(s.outstandingBalance)})`,
-        balance: s.outstandingBalance,
-      })),
-    ...reservations
-      .filter((r) => r.status !== "CANCELLED" && r.status !== "DELIVERED" && r.outstandingBalance > 0)
+
+  const salleRecords = reservations.filter((r) => isSalleRecord(r));
+  const activeReservationRecords = reservations.filter((r) => !isSalleRecord(r));
+  const unifiedPaymentRows = (() => {
+    const seenIds = new Set<string>();
+    const rows: Array<{
+      kind: "SALE" | "RESERVATION";
+      id: string;
+      href: string | null;
+      paymentLabel: string;
+      installmentLabel: string;
+      paymentDate: string;
+      paymentMethod: (typeof reservations)[number]["payments"][number]["paymentMethod"];
+      status: (typeof reservations)[number]["payments"][number]["status"];
+      transactionReference: string | null;
+      amount: number;
+    }> = [];
+    for (const res of reservations) {
+      const resIsSalle = isSalleRecord(res);
+      for (const p of res.payments) {
+        if (seenIds.has(p.id)) continue;
+        seenIds.add(p.id);
+        rows.push({
+          kind: resIsSalle ? "SALE" : "RESERVATION",
+          id: p.id,
+          href: `/reservations/detail?id=${res.id}`,
+          paymentLabel: resIsSalle
+            ? formatSalePaymentLabel(
+                {
+                  saleNumber: p.reservationNumber ?? res.reservationNumber,
+                  saleId: res.id,
+                  paymentNumber: p.paymentNumber,
+                  expectedPayments: p.expectedPayments,
+                },
+                locale
+              )
+            : formatReservationPaymentLabel(
+                {
+                  reservationNumber: p.reservationNumber ?? res.reservationNumber,
+                  reservationId: res.id,
+                  paymentNumber: p.paymentNumber,
+                  expectedPayments: p.expectedPayments,
+                },
+                locale
+              ),
+          installmentLabel:
+            p.installmentNumber != null
+              ? resIsSalle
+                ? formatSaleInstallmentLabel(
+                    {
+                      saleNumber: p.reservationNumber ?? res.reservationNumber,
+                      saleId: res.id,
+                      installmentNumber: p.installmentNumber,
+                      totalInstallments: p.totalInstallments ?? res.installments?.length,
+                    },
+                    locale
+                  )
+                : formatReservationInstallmentLabel(
+                    {
+                      reservationNumber: p.reservationNumber ?? res.reservationNumber,
+                      reservationId: res.id,
+                      installmentNumber: p.installmentNumber,
+                      totalInstallments: p.totalInstallments ?? res.installments?.length,
+                    },
+                    locale
+                  )
+              : t.reservations.unassignedPayment,
+          paymentDate: p.paymentDate,
+          paymentMethod: p.paymentMethod,
+          status: p.status,
+          transactionReference: p.transactionReference,
+          amount: p.amount,
+        });
+      }
+    }
+    for (const p of history?.payments ?? []) {
+      if (seenIds.has(p.id)) continue;
+      seenIds.add(p.id);
+      rows.push({
+        kind: "SALE",
+        id: p.id,
+        href: p.saleId ? `/reservations/detail?id=${p.saleId}` : null,
+        paymentLabel: formatSalePaymentLabel(
+          {
+            saleNumber: p.saleNumber,
+            saleId: p.saleId,
+            paymentNumber: p.paymentNumber,
+            expectedPayments: p.expectedPayments,
+          },
+          locale
+        ),
+        installmentLabel:
+          p.installmentNumber != null || p.saleId
+            ? formatSaleInstallmentLabel(
+                {
+                  saleNumber: p.saleNumber,
+                  saleId: p.saleId,
+                  installmentNumber: p.installmentNumber,
+                  totalInstallments: p.totalInstallments,
+                },
+                locale
+              )
+            : "—",
+        paymentDate: p.paymentDate,
+        paymentMethod: p.paymentMethod,
+        status: p.status,
+        transactionReference: p.transactionReference,
+        amount: p.amount,
+      });
+    }
+    return rows.sort(
+      (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
+    );
+  })();
+  const openTargets: Array<{ key: string; type: FinancialSourceType; id: string; label: string; balance: number }> =
+    reservations
+      .filter((r) => r.status !== "CANCELLED" && r.outstandingBalance > 0)
       .map((r) => ({
         key: `RESERVATION:${r.id}`,
         type: "RESERVATION" as const,
         id: r.id,
-        label: `Reservation ${formatReferenceNumber(r.reservationNumber, r.id)} (${formatCurrency(r.outstandingBalance)})`,
+        label: `${r.status === "SALLE" ? "Salle" : "Reservation"} ${formatReferenceNumber(r.reservationNumber, r.id)} (${formatCurrency(r.outstandingBalance)})`,
         balance: r.outstandingBalance,
-      })),
-  ];
+      }));
 
   const handleApplyCredit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,34 +295,21 @@ function CustomerDetailContent() {
             subtitle={`CPF: ${formatCpf(history.customerCpf)} · ${t.customers.historySubtitle}`}
             actions={
               <div className="flex flex-wrap items-center gap-2">
-                <PdfShareActions
-                  customerPhone={customer?.whatsapp}
-                  documentTitle={t.customers.exportSalesPdf}
-                  defaultFileName={buildDatedFileName(`resumo-vendas-${customerSlug}`, "pdf")}
-                  fetchPdf={() => salesApi.downloadSummaryPdf({ customerId: history.customerId })}
-                  buildMessage={(file) =>
-                    fillTemplate(t.whatsappShare.salesSummaryMessage, {
-                      name: history.customerName,
-                      file,
-                    })
-                  }
-                  onSavedToast={t.sales.pdfDownloadedToast}
-                />
                 {!history.deleted ? (
                   <>
                     <Link
-                      href={`/sales/new?customerId=${history.customerId}`}
-                      className="no-print inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-                    >
-                      <ShoppingCart className="h-4 w-4" />
-                      <span>{t.customers.newSaleForCustomer}</span>
-                    </Link>
-                    <Link
-                      href={`/reservations?new=1&customerId=${history.customerId}`}
-                      className="no-print inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+                      href={`/reservations?new=1&mode=reservation&customerId=${history.customerId}`}
+                      className="no-print inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
                     >
                       <BookmarkCheck className="h-4 w-4" />
                       <span>{t.customers.newReservationForCustomer}</span>
+                    </Link>
+                    <Link
+                      href={`/reservations?new=1&mode=salle&customerId=${history.customerId}`}
+                      className="no-print inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700"
+                    >
+                      <ShoppingCart className="h-4 w-4" />
+                      <span>{t.reservations.newSalle}</span>
                     </Link>
                   </>
                 ) : (
@@ -319,7 +405,7 @@ function CustomerDetailContent() {
               >
                 <ShoppingCart className="h-4 w-4" />
                 <span>
-                  {t.customers.salesTab} ({history.sales.length})
+                  {t.customers.salesTab} ({salleRecords.length})
                 </span>
               </button>
               <button
@@ -333,7 +419,7 @@ function CustomerDetailContent() {
               >
                 <BookmarkCheck className="h-4 w-4" />
                 <span>
-                  {t.customers.reservationsTab} ({reservations.length})
+                  {t.customers.reservationsTab} ({activeReservationRecords.length})
                 </span>
               </button>
               <button
@@ -347,10 +433,7 @@ function CustomerDetailContent() {
               >
                 <CreditCard className="h-4 w-4" />
                 <span>
-                  {t.customers.paymentsTab} (
-                  {history.payments.length +
-                    reservations.reduce((sum, r) => sum + r.payments.length, 0)}
-                  )
+                  {t.customers.paymentsTab} ({unifiedPaymentRows.length})
                 </span>
               </button>
               <button
@@ -563,7 +646,7 @@ function CustomerDetailContent() {
                 </div>
               </div>
             ) : activeTab === "sales" ? (
-              history.sales.length === 0 ? (
+              salleRecords.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500">{t.common.noData}</p>
               ) : (
                 <div className="overflow-x-auto">
@@ -580,27 +663,34 @@ function CustomerDetailContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {history.sales.map((sale) => (
+                      {salleRecords.map((sale) => (
                         <tr key={sale.id} className="hover:bg-slate-50/70">
                           <td className="py-3 pr-3 font-medium text-slate-800">
                             <Link
-                              href={`/sales/detail?id=${sale.id}`}
+                              href={`/reservations/detail?id=${sale.id}`}
                               className="hover:text-indigo-600"
                             >
                               <span className="font-semibold text-indigo-700">
-                                {formatReferenceNumber(sale.saleNumber, sale.id)}
+                                {formatReferenceNumber(sale.reservationNumber, sale.id)}
                               </span>{" "}
-                              · {formatDate(sale.saleDate, locale)}
+                              · {formatDate(sale.reservationDate, locale)}
                             </Link>
+                            {isDirectSalleRecord(sale) && (
+                              <span className="ml-2 inline-flex items-center rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
+                                {t.reservations.directSalleBadge}
+                              </span>
+                            )}
                           </td>
                           <td className="px-3 py-3">
-                            <EnumBadge category="saleStatus" value={sale.status} />
+                            <EnumBadge category="reservationStatus" value={sale.status} />
                           </td>
                           <td className="px-3 py-3">
-                            <EnumBadge
-                              category="saleFinancialStatus"
-                              value={sale.financialStatus}
-                            />
+                            {sale.financialStatus && (
+                              <EnumBadge
+                                category="reservationFinancialStatus"
+                                value={sale.financialStatus}
+                              />
+                            )}
                           </td>
                           <td className="tabular-nums px-3 py-3 text-right font-semibold text-slate-900">
                             {formatCurrency(sale.totalAmount)}
@@ -613,7 +703,7 @@ function CustomerDetailContent() {
                           </td>
                           <td className="no-print py-3 pl-3 text-right">
                             <Link
-                              href={`/sales/detail?id=${sale.id}`}
+                              href={`/reservations/detail?id=${sale.id}`}
                               className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
                             >
                               {t.common.details}
@@ -626,7 +716,7 @@ function CustomerDetailContent() {
                 </div>
               )
             ) : activeTab === "reservations" ? (
-              reservations.length === 0 ? (
+              activeReservationRecords.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500">{t.common.noData}</p>
               ) : (
                 <div className="overflow-x-auto">
@@ -642,7 +732,7 @@ function CustomerDetailContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {reservations.map((res) => (
+                      {activeReservationRecords.map((res) => (
                         <tr key={res.id} className="hover:bg-slate-50/70">
                           <td className="py-3 pr-3 font-medium text-slate-800">
                             <Link
@@ -681,8 +771,7 @@ function CustomerDetailContent() {
                   </table>
                 </div>
               )
-            ) : history.payments.length === 0 &&
-              reservations.every((r) => r.payments.length === 0) ? (
+            ) : unifiedPaymentRows.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-500">{t.common.noData}</p>
             ) : (
               <div className="overflow-x-auto">
@@ -699,78 +788,7 @@ function CustomerDetailContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {[
-                      ...history.payments.map((p) => ({
-                        kind: "SALE" as const,
-                        id: p.id,
-                        href: p.saleId ? `/sales/detail?id=${p.saleId}` : null,
-                        paymentLabel: formatSalePaymentLabel(
-                          {
-                            saleNumber: p.saleNumber,
-                            saleId: p.saleId,
-                            paymentNumber: p.paymentNumber,
-                            expectedPayments: p.expectedPayments,
-                          },
-                          locale
-                        ),
-                        installmentLabel:
-                          p.installmentNumber != null || p.saleId
-                            ? formatSaleInstallmentLabel(
-                                {
-                                  saleNumber: p.saleNumber,
-                                  saleId: p.saleId,
-                                  installmentNumber: p.installmentNumber,
-                                  totalInstallments: p.totalInstallments,
-                                },
-                                locale
-                              )
-                            : "—",
-                        paymentDate: p.paymentDate,
-                        paymentMethod: p.paymentMethod,
-                        status: p.status,
-                        transactionReference: p.transactionReference,
-                        amount: p.amount,
-                      })),
-                      ...reservations.flatMap((res) =>
-                        res.payments.map((p) => ({
-                          kind: "RESERVATION" as const,
-                          id: p.id,
-                          href: `/reservations/detail?id=${res.id}`,
-                          paymentLabel: formatReservationPaymentLabel(
-                            {
-                              reservationNumber: p.reservationNumber ?? res.reservationNumber,
-                              reservationId: res.id,
-                              paymentNumber: p.paymentNumber,
-                              expectedPayments: p.expectedPayments,
-                            },
-                            locale
-                          ),
-                          installmentLabel:
-                            p.installmentNumber != null
-                              ? formatReservationInstallmentLabel(
-                                  {
-                                    reservationNumber: p.reservationNumber ?? res.reservationNumber,
-                                    reservationId: res.id,
-                                    installmentNumber: p.installmentNumber,
-                                    totalInstallments:
-                                      p.totalInstallments ?? res.installments?.length,
-                                  },
-                                  locale
-                                )
-                              : t.reservations.unassignedPayment,
-                          paymentDate: p.paymentDate,
-                          paymentMethod: p.paymentMethod,
-                          status: p.status,
-                          transactionReference: p.transactionReference,
-                          amount: p.amount,
-                        }))
-                      ),
-                    ]
-                      .sort(
-                        (a, b) =>
-                          new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
-                      )
-                      .map((row) => (
+                    {unifiedPaymentRows.map((row) => (
                         <tr key={`${row.kind}-${row.id}`} className="hover:bg-slate-50/70">
                           <td className="py-3 pr-3 font-semibold text-indigo-700">
                             {row.href ? (

@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  EVENT_DESKTOP_LOGOUT_REQUESTED,
   getApiBaseUrl,
   getDesktopApiToken,
   isDesktopMode,
   isTauriRuntime,
+  listenDesktopEvent,
   setDesktopRuntimeConfig,
 } from "../src/lib/desktop-runtime.ts";
+import {
+  AUTH_STORAGE_KEY,
+  getStoredSession,
+  hydrateStoredSession,
+  parseStoredSessionJson,
+  saveStoredSession,
+} from "../src/lib/session-storage.ts";
 import {
   cleanAddressDto,
   formatCep,
@@ -47,6 +56,100 @@ test("desktop runtime config switches between web default and desktop loopback",
   setDesktopRuntimeConfig(null, null);
   assert.equal(getApiBaseUrl(), "http://localhost:8080");
   assert.equal(getDesktopApiToken(), null);
+});
+
+test("desktop secure auth persistence uses Tauri OS vault instead of localStorage and handles tray logout events", async () => {
+  const localStore = new Map();
+  let vaultPayload = null;
+  const listeners = new Map();
+
+  const mockWindow = {
+    __TAURI__: {
+      core: {
+        invoke: async (cmd, args) => {
+          if (cmd === "load_secure_auth_session") return vaultPayload;
+          if (cmd === "save_secure_auth_session") {
+            vaultPayload = args?.sessionJson ?? null;
+            return;
+          }
+          if (cmd === "clear_secure_auth_session") {
+            vaultPayload = null;
+            return;
+          }
+          throw new Error(`Unexpected command: ${cmd}`);
+        },
+      },
+      event: {
+        listen: async (eventName, handler) => {
+          listeners.set(eventName, handler);
+          return () => listeners.delete(eventName);
+        },
+      },
+    },
+  };
+
+  const mockLocalStorage = {
+    getItem: (k) => (localStore.has(k) ? localStore.get(k) : null),
+    setItem: (k, v) => localStore.set(k, String(v)),
+    removeItem: (k) => localStore.delete(k),
+  };
+
+  const prevWindow = globalThis.window;
+  const prevLocalStorage = globalThis.localStorage;
+  globalThis.window = mockWindow;
+  globalThis.localStorage = mockLocalStorage;
+
+  try {
+    assert.equal(isTauriRuntime(), true);
+
+    const session = {
+      accessToken: "jwt-access-1",
+      refreshToken: "jwt-refresh-1",
+      accountType: "COMPANY_ACCOUNT",
+      accountId: "acc-1",
+      companyId: "comp-1",
+      email: "owner@company.local",
+    };
+
+    // Saving session in desktop mode stores in secure vault and never writes to localStorage
+    saveStoredSession(session);
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(localStore.has(AUTH_STORAGE_KEY), false);
+    assert.ok(vaultPayload);
+    assert.deepEqual(parseStoredSessionJson(vaultPayload), session);
+    assert.deepEqual(getStoredSession(), session);
+
+    // Simulating application restart (re-hydrating from OS credential vault)
+    const restored = await hydrateStoredSession();
+    assert.deepEqual(restored, session);
+    assert.equal(localStore.has(AUTH_STORAGE_KEY), false);
+
+    // Tray logout event listener delivers signal and unregisters cleanly
+    let logoutTriggered = 0;
+    const unlisten = await listenDesktopEvent(EVENT_DESKTOP_LOGOUT_REQUESTED, () => {
+      logoutTriggered += 1;
+      saveStoredSession(null);
+    });
+
+    const emitHandler = listeners.get(EVENT_DESKTOP_LOGOUT_REQUESTED);
+    assert.ok(emitHandler);
+    emitHandler({ event: EVENT_DESKTOP_LOGOUT_REQUESTED, id: 1, payload: null });
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(logoutTriggered, 1);
+    assert.equal(getStoredSession(), null);
+    assert.equal(vaultPayload, null);
+
+    unlisten();
+    assert.equal(listeners.has(EVENT_DESKTOP_LOGOUT_REQUESTED), false);
+  } finally {
+    saveStoredSession(null);
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLocalStorage;
+  }
 });
 
 test("format helpers format Brazilian identifiers, phones, sizes, and addresses", () => {

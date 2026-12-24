@@ -18,4 +18,8 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
 
   List<StockMovement> findAllByCompanyIdAndProductIdAndMovementTypeOrderByCreatedAtDesc(
       UUID companyId, UUID productId, StockMovementType movementType);
+
+  void deleteAllByCompanyIdAndReservationId(UUID companyId, UUID reservationId);
+
+  void deleteAllByCompanyIdAndProductId(UUID companyId, UUID productId);
 }

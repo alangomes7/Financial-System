@@ -3,6 +3,7 @@ package br.com.financial.product.service;
 import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ResourceNotFoundException;
 import br.com.financial.inventory.service.InventoryService;
+import br.com.financial.inventory.repository.StockMovementRepository;
 import br.com.financial.product.dto.CreateProductRequest;
 import br.com.financial.product.dto.ProductResponse;
 import br.com.financial.product.dto.UpdateProductRequest;
@@ -10,7 +11,6 @@ import br.com.financial.product.entity.Product;
 import br.com.financial.product.mapper.ProductMapper;
 import br.com.financial.product.repository.ProductRepository;
 import br.com.financial.reservation.repository.ReservationItemRepository;
-import br.com.financial.sale.repository.SaleItemRepository;
 import br.com.financial.security.TenantAccessGuard;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -31,7 +31,7 @@ public class ProductService {
       "This record cannot be permanently deleted because it has associated sales, reservations, or historical transactions. You can deactivate it instead.";
 
   private final ProductRepository productRepository;
-  private final SaleItemRepository saleItemRepository;
+  private final StockMovementRepository stockMovementRepository;
   private final ReservationItemRepository reservationItemRepository;
   private final ProductMapper productMapper;
   private final InventoryService inventoryService;
@@ -113,8 +113,9 @@ public class ProductService {
     if (hasHistoricalRecords(companyId, id)) {
       throw new ConflictException(DELETION_PROTECTED_MESSAGE);
     }
-    product.setDeletedAt(Instant.now());
-    productRepository.save(product);
+    stockMovementRepository.deleteAllByCompanyIdAndProductId(companyId, id);
+    productRepository.delete(product);
+    productRepository.flush();
   }
 
   @Transactional
@@ -132,15 +133,11 @@ public class ProductService {
   }
 
   private boolean hasHistoricalRecords(UUID companyId, UUID productId) {
-    return saleItemRepository.existsByCompanyIdAndProductId(companyId, productId)
-        || reservationItemRepository.existsByCompanyIdAndProductId(companyId, productId);
+    return reservationItemRepository.existsByCompanyIdAndProductId(companyId, productId);
   }
 
   private Set<UUID> findProductIdsWithHistory(UUID companyId) {
-    Set<UUID> ids = new HashSet<>();
-    ids.addAll(saleItemRepository.findDistinctProductIdsByCompanyId(companyId));
-    ids.addAll(reservationItemRepository.findDistinctProductIdsByCompanyId(companyId));
-    return ids;
+    return new HashSet<>(reservationItemRepository.findDistinctProductIdsByCompanyId(companyId));
   }
 
   private Product findActiveProduct(UUID id, UUID companyId) {

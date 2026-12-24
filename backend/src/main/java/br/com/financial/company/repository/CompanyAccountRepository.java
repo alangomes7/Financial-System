@@ -18,6 +18,8 @@ public interface CompanyAccountRepository extends JpaRepository<CompanyAccount, 
 
   boolean existsByEmailIgnoreCase(String email);
 
+  boolean existsByEmailIgnoreCaseAndIdNot(String email, UUID id);
+
   Optional<CompanyAccount> findByCompanyId(UUID companyId);
 
   List<CompanyAccount> findAllByCompanyIdIn(Collection<UUID> companyIds);

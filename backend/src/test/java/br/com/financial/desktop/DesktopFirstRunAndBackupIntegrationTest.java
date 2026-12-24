@@ -12,6 +12,7 @@ import br.com.financial.desktop.dto.BackupInfoResponse;
 import br.com.financial.desktop.dto.CreateBackupRequest;
 import br.com.financial.desktop.dto.DesktopFirstRunSetupRequest;
 import br.com.financial.desktop.dto.InspectBackupRequest;
+import br.com.financial.desktop.dto.StageRestoreRequest;
 import br.com.financial.desktop.dto.StageRestoreResponse;
 import br.com.financial.support.AbstractSqliteIntegrationTest;
 import java.io.ByteArrayOutputStream;
@@ -31,11 +32,11 @@ class DesktopFirstRunAndBackupIntegrationTest extends AbstractSqliteIntegrationT
 
   @Test
   void shouldCompleteFirstRunSetupAndPreventDuplicateInitialization() throws Exception {
-    mockMvc
-        .perform(get("/api/desktop/setup/status"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.initialized").value(false))
-        .andExpect(jsonPath("$.schemaVersion").value("7"));
+        mockMvc
+            .perform(get("/api/desktop/setup/status"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.initialized").value(false))
+            .andExpect(jsonPath("$.schemaVersion").value("16"));
 
     MvcResult initResult =
         mockMvc
@@ -67,13 +68,13 @@ class DesktopFirstRunAndBackupIntegrationTest extends AbstractSqliteIntegrationT
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.initialized").value(true));
 
-    // Default reminder channel on desktop first-run setup is EXTERNAL (offline-friendly)
+    // Settings endpoint responds for initialized company
     mockMvc
         .perform(
             get("/api/settings")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken()))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.defaultReminderChannel").value("EXTERNAL"));
+        .andExpect(jsonPath("$.timezone").value("America/Sao_Paulo"));
 
     // Second initialization must fail with 409 Conflict
     mockMvc
@@ -174,7 +175,7 @@ class DesktopFirstRunAndBackupIntegrationTest extends AbstractSqliteIntegrationT
                         new InspectBackupRequest(createdBackup.filePath()))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.compatible").value(true))
-        .andExpect(jsonPath("$.schemaVersion").value("7"));
+        .andExpect(jsonPath("$.schemaVersion").value("16"));
 
     // Tamper with manifest sha256 in a copy -> inspect must fail with 400
     Path tamperedPath = sqliteBackupsDir.resolve("tampered.zip");
@@ -217,7 +218,8 @@ class DesktopFirstRunAndBackupIntegrationTest extends AbstractSqliteIntegrationT
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(
                         objectMapper.writeValueAsString(
-                            new InspectBackupRequest(createdBackup.filePath()))))
+                            new StageRestoreRequest(
+                                createdBackup.filePath(), "StrongPass123!", null))))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.stagedFileName").value(DesktopBackupService.STAGED_RESTORE_FILE))
             .andReturn();

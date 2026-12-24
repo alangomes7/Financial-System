@@ -7,7 +7,7 @@ import java.util.UUID;
 public record StockMovementResponse(
     UUID id,
     UUID productId,
-    UUID saleId,
+    UUID reservationId,
     StockMovementType movementType,
     Integer quantityChange,
     Integer previousQuantity,

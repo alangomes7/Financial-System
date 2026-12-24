@@ -14,4 +14,12 @@ public record UpdateCompanyBrandingRequest(
     @Pattern(
             regexp = "^\\s*(#[0-9A-Fa-f]{6})?\\s*$",
             message = "Accent brand color must be a #RRGGBB hex code")
-        String brandAccentColor) {}
+        String brandAccentColor,
+    Float logoWidthPt,
+    Float logoHeightPt) {
+
+  public UpdateCompanyBrandingRequest(
+      String brandPrimaryColor, String brandSecondaryColor, String brandAccentColor) {
+    this(brandPrimaryColor, brandSecondaryColor, brandAccentColor, null, null);
+  }
+}

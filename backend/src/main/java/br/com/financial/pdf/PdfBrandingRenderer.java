@@ -2,10 +2,13 @@ package br.com.financial.pdf;
 
 import br.com.financial.common.util.BrazilianFormatters;
 import br.com.financial.company.entity.Company;
+import br.com.financial.pdf.design.CompanyPdfSettingsResponse;
+import br.com.financial.pdf.design.PdfDesignRenderer;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
 import com.lowagie.text.Image;
+import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
@@ -18,6 +21,7 @@ import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import java.awt.Color;
+import java.io.ByteArrayOutputStream;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -49,6 +53,88 @@ public final class PdfBrandingRenderer {
     } catch (Exception ex) {
       log.warn("Ignoring invalid company logo image during PDF rendering: {}", ex.getMessage());
       return null;
+    }
+  }
+
+  @FunctionalInterface
+  public interface PdfBodyWriter {
+    void write(Document document) throws DocumentException;
+  }
+
+  /**
+   * Shared PDF generation wrapper used by all document modules. When the company has a customized
+   * v2 WYSIWYG header/footer design, reserves exact margins and stamps the header and footer onto
+   * every generated page with resolved dynamic company and page tokens. Otherwise falls back to
+   * the branded default header/footer palette.
+   */
+  public static byte[] renderBrandedDocument(
+      Company company,
+      PdfBrandingTheme theme,
+      String reportTitle,
+      String reportSubtitle,
+      Instant generatedAt,
+      ZoneId zoneId,
+      PdfBodyWriter bodyWriter) {
+    CompanyPdfSettingsResponse custom = theme != null ? theme.pdfSettings() : null;
+    boolean useCustomCanvas = custom != null && custom.customized();
+
+    try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+      if (useCustomCanvas) {
+        Rectangle pageRect =
+            PdfDesignRenderer.resolvePageSize(custom.pageSize(), custom.pageOrientation());
+        float ml =
+            PdfDesignRenderer.effectiveMargin(
+                custom.headerDesign() != null ? custom.headerDesign().marginLeft() : null, 36f);
+        float mr =
+            PdfDesignRenderer.effectiveMargin(
+                custom.headerDesign() != null ? custom.headerDesign().marginRight() : null, 36f);
+        float mt =
+            PdfDesignRenderer.effectiveMargin(
+                custom.headerDesign() != null ? custom.headerDesign().marginTop() : null, 28f);
+        float mb =
+            PdfDesignRenderer.effectiveMargin(
+                custom.footerDesign() != null ? custom.footerDesign().marginBottom() : null, 28f);
+        float headerH =
+            PdfDesignRenderer.effectiveHeaderHeight(custom.headerDesign(), custom.headerEnabled());
+        float footerH =
+            PdfDesignRenderer.effectiveFooterHeight(custom.footerDesign(), custom.footerEnabled());
+
+        float docTop = mt + (custom.headerEnabled() ? headerH + 12f : 0f);
+        float docBottom = mb + (custom.footerEnabled() ? footerH + 12f : 0f);
+
+        Document document = new Document(pageRect, ml, mr, docTop, docBottom);
+        PdfWriter.getInstance(document, baos);
+        document.open();
+        bodyWriter.write(document);
+        document.close();
+
+        return PdfDesignRenderer.stampHeaderAndFooter(
+            baos.toByteArray(),
+            company,
+            custom,
+            theme.logoBytes(),
+            theme.assetBytes(),
+            reportTitle,
+            reportSubtitle,
+            generatedAt,
+            zoneId);
+      }
+
+      Document document = new Document(PageSize.A4, 34f, 34f, 32f, 44f);
+      PdfWriter pdfWriter = PdfWriter.getInstance(document, baos);
+      pdfWriter.setPageEvent(
+          new BrandedFooterPageEvent(
+              company.getName(),
+              BrazilianFormatters.formatDateTime(generatedAt, zoneId),
+              theme));
+      document.open();
+      addBrandedCompanyHeader(
+          document, company, theme, reportTitle, reportSubtitle, generatedAt, zoneId);
+      bodyWriter.write(document);
+      document.close();
+      return baos.toByteArray();
+    } catch (Exception ex) {
+      throw new IllegalStateException("Failed to generate branded PDF document", ex);
     }
   }
 
@@ -173,6 +259,7 @@ public final class PdfBrandingRenderer {
     private final String companyName;
     private final String generatedAtText;
     private final Color ruleColor;
+    private final PdfBrandingTheme theme;
     private PdfTemplate totalTemplate;
     private BaseFont baseFont;
 
@@ -181,6 +268,7 @@ public final class PdfBrandingRenderer {
       this.companyName = StringUtils.hasText(companyName) ? companyName.trim() : "";
       this.generatedAtText = generatedAtText;
       this.ruleColor = theme != null ? theme.borderAccent() : new Color(203, 213, 225);
+      this.theme = theme;
     }
 
     @Override

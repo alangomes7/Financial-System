@@ -45,6 +45,12 @@ public class Reservation {
   @Column(name = "total_amount", nullable = false, precision = 12, scale = 2)
   private BigDecimal totalAmount;
 
+  @Column(name = "discount_amount", nullable = false, precision = 12, scale = 2)
+  private BigDecimal discountAmount = BigDecimal.ZERO;
+
+  @Column(name = "payment_day")
+  private Integer paymentDay;
+
   @Column(name = "notes", columnDefinition = "TEXT")
   private String notes;
 
@@ -52,11 +58,35 @@ public class Reservation {
   @Column(name = "status", nullable = false, length = 20)
   private ReservationStatus status = ReservationStatus.PENDING;
 
-  @Column(name = "delivered_at")
-  private Instant deliveredAt;
+  @Enumerated(EnumType.STRING)
+  @Column(name = "origin", nullable = false, length = 20)
+  private ReservationOrigin origin = ReservationOrigin.RESERVATION;
+
+  @Column(name = "confirmed_at")
+  private Instant confirmedAt;
+
+  @Column(name = "salle_at")
+  private Instant salleAt;
 
   @Column(name = "cancelled_at")
   private Instant cancelledAt;
+
+  @Column(name = "stock_allocated", nullable = false)
+  private boolean stockAllocated = true;
+
+  @Column(name = "legacy_sale_number", updatable = false)
+  private Integer legacySaleNumber;
+
+  @Column(name = "sale_name", length = 180)
+  private String saleName;
+
+  @Column(name = "custom_name", nullable = false)
+  private boolean customName = false;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "installment_configuration_mode", nullable = false, length = 20)
+  private InstallmentConfigurationMode installmentConfigurationMode =
+      InstallmentConfigurationMode.EQUAL;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
@@ -73,6 +103,15 @@ public class Reservation {
     if (this.reservationDate == null) {
       this.reservationDate = now;
     }
+    if (this.discountAmount == null) {
+      this.discountAmount = BigDecimal.ZERO;
+    }
+    if (this.origin == null) {
+      this.origin = ReservationOrigin.RESERVATION;
+    }
+    if (this.installmentConfigurationMode == null) {
+      this.installmentConfigurationMode = InstallmentConfigurationMode.EQUAL;
+    }
     if (this.createdAt == null) {
       this.createdAt = now;
     }
@@ -82,5 +121,10 @@ public class Reservation {
   @PreUpdate
   void preUpdate() {
     this.updatedAt = Instant.now();
+  }
+
+  public boolean isSalleRecord() {
+    return (this.status != null && this.status.isSalleStage())
+        || this.origin == ReservationOrigin.SALLE;
   }
 }

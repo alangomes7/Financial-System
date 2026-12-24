@@ -41,6 +41,7 @@ import type {
   ReservationResponse,
   ReservationStatus,
   ReservationSummaryResponse,
+  ResetCompanyCredentialsRequest,
   SaleResponse,
   SaleStatus,
   SettleCustomerDebitRequest,
@@ -57,8 +58,14 @@ import type {
   UpdateInstallmentScheduleRequest,
   UpdatePaymentRequest,
   UpdateProductRequest,
+  CompanyPdfSettingsResponse,
+  PdfAssetResponse,
+  UpdateCompanyPdfSettingsRequest,
   UpdateReservationPaymentRequest,
   UpdateReservationRequest,
+  UpdateReservationStatusRequest,
+  UpdateReservationInstallmentScheduleRequest,
+  AddReservationInstallmentRequest,
 } from "@/types/api";
 
 export const authApi = {
@@ -79,6 +86,22 @@ export const authApi = {
       method: "POST",
       body: data,
       skipAuth: true,
+    }),
+  logoutCompany: (refreshToken: string | null, accessToken?: string | null) =>
+    apiRequest<void>("/api/auth/logout", {
+      method: "POST",
+      body: { refreshToken },
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+      skipAuth: true,
+      skipRefresh: true,
+    }),
+  logoutAdmin: (refreshToken: string | null, accessToken?: string | null) =>
+    apiRequest<void>("/api/admin/auth/logout", {
+      method: "POST",
+      body: { refreshToken },
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+      skipAuth: true,
+      skipRefresh: true,
     }),
   me: () => apiRequest<CurrentUserResponse>("/api/auth/me"),
 };
@@ -122,6 +145,11 @@ export const adminCompaniesApi = {
     }),
   update: (id: string, data: UpdateCompanyRequest) =>
     apiRequest<CompanyResponse>(`/api/admin/companies/${id}`, {
+      method: "PUT",
+      body: data,
+    }),
+  resetCredentials: (id: string, data: ResetCompanyCredentialsRequest) =>
+    apiRequest<CompanyResponse>(`/api/admin/companies/${id}/credentials`, {
       method: "PUT",
       body: data,
     }),
@@ -407,11 +435,16 @@ export const desktopBackupApi = {
 };
 
 export const reservationsApi = {
-  list: (params?: { customerId?: string; status?: ReservationStatus }) =>
+  list: (params?: {
+    customerId?: string;
+    status?: ReservationStatus;
+    view?: "reservations" | "salles";
+  }) =>
     apiRequest<ReservationResponse[]>("/api/reservations", {
       query: {
         customerId: params?.customerId,
         status: params?.status,
+        view: params?.view,
       },
     }),
   summary: () =>
@@ -430,6 +463,15 @@ export const reservationsApi = {
     }),
   getById: (id: string) =>
     apiRequest<ReservationResponse>(`/api/reservations/${id}`),
+  delete: (id: string) =>
+    apiRequest<void>(`/api/reservations/${id}`, {
+      method: "DELETE",
+    }),
+  updateName: (id: string, data: { saleName?: string; customName: boolean }) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/name`, {
+      method: "PATCH",
+      body: data,
+    }),
   create: (data: CreateReservationRequest) =>
     apiRequest<ReservationResponse>("/api/reservations", {
       method: "POST",
@@ -440,13 +482,30 @@ export const reservationsApi = {
       method: "PUT",
       body: data,
     }),
-  addInstallment: (id: string, data: { amount: number; dueDate?: string | null }) =>
+  updateStatus: (id: string, data: UpdateReservationStatusRequest) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/status`, {
+      method: "PATCH",
+      body: data,
+    }),
+  complete: (id: string) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/complete`, {
+      method: "POST",
+    }),
+  addInstallment: (id: string, data: AddReservationInstallmentRequest) =>
     apiRequest<ReservationResponse>(`/api/reservations/${id}/installments`, {
       method: "POST",
       body: data,
     }),
+  updateInstallmentSchedule: (
+    id: string,
+    data: UpdateReservationInstallmentScheduleRequest
+  ) =>
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/installments/schedule`, {
+      method: "PUT",
+      body: data,
+    }),
   deliver: (id: string) =>
-    apiRequest<ReservationResponse>(`/api/reservations/${id}/deliver`, {
+    apiRequest<ReservationResponse>(`/api/reservations/${id}/complete`, {
       method: "POST",
     }),
   cancel: (id: string) =>
@@ -516,5 +575,37 @@ export const reconciliationApi = {
     apiRequest<CustomerDebitResponse>(`/api/reconciliation/debits/${debitId}/settle`, {
       method: "POST",
       body: data,
+    }),
+};
+
+export const pdfDesignApi = {
+  get: () => apiRequest<CompanyPdfSettingsResponse>("/api/settings/pdf-design"),
+  update: (data: UpdateCompanyPdfSettingsRequest) =>
+    apiRequest<CompanyPdfSettingsResponse>("/api/settings/pdf-design", {
+      method: "PUT",
+      body: data,
+    }),
+  reset: () =>
+    apiRequest<CompanyPdfSettingsResponse>("/api/settings/pdf-design/reset", {
+      method: "POST",
+    }),
+  previewPdf: (data: UpdateCompanyPdfSettingsRequest) =>
+    apiFetchBlob("/api/settings/pdf-design/preview", {
+      method: "POST",
+      body: data,
+    }),
+  listAssets: () => apiRequest<PdfAssetResponse[]>("/api/settings/pdf-design/assets"),
+  uploadAsset: (file: File, onProgress?: (percent: number) => void) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiUpload<PdfAssetResponse>("/api/settings/pdf-design/assets", formData, {
+      onProgress,
+    });
+  },
+  fetchAssetBlob: (assetId: string) =>
+    apiFetchBlob(`/api/settings/pdf-design/assets/${assetId}`),
+  deleteAsset: (assetId: string) =>
+    apiRequest<void>(`/api/settings/pdf-design/assets/${assetId}`, {
+      method: "DELETE",
     }),
 };

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ExternalLink, FileDown, MessageCircle } from "lucide-react";
+import { FileDown, MessageCircle } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { ApiError } from "@/lib/api-client";
 import { saveDownloadedFile, type DownloadedFilePayload } from "@/lib/file-saver";
@@ -154,11 +154,6 @@ export function PdfShareActions({
     }
   };
 
-  const handleOpenPdf = () => {
-    if (!shareDialog?.objectUrl || typeof window === "undefined") return;
-    window.open(shareDialog.objectUrl, "_blank", "noopener,noreferrer");
-  };
-
   const handleCloseDialog = () => {
     setShareDialog(null);
   };
@@ -206,16 +201,6 @@ export function PdfShareActions({
         size="md"
         footer={
           <>
-            {shareDialog?.objectUrl && (
-              <button
-                type="button"
-                onClick={handleOpenPdf}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <ExternalLink className="h-4 w-4" />
-                <span>{t.whatsappShare.openPdf}</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => void handleGenerate()}
