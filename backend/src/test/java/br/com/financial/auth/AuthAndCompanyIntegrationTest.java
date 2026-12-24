@@ -956,6 +956,33 @@ class AuthAndCompanyIntegrationTest extends AbstractIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.accountType").value("COMPANY_ACCOUNT"));
 
+    // 5b. Company self-update via /api/company/me/credentials endpoint -> 200
+    mockMvc
+        .perform(
+            put("/api/company/me/credentials")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyTokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateOwnCredentialsRequest(
+                            "company-endpoint@example.com",
+                            "CompanyNewPass789!",
+                            "CompanyEndpointPass999!"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountType").value("COMPANY_ACCOUNT"))
+        .andExpect(jsonPath("$.email").value("company-endpoint@example.com"));
+
+    mockMvc
+        .perform(
+            post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new LoginRequest(
+                            "company-endpoint@example.com", "CompanyEndpointPass999!"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accountType").value("COMPANY_ACCOUNT"));
+
     // 6. Admin self-update: collision with company email rejected -> 409
     mockMvc
         .perform(
@@ -965,7 +992,7 @@ class AuthAndCompanyIntegrationTest extends AbstractIntegrationTest {
                 .content(
                     objectMapper.writeValueAsString(
                         new UpdateOwnCredentialsRequest(
-                            "FINAL-COMPANY@example.com", "AdminInit123!", null))))
+                            "COMPANY-ENDPOINT@example.com", "AdminInit123!", null))))
         .andExpect(status().isConflict());
 
     // 7. Admin self-update: update own email and password -> 200

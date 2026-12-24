@@ -83,6 +83,12 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers("/api/admin/**")
                     .hasRole("SYSTEM_ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/auth/me")
+                    .hasAnyRole("COMPANY_ACCOUNT", "SYSTEM_ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/auth/me/credentials")
+                    .hasAnyRole("COMPANY_ACCOUNT", "SYSTEM_ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/auth/change-password")
+                    .hasRole("COMPANY_ACCOUNT")
                     .requestMatchers(
                         "/api/company/**",
                         "/api/customers/**",

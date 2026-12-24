@@ -100,6 +100,7 @@ export const en = {
     cashPayments: "Cash",
     settings: "Settings",
     companyProfile: "Company Profile",
+    loginCredentials: "Login Credentials",
     brandingPdf: "PDFs",
     platform: "Platform",
     companies: "Companies",

@@ -9,12 +9,14 @@ import {
   FileText,
   FolderOpen,
   HardDriveDownload,
+  KeyRound,
   Lock,
   Monitor,
   ShieldCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { CompanyProfilePanel } from "@/components/company/CompanyProfilePanel";
+import { UpdateOwnCredentialsModal } from "@/components/auth/UpdateOwnCredentialsModal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { Modal } from "@/components/ui/Modal";
@@ -63,6 +65,13 @@ function SettingsContent() {
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [settings, setSettings] = useState<CompanySettingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [ownCredentialsOpen, setOwnCredentialsOpen] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get("credentials") === "1") {
+      setOwnCredentialsOpen(true);
+    }
+  }, [searchParams]);
 
   // Desktop Backup & Restore
   const [desktopEnv, setDesktopEnv] = useState<DesktopEnvironmentInfo | null>(null);
@@ -273,7 +282,20 @@ function SettingsContent() {
 
   return (
     <AppShell requiredRole="COMPANY_ACCOUNT">
-      <PageHeader title={t.settings.title} subtitle={t.settings.subtitle} />
+      <PageHeader
+        title={t.settings.title}
+        subtitle={t.settings.subtitle}
+        actions={
+          <button
+            type="button"
+            onClick={() => setOwnCredentialsOpen(true)}
+            className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 shadow-xs hover:bg-indigo-100"
+          >
+            <KeyRound className="h-4 w-4" />
+            <span>{t.auth.myCredentialsAction}</span>
+          </button>
+        }
+      />
 
       <div className="mb-6 flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1 w-fit">
         <button
@@ -646,6 +668,18 @@ function SettingsContent() {
           </div>
         )}
       </Modal>
+      <UpdateOwnCredentialsModal
+        open={ownCredentialsOpen}
+        onClose={() => {
+          setOwnCredentialsOpen(false);
+          if (searchParams.get("credentials") === "1") {
+            router.replace("/settings");
+          }
+        }}
+        onSavedEmail={(nextEmail) => {
+          setCompany((prev) => (prev ? { ...prev, accountEmail: nextEmail } : prev));
+        }}
+      />
     </AppShell>
   );
 }

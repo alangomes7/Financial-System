@@ -102,6 +102,7 @@ export const ptBR: Translations = {
     cashPayments: "Dinheiro",
     settings: "Configurações",
     companyProfile: "Perfil da Empresa",
+    loginCredentials: "Credenciais de Acesso",
     brandingPdf: "PDFs",
     platform: "Plataforma",
     companies: "Empresas",

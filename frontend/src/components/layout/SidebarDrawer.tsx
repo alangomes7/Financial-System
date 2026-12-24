@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import {
   ChevronDown,
   ChevronRight,
+  KeyRound,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -28,6 +29,7 @@ interface SidebarDrawerProps {
   onCloseMobile: () => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  onOpenCredentials: () => void;
 }
 
 export function SidebarDrawer({
@@ -36,6 +38,7 @@ export function SidebarDrawer({
   onCloseMobile,
   collapsed,
   onToggleCollapse,
+  onOpenCredentials,
 }: SidebarDrawerProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -406,24 +409,46 @@ export function SidebarDrawer({
                   <p className="truncate text-[11px] text-slate-500">{identityEmail}</p>
                 </div>
               )}
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={onOpenCredentials}
+                  title={t.auth.myCredentialsAction}
+                  aria-label={t.auth.myCredentialsAction}
+                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <KeyRound className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={logout}
+                  title={t.common.signOut}
+                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                onClick={onOpenCredentials}
+                title={t.auth.myCredentialsAction}
+                aria-label={t.auth.myCredentialsAction}
+                className="flex h-10 w-full items-center justify-center rounded-xl text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-700"
+              >
+                <KeyRound className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={logout}
                 title={t.common.signOut}
-                className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
+                className="flex h-10 w-full items-center justify-center rounded-xl text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
               >
                 <LogOut className="h-4 w-4" />
               </button>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={logout}
-              title={t.common.signOut}
-              className="flex h-10 w-full items-center justify-center rounded-xl text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
           )}
         </div>
       </aside>
@@ -509,6 +534,17 @@ export function SidebarDrawer({
                 <p className="truncate text-[11px] text-slate-500">{identityEmail}</p>
               </div>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                onOpenCredentials();
+              }}
+              className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100"
+            >
+              <KeyRound className="h-4 w-4" />
+              <span>{t.auth.myCredentialsAction}</span>
+            </button>
             <button
               type="button"
               onClick={() => {

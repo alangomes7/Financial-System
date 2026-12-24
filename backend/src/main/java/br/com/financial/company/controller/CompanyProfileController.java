@@ -1,8 +1,13 @@
 package br.com.financial.company.controller;
 
+import br.com.financial.auth.dto.ChangePasswordRequest;
+import br.com.financial.auth.dto.CurrentUserResponse;
+import br.com.financial.auth.dto.UpdateOwnCredentialsRequest;
+import br.com.financial.auth.service.AuthService;
 import br.com.financial.company.dto.CompanyResponse;
 import br.com.financial.company.dto.UpdateCompanyRequest;
 import br.com.financial.company.service.CompanyService;
+import br.com.financial.security.AuthenticatedPrincipal;
 import br.com.financial.settings.dto.CompanySettingsResponse;
 import br.com.financial.settings.dto.UpdateCompanyBrandingRequest;
 import br.com.financial.settings.service.CompanySettingsService;
@@ -15,6 +20,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,6 +39,7 @@ public class CompanyProfileController {
 
   private final CompanyService companyService;
   private final CompanySettingsService companySettingsService;
+  private final AuthService authService;
 
   @GetMapping("/me")
   public ResponseEntity<CompanyResponse> me() {
@@ -43,6 +50,21 @@ public class CompanyProfileController {
   public ResponseEntity<CompanyResponse> updateMe(
       @Valid @RequestBody UpdateCompanyRequest request) {
     return ResponseEntity.ok(companyService.updateCurrentCompany(request));
+  }
+
+  @PutMapping("/me/credentials")
+  public ResponseEntity<CurrentUserResponse> updateMyCredentials(
+      @AuthenticationPrincipal AuthenticatedPrincipal principal,
+      @Valid @RequestBody UpdateOwnCredentialsRequest request) {
+    return ResponseEntity.ok(authService.updateOwnCredentials(principal, request));
+  }
+
+  @PostMapping("/me/change-password")
+  public ResponseEntity<Void> changeMyPassword(
+      @AuthenticationPrincipal AuthenticatedPrincipal principal,
+      @Valid @RequestBody ChangePasswordRequest request) {
+    authService.changeCompanyPassword(principal, request);
+    return ResponseEntity.noContent().build();
   }
 
   @PutMapping("/me/branding")

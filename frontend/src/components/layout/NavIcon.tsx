@@ -19,6 +19,7 @@ import {
   Building2,
   Shield,
   BookmarkCheck,
+  KeyRound,
 } from "lucide-react";
 import type { NavIconName } from "@/lib/navigation";
 
@@ -40,6 +41,7 @@ const ICON_MAP: Record<NavIconName, React.ComponentType<{ className?: string }>>
   FileText,
   Building2,
   Shield,
+  KeyRound,
 };
 
 export function NavIcon({

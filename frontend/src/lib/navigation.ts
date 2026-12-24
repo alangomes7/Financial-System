@@ -18,7 +18,8 @@ export type NavIconName =
   | "Settings"
   | "FileText"
   | "Building2"
-  | "Shield";
+  | "Shield"
+  | "KeyRound";
 
 export type NavLabelKey = keyof Translations["nav"];
 
@@ -140,6 +141,7 @@ export const COMPANY_NAV_ITEMS: NavItem[] = [
     href: "/settings",
     children: [
       { id: "settings-profile", labelKey: "companyProfile", icon: "Building2", href: "/company-profile" },
+      { id: "settings-credentials", labelKey: "loginCredentials", icon: "KeyRound", href: "/settings?credentials=1" },
       { id: "settings-branding", labelKey: "brandingPdf", icon: "FileText", href: "/settings?tab=branding" },
     ],
   },

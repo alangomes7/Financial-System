@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Edit2 } from "lucide-react";
+import { Edit2, KeyRound } from "lucide-react";
 import { AddressFields } from "@/components/ui/AddressFields";
 import { FormField, inputClassName } from "@/components/ui/FormField";
 import { EnumBadge } from "@/components/ui/StatusBadge";
+import { UpdateOwnCredentialsModal } from "@/components/auth/UpdateOwnCredentialsModal";
 import { companyApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -66,6 +67,7 @@ export function CompanyInformationForm({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [credentialsModalOpen, setCredentialsModalOpen] = useState(false);
 
   const [name, setName] = useState("");
   const [legalName, setLegalName] = useState("");
@@ -204,18 +206,28 @@ export function CompanyInformationForm({
         <div className="flex items-center gap-2.5">
           <EnumBadge category="companyStatus" value={company.status} />
           {!editing && (
-            <button
-              type="button"
-              onClick={() => {
-                populate(company);
-                setErrors({});
-                setEditing(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Edit2 className="h-3.5 w-3.5" />
-              <span>{t.settings.editProfile}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setCredentialsModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>{t.auth.myCredentialsAction}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  populate(company);
+                  setErrors({});
+                  setEditing(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Edit2 className="h-3.5 w-3.5" />
+                <span>{t.settings.editProfile}</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -438,7 +450,17 @@ export function CompanyInformationForm({
             <dt className="text-xs font-semibold uppercase text-slate-400">
               {t.settings.accountEmail}
             </dt>
-            <dd className="mt-1 font-medium text-slate-800">{company.accountEmail}</dd>
+            <dd className="mt-1 flex flex-wrap items-center gap-2 font-medium text-slate-800">
+              <span>{company.accountEmail}</span>
+              <button
+                type="button"
+                onClick={() => setCredentialsModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <KeyRound className="h-3 w-3" />
+                <span>{t.common.edit}</span>
+              </button>
+            </dd>
           </div>
           <div className="sm:col-span-2">
             <dt className="text-xs font-semibold uppercase text-slate-400">
@@ -466,6 +488,13 @@ export function CompanyInformationForm({
           </div>
         </dl>
       )}
+      <UpdateOwnCredentialsModal
+        open={credentialsModalOpen}
+        onClose={() => setCredentialsModalOpen(false)}
+        onSavedEmail={(nextEmail) => {
+          onUpdated({ ...company, accountEmail: nextEmail });
+        }}
+      />
     </div>
   );
 }

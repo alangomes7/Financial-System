@@ -124,6 +124,11 @@ export const companyApi = {
       method: "PUT",
       body: data,
     }),
+  updateMyCredentials: (data: UpdateOwnCredentialsRequest) =>
+    apiRequest<CurrentUserResponse>("/api/company/me/credentials", {
+      method: "PUT",
+      body: data,
+    }),
   updateBranding: (data: UpdateCompanyBrandingRequest) =>
     apiRequest<CompanySettingsResponse>("/api/company/me/branding", {
       method: "PUT",

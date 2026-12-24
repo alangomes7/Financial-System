@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { KeyRound } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { FormField, inputClassName } from "@/components/ui/FormField";
-import { authApi } from "@/lib/api";
+import { authApi, companyApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { isValidEmail } from "@/lib/format";
@@ -28,7 +28,7 @@ export function OwnCredentialsFormFields({
 }) {
   const { t } = useLocale();
   const toast = useToast();
-  const { updateSessionEmail } = useAuth();
+  const { session, updateSessionEmail } = useAuth();
 
   const [email, setEmail] = useState(initialEmail);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -81,11 +81,15 @@ export function OwnCredentialsFormFields({
 
     setBusy(true);
     try {
-      const updated = await authApi.updateOwnCredentials({
+      const payload = {
         email: trimmedEmail,
         currentPassword,
         newPassword: newPassword.length > 0 ? newPassword : null,
-      });
+      };
+      const updated =
+        session?.accountType === "SYSTEM_ADMIN"
+          ? await authApi.updateAdminCredentials(payload)
+          : await companyApi.updateMyCredentials(payload);
       updateSessionEmail(updated.email);
       setCurrentPassword("");
       setNewPassword("");
@@ -198,9 +202,11 @@ export function OwnCredentialsFormFields({
 export function UpdateOwnCredentialsModal({
   open,
   onClose,
+  onSavedEmail,
 }: {
   open: boolean;
   onClose: () => void;
+  onSavedEmail?: (updatedEmail: string) => void;
 }) {
   const { t } = useLocale();
   const { session, company } = useAuth();
@@ -243,7 +249,10 @@ export function UpdateOwnCredentialsModal({
         initialEmail={currentEmail}
         submitButtonFormId="own-credentials-modal-form"
         onSubmittingChange={setSubmitting}
-        onSaved={() => onClose()}
+        onSaved={(updatedEmail) => {
+          onSavedEmail?.(updatedEmail);
+          onClose();
+        }}
       />
     </Modal>
   );
@@ -252,12 +261,14 @@ export function UpdateOwnCredentialsModal({
 export function OwnCredentialsSectionCard({
   currentEmail,
   onEmailUpdated,
+  onOpenModal,
 }: {
   currentEmail: string;
   onEmailUpdated?: (nextEmail: string) => void;
+  onOpenModal?: () => void;
 }) {
   const { t } = useLocale();
-  const [editing, setEditing] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
@@ -275,47 +286,45 @@ export function OwnCredentialsSectionCard({
             </p>
           </div>
         </div>
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>{t.auth.myCredentialsAction}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenModal) {
+              onOpenModal();
+            } else {
+              setModalOpen(true);
+            }
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span>{t.auth.myCredentialsAction}</span>
+        </button>
       </div>
 
-      {editing ? (
-        <div className="mt-5 border-t border-slate-100 pt-5">
-          <OwnCredentialsFormFields
-            initialEmail={currentEmail}
-            inlineActions
-            onCancel={() => setEditing(false)}
-            onSaved={(updatedEmail) => {
-              setEditing(false);
-              onEmailUpdated?.(updatedEmail);
-            }}
-          />
+      <div className="mt-4 flex flex-wrap items-center gap-6 border-t border-slate-100 pt-4 text-sm">
+        <div>
+          <p className="text-xs font-semibold uppercase text-slate-400">
+            {t.auth.loginEmailLabel}
+          </p>
+          <p className="mt-0.5 font-medium text-slate-800">{currentEmail}</p>
         </div>
-      ) : (
-        <div className="mt-4 flex flex-wrap items-center gap-6 border-t border-slate-100 pt-4 text-sm">
-          <div>
-            <p className="text-xs font-semibold uppercase text-slate-400">
-              {t.auth.loginEmailLabel}
-            </p>
-            <p className="mt-0.5 font-medium text-slate-800">{currentEmail}</p>
-          </div>
-          <div>
-            <p className="text-xs font-semibold uppercase text-slate-400">
-              {t.auth.passwordLabel}
-            </p>
-            <p className="mt-0.5 font-mono text-sm tracking-widest text-slate-500">
-              ••••••••••••
-            </p>
-          </div>
+        <div>
+          <p className="text-xs font-semibold uppercase text-slate-400">
+            {t.auth.passwordLabel}
+          </p>
+          <p className="mt-0.5 font-mono text-sm tracking-widest text-slate-500">
+            ••••••••••••
+          </p>
         </div>
+      </div>
+
+      {!onOpenModal && (
+        <UpdateOwnCredentialsModal
+          open={modalOpen}
+          onClose={() => setModalOpen(false)}
+          onSavedEmail={onEmailUpdated}
+        />
       )}
     </div>
   );
