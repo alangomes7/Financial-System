@@ -5,6 +5,7 @@ import { AlertTriangle } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { pdfDesignApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
+import { useAuth } from "@/lib/auth-context";
 import { isValidPdfImageFile, prepareImageFileForUpload } from "@/lib/file-validation";
 import { useToast } from "@/lib/toast-context";
 import type {
@@ -49,11 +50,13 @@ interface PdfDocumentEditorProps {
 }
 
 export function PdfDocumentEditor({
-  company,
+  company: propCompany,
   logoUrl,
   defaultLogoWidthPt = 72,
   defaultLogoHeightPt = 50,
 }: PdfDocumentEditorProps) {
+  const { company: authCompany } = useAuth();
+  const company = propCompany ?? authCompany;
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

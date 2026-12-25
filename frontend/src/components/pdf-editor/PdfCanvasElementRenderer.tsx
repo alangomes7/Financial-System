@@ -19,23 +19,6 @@ interface PdfCanvasElementRendererProps {
   onTextBlur?: () => void;
 }
 
-function renderTokenHighlightedText(raw: string): React.ReactNode {
-  const parts = raw.split(/(\{\{\s*[a-zA-Z0-9_.]+\s*}})/g);
-  return parts.map((part, idx) => {
-    if (/^\{\{\s*[a-zA-Z0-9_.]+\s*}}$/.test(part)) {
-      return (
-        <span
-          key={idx}
-          className="inline-block rounded bg-indigo-500/20 px-1 py-0 font-mono text-[0.82em] font-semibold text-inherit ring-1 ring-inset ring-indigo-400/50"
-        >
-          {part}
-        </span>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-}
-
 function cssFontFamily(family?: string | null): string {
   switch (family) {
     case "TIMES_ROMAN":
@@ -284,15 +267,12 @@ export function PdfCanvasElementRenderer({
   }
 
   const rawContent = el.content ?? "";
-  const displayed =
-    mode === "preview"
-      ? resolvePreviewTokens(rawContent, company, pageNumber, pageTotal)
-      : rawContent;
+  const resolvedContent = resolvePreviewTokens(rawContent, company, pageNumber, pageTotal);
 
   return (
     <div style={{ ...boxStyle, ...padStyle }}>
-      <div style={textStyle}>
-        {mode === "edit" ? renderTokenHighlightedText(displayed) : displayed}
+      <div style={textStyle} title={mode === "edit" && rawContent !== resolvedContent ? rawContent : undefined}>
+        {resolvedContent}
       </div>
     </div>
   );

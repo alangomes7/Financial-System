@@ -100,7 +100,7 @@ export const en = {
     cashPayments: "Cash",
     settings: "Settings",
     companyProfile: "Company Profile",
-    loginCredentials: "Login Credentials",
+    loginCredentials: "Access Credentials",
     brandingPdf: "PDFs",
     platform: "Platform",
     companies: "Companies",
@@ -182,8 +182,8 @@ export const en = {
     heroTitle: "Unified financial operations for modern Brazilian businesses.",
     heroDescription:
       "Track multi-product sales, installments, partial payments, stock movements, and automated WhatsApp reminders in one isolated workspace.",
-    myCredentialsAction: "Login Credentials",
-    updateOwnCredentialsTitle: "Update Login Credentials",
+    myCredentialsAction: "Access Credentials",
+    updateOwnCredentialsTitle: "Access Credentials",
     updateOwnCredentialsSubtitle:
       "Update your login email and/or password. Confirm with your current password to save changes.",
     loginEmailLabel: "Login Email",
@@ -384,6 +384,7 @@ export const en = {
     filterType: "All Types",
     movementRecordedToast: "Stock movement recorded.",
     stockStatus: "Stock Status",
+    retentionNotice: "Showing stock movement history from the last 24 months.",
   },
   sales: {
     title: "Sales",
@@ -522,6 +523,7 @@ export const en = {
     registrationSectionTitle: "Company Information",
     brandingSectionTitle: "PDF Settings",
     profileTab: "Company Profile",
+    credentialsTab: "Access Credentials",
     brandingTab: "PDFs",
     backupTab: "Backup & Restore",
     branding: {

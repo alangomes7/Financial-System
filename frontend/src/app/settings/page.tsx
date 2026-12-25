@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { CompanyProfilePanel } from "@/components/company/CompanyProfilePanel";
-import { UpdateOwnCredentialsModal } from "@/components/auth/UpdateOwnCredentialsModal";
+import { OwnCredentialsFormFields } from "@/components/auth/UpdateOwnCredentialsModal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { Modal } from "@/components/ui/Modal";
@@ -46,32 +46,37 @@ import type {
   CompanySettingsResponse,
 } from "@/types/api";
 
-type SettingsTab = "profile" | "branding" | "backup";
+type SettingsTab = "profile" | "credentials" | "branding" | "backup";
 
 function SettingsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { locale, t } = useLocale();
   const toast = useToast();
-  const { logout } = useAuth();
+  const { session, setCompanyProfile, logout } = useAuth();
   const desktopMode = isDesktopMode();
+  const isSystemAdmin = session?.accountType === "SYSTEM_ADMIN";
 
   const tabParam = searchParams.get("tab") as SettingsTab | null;
-  const activeTab: SettingsTab =
-    tabParam === "branding" || (tabParam === "backup" && desktopMode)
-      ? tabParam
-      : "profile";
+  const legacyCredentialsParam = searchParams.get("credentials") === "1";
+
+  const activeTab: SettingsTab = isSystemAdmin
+    ? "credentials"
+    : legacyCredentialsParam || tabParam === "credentials"
+      ? "credentials"
+      : tabParam === "branding" || (tabParam === "backup" && desktopMode)
+        ? tabParam
+        : "profile";
 
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [settings, setSettings] = useState<CompanySettingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [ownCredentialsOpen, setOwnCredentialsOpen] = useState(false);
 
   useEffect(() => {
-    if (searchParams.get("credentials") === "1") {
-      setOwnCredentialsOpen(true);
+    if (legacyCredentialsParam) {
+      router.replace("/settings?tab=credentials");
     }
-  }, [searchParams]);
+  }, [legacyCredentialsParam, router]);
 
   // Desktop Backup & Restore
   const [desktopEnv, setDesktopEnv] = useState<DesktopEnvironmentInfo | null>(null);
@@ -94,7 +99,7 @@ function SettingsContent() {
   const [togglingAutostart, setTogglingAutostart] = useState(false);
 
   const loadDesktopBackups = useCallback(async () => {
-    if (!desktopMode) return;
+    if (!desktopMode || isSystemAdmin) return;
     try {
       const [listRes, envRes, schedRes, autostartRes] = await Promise.all([
         desktopBackupApi.list(),
@@ -109,7 +114,7 @@ function SettingsContent() {
     } catch {
       // ignore background backup list errors
     }
-  }, [desktopMode]);
+  }, [desktopMode, isSystemAdmin]);
 
   const handleToggleAutostart = async (nextEnabled: boolean) => {
     setTogglingAutostart(true);
@@ -131,6 +136,10 @@ function SettingsContent() {
   };
 
   const loadAll = useCallback(async () => {
+    if (isSystemAdmin) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [compRes, setRes] = await Promise.all([companyApi.me(), settingsApi.get()]);
@@ -142,7 +151,7 @@ function SettingsContent() {
     } finally {
       setLoading(false);
     }
-  }, [loadDesktopBackups, toast, t.common.unexpectedError]);
+  }, [isSystemAdmin, loadDesktopBackups, toast, t.common.unexpectedError]);
 
   useEffect(() => {
     void loadAll();
@@ -280,49 +289,62 @@ function SettingsContent() {
     }
   };
 
+  const currentCredentialsEmail =
+    (!isSystemAdmin ? company?.accountEmail || session?.email : session?.email) || "";
+
   return (
-    <AppShell requiredRole="COMPANY_ACCOUNT">
+    <AppShell>
       <PageHeader
         title={t.settings.title}
-        subtitle={t.settings.subtitle}
-        actions={
-          <button
-            type="button"
-            onClick={() => setOwnCredentialsOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 shadow-xs hover:bg-indigo-100"
-          >
-            <KeyRound className="h-4 w-4" />
-            <span>{t.auth.myCredentialsAction}</span>
-          </button>
+        subtitle={
+          isSystemAdmin
+            ? t.auth.updateOwnCredentialsSubtitle
+            : t.settings.subtitle
         }
       />
 
       <div className="mb-6 flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1 w-fit">
+        {!isSystemAdmin && (
+          <button
+            type="button"
+            onClick={() => switchTab("profile")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
+              activeTab === "profile"
+                ? "bg-indigo-50 text-indigo-700"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Building2 className="h-4 w-4" />
+            <span>{t.settings.profileTab}</span>
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => switchTab("profile")}
+          onClick={() => switchTab("credentials")}
           className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
-            activeTab === "profile"
+            activeTab === "credentials"
               ? "bg-indigo-50 text-indigo-700"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <Building2 className="h-4 w-4" />
-          <span>{t.settings.profileTab}</span>
+          <KeyRound className="h-4 w-4" />
+          <span>{t.settings.credentialsTab}</span>
         </button>
-        <button
-          type="button"
-          onClick={() => switchTab("branding")}
-          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
-            activeTab === "branding"
-              ? "bg-indigo-50 text-indigo-700"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          <FileText className="h-4 w-4" />
-          <span>{t.settings.brandingTab}</span>
-        </button>
-        {desktopMode && (
+        {!isSystemAdmin && (
+          <button
+            type="button"
+            onClick={() => switchTab("branding")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
+              activeTab === "branding"
+                ? "bg-indigo-50 text-indigo-700"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <FileText className="h-4 w-4" />
+            <span>{t.settings.brandingTab}</span>
+          </button>
+        )}
+        {!isSystemAdmin && desktopMode && (
           <button
             type="button"
             onClick={() => switchTab("backup")}
@@ -340,6 +362,33 @@ function SettingsContent() {
 
       {loading ? (
         <LoadingSkeleton rows={5} />
+      ) : activeTab === "credentials" ? (
+        <div className="max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="mb-5 flex items-start gap-3 border-b border-slate-100 pb-5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+              <KeyRound className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                {t.auth.updateOwnCredentialsTitle}
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                {t.auth.updateOwnCredentialsSubtitle}
+              </p>
+            </div>
+          </div>
+          <OwnCredentialsFormFields
+            initialEmail={currentCredentialsEmail}
+            inlineActions
+            onSaved={(nextEmail) => {
+              if (company) {
+                const updatedCompany = { ...company, accountEmail: nextEmail };
+                setCompany(updatedCompany);
+                setCompanyProfile(updatedCompany);
+              }
+            }}
+          />
+        </div>
       ) : activeTab === "profile" && company ? (
         <CompanyProfilePanel
           mode="profile"
@@ -668,18 +717,6 @@ function SettingsContent() {
           </div>
         )}
       </Modal>
-      <UpdateOwnCredentialsModal
-        open={ownCredentialsOpen}
-        onClose={() => {
-          setOwnCredentialsOpen(false);
-          if (searchParams.get("credentials") === "1") {
-            router.replace("/settings");
-          }
-        }}
-        onSavedEmail={(nextEmail) => {
-          setCompany((prev) => (prev ? { ...prev, accountEmail: nextEmail } : prev));
-        }}
-      />
     </AppShell>
   );
 }

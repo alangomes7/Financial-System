@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { getNavItemsForRole } from "@/lib/navigation";
 import type { AccountType } from "@/types/api";
-import { UpdateOwnCredentialsModal } from "@/components/auth/UpdateOwnCredentialsModal";
 import { SidebarDrawer } from "./SidebarDrawer";
 import { TopBar } from "./TopBar";
 
@@ -21,7 +20,6 @@ function AppShellInner({ children, requiredRole }: AppShellProps) {
   const { session, isLoading } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [ownCredentialsOpen, setOwnCredentialsOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -79,23 +77,17 @@ function AppShellInner({ children, requiredRole }: AppShellProps) {
           onCloseMobile={() => setMobileOpen(false)}
           collapsed={collapsed}
           onToggleCollapse={toggleCollapse}
-          onOpenCredentials={() => setOwnCredentialsOpen(true)}
         />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
           items={navItems}
           onOpenMobileDrawer={() => setMobileOpen(true)}
-          onOpenCredentials={() => setOwnCredentialsOpen(true)}
         />
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {children}
         </main>
       </div>
-      <UpdateOwnCredentialsModal
-        open={ownCredentialsOpen}
-        onClose={() => setOwnCredentialsOpen(false)}
-      />
     </div>
   );
 }

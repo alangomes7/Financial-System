@@ -23,3 +23,6 @@ app:
       enabled: false
   storage:
     orphan-cleanup-enabled: false
+  inventory:
+    retention:
+      cleanup-enabled: false

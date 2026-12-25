@@ -53,6 +53,12 @@ app:
     orphan-cleanup-enabled: ${APP_STORAGE_ORPHAN_CLEANUP_ENABLED:true}
     orphan-cleanup-interval-ms: ${APP_STORAGE_ORPHAN_CLEANUP_INTERVAL_MS:86400000}
     orphan-grace-period-hours: ${APP_STORAGE_ORPHAN_GRACE_PERIOD_HOURS:24}
+  inventory:
+    retention:
+      cleanup-enabled: ${APP_INVENTORY_RETENTION_CLEANUP_ENABLED:true}
+      cleanup-cron: ${APP_INVENTORY_RETENTION_CLEANUP_CRON:0 30 2 * * *}
+      paid-transaction-cleanup-months: ${APP_INVENTORY_RETENTION_PAID_CLEANUP_MONTHS:6}
+      report-retention-months: ${APP_INVENTORY_RETENTION_REPORT_MONTHS:24}
 
 ---
 spring:

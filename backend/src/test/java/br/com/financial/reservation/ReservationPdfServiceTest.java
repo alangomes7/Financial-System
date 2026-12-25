@@ -282,8 +282,79 @@ class ReservationPdfServiceTest {
                 null, null, List.of(), List.of()));
 
     String text = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
-    assertThat(text).contains("CABECALHO CUSTOM: Empresa Custom PDF");
-    assertThat(text).contains("RODAPE CUSTOM Custom PDF Ltda - Página 1 de 1");
+    assertThat(text)
+        .contains("CABECALHO CUSTOM: Empresa Custom PDF")
+        .contains("RODAPE CUSTOM Custom PDF Ltda - Página 1 de 1")
+        .doesNotContain("{{")
+        .doesNotContain("}}");
+  }
+
+  @Test
+  void shouldResolvePlaceholdersInDefaultHeaderFooterAndNotesWithoutRawTemplateSyntax()
+      throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("SOLVTECH");
+    company.setLegalName("SOLVTECH SISTEMAS LTDA");
+    company.setCnpj("11222333000181");
+    company.setTaxIdentifier("11222333000181");
+    company.setEmail("financeiro@solvtech.com.br");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.empty());
+
+    PdfBrandingTheme theme = PdfBrandingTheme.resolve(null, null, null, null);
+    theme.withPdfDesign(
+        new CompanyPdfSettingsResponse(
+            UUID.randomUUID(),
+            companyId,
+            "A4",
+            "PORTRAIT",
+            true,
+            br.com.financial.pdf.design.DefaultPdfDesigns.defaultHeader(),
+            true,
+            br.com.financial.pdf.design.DefaultPdfDesigns.defaultFooter(),
+            true,
+            Instant.now()),
+        company);
+    when(pdfBrandingService.resolveTheme(companyId)).thenReturn(theme);
+
+    UUID reservationId = UUID.randomUUID();
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId,
+                42,
+                "Cliente Solvtech",
+                null,
+                new BigDecimal("1200.00"),
+                new BigDecimal("1200.00"),
+                BigDecimal.ZERO,
+                new BigDecimal("100.00"),
+                1,
+                ReservationStatus.SALLE,
+                ReservationFinancialStatus.PAID,
+                null,
+                "Emitido por {{company.name}} ({{company.legal_name}}) {{company.website}}",
+                List.of(
+                    new ReservationItemResponse(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "Licença {{company.name}}",
+                        1,
+                        new BigDecimal("1200.00"))),
+                List.of()));
+
+    String pdfText = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
+    assertThat(pdfText)
+        .contains("SOLVTECH")
+        .contains("SOLVTECH SISTEMAS LTDA")
+        .contains("CNPJ: 11.222.333/0001-81")
+        .contains("financeiro@solvtech.com.br")
+        .contains("Emitido por SOLVTECH (SOLVTECH SISTEMAS LTDA)")
+        .contains("Licença SOLVTECH")
+        .doesNotContain("{{")
+        .doesNotContain("}}");
   }
 
   @Test

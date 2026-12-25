@@ -67,6 +67,35 @@ test("resolvePreviewTokens resolves company, document, and page tokens line-by-l
     resolvePreviewTokens("Página {{page.number}} de {{page.total}}", company, 2, 5),
     "Página 2 de 5"
   );
+  assert.equal(
+    resolvePreviewTokens(
+      "{{company.name}} · {{company.legalName}} · {{company.taxIdentifier}} · {{company.unknown_field}}",
+      { name: "SOLVTECH", legalName: "SOLVTECH LTDA", cnpj: "11222333000181" },
+      1,
+      1
+    ),
+    "SOLVTECH · SOLVTECH LTDA · CNPJ: 11.222.333/0001-81"
+  );
+  // Missing / null company values never leave raw {{...}} syntax
+  const minimalResolved = resolvePreviewTokens(
+    "{{company.name}} · {{company.website}} · {{company.phone}} · {{company.address}} · {{unclosed",
+    { name: "SOLVTECH" },
+    1,
+    1
+  );
+  assert.equal(minimalResolved, "SOLVTECH");
+  assert.equal(/\{\{|}}/.test(minimalResolved), false);
+  assert.equal(
+    /\{\{|}}/.test(
+      resolvePreviewTokens(
+        "{{company.name}} | {{company.email}} | {{company.address}}",
+        null,
+        1,
+        1
+      )
+    ),
+    false
+  );
   assert.ok(DYNAMIC_TOKENS.some((t) => t.token === "{{company.name}}"));
 });
 

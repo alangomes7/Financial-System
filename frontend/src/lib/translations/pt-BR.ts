@@ -386,6 +386,7 @@ export const ptBR: Translations = {
     filterType: "Todos os Tipos",
     movementRecordedToast: "Movimentação de estoque registrada.",
     stockStatus: "Situação",
+    retentionNotice: "Exibindo o histórico de movimentações dos últimos 24 meses.",
   },
   sales: {
     title: "Vendas",
@@ -524,6 +525,7 @@ export const ptBR: Translations = {
     registrationSectionTitle: "Dados Cadastrais e Contato",
     brandingSectionTitle: "Configurações de PDF",
     profileTab: "Perfil da Empresa",
+    credentialsTab: "Credenciais de Acesso",
     brandingTab: "PDFs",
     backupTab: "Backup e Restauração",
     branding: {

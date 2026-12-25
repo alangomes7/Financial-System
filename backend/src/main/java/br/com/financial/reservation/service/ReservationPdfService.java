@@ -12,6 +12,7 @@ import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.pdf.PdfBrandingRenderer;
 import br.com.financial.pdf.PdfBrandingService;
 import br.com.financial.pdf.PdfBrandingTheme;
+import br.com.financial.pdf.design.PdfTokenResolver;
 import br.com.financial.reservation.dto.ReservationInstallmentResponse;
 import br.com.financial.reservation.dto.ReservationItemResponse;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
@@ -44,6 +45,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -101,6 +103,8 @@ public class ReservationPdfService {
         BrazilianFormatters.formatRefNumber(reservation.reservationNumber(), reservation.id());
     String reportTitle = isSalle ? "Comprovante de Venda" : "Comprovante de Reserva";
     String reportSubtitle = (isSalle ? "Venda " : "Reserva ") + refNum;
+    Map<String, String> tokenCtx =
+        PdfTokenResolver.buildContext(company, reportTitle, reportSubtitle, generatedAt, zoneId, 1, 1);
 
     byte[] bytes =
         PdfBrandingRenderer.renderBrandedDocument(
@@ -111,14 +115,15 @@ public class ReservationPdfService {
             generatedAt,
             zoneId,
             document -> {
-              addCustomerSection(document, theme, customer, reservation);
-              addReservationOverview(document, theme, reservation, zoneId, isSalle, isDirectSalle);
-              addItemsTable(document, theme, reservation.items(), isSalle);
+              addCustomerSection(document, theme, customer, reservation, tokenCtx);
+              addReservationOverview(
+                  document, theme, reservation, zoneId, isSalle, isDirectSalle, tokenCtx);
+              addItemsTable(document, theme, reservation.items(), isSalle, tokenCtx);
               if (reservation.installments() != null && !reservation.installments().isEmpty()) {
-                addInstallmentsTable(document, theme, reservation, isSalle);
+                addInstallmentsTable(document, theme, reservation, isSalle, tokenCtx);
               }
               addFinancialSummaryBlock(document, theme, reservation, isSalle);
-              addPaymentsTable(document, theme, reservation, zoneId, isSalle);
+              addPaymentsTable(document, theme, reservation, zoneId, isSalle, tokenCtx);
             });
 
     String fileName = buildSalePdfFilename(reservation, generatedAt, isSalle);
@@ -197,7 +202,11 @@ public class ReservationPdfService {
   }
 
   private void addCustomerSection(
-      Document document, PdfBrandingTheme theme, Customer customer, ReservationResponse reservation)
+      Document document,
+      PdfBrandingTheme theme,
+      Customer customer,
+      ReservationResponse reservation,
+      Map<String, String> tokenCtx)
       throws DocumentException {
     addSectionTitle(document, theme, "Dados do Cliente");
 
@@ -205,7 +214,8 @@ public class ReservationPdfService {
     card.setWidthPercentage(100);
     card.setSpacingAfter(12f);
 
-    String name = customer != null ? customer.getName() : reservation.customerName();
+    String rawName = customer != null ? customer.getName() : reservation.customerName();
+    String name = PdfTokenResolver.resolve(rawName, tokenCtx);
     String rawDoc = customer != null ? customer.getCpf() : reservation.customerCpf();
     String docLabel =
         rawDoc != null && rawDoc.replaceAll("\\D", "").length() == 14 ? "CNPJ" : "CPF";
@@ -215,6 +225,9 @@ public class ReservationPdfService {
         customer != null ? BrazilianFormatters.formatPhone(customer.getWhatsapp()) : null;
     String address =
         customer != null ? BrazilianFormatters.formatCustomerAddress(customer.getAddress()) : null;
+    if (address != null) {
+      address = PdfTokenResolver.resolve(address, tokenCtx);
+    }
 
     card.addCell(createKeyValueCell("Nome Completo", name, SLATE_900));
     card.addCell(createKeyValueCell(docLabel, formattedDoc, SLATE_900));
@@ -222,7 +235,10 @@ public class ReservationPdfService {
         createKeyValueCell(
             "Telefone / WhatsApp", whatsapp != null ? whatsapp : "Não informado", SLATE_900));
     card.addCell(
-        createKeyValueCell("Endereço", address != null ? address : "Não informado", SLATE_900));
+        createKeyValueCell(
+            "Endereço",
+            StringUtils.hasText(address) ? address : "Não informado",
+            SLATE_900));
 
     document.add(card);
   }
@@ -233,7 +249,8 @@ public class ReservationPdfService {
       ReservationResponse reservation,
       ZoneId zoneId,
       boolean isSalle,
-      boolean isDirectSalle)
+      boolean isDirectSalle,
+      Map<String, String> tokenCtx)
       throws DocumentException {
     addSectionTitle(
         document,
@@ -280,11 +297,14 @@ public class ReservationPdfService {
     }
 
     if (StringUtils.hasText(reservation.notes())) {
-      PdfPTable notesTable = new PdfPTable(1);
-      notesTable.setWidthPercentage(100);
-      notesTable.setSpacingAfter(10f);
-      notesTable.addCell(createKeyValueCell("Observações", reservation.notes().trim(), SLATE_900));
-      document.add(notesTable);
+      String resolvedNotes = PdfTokenResolver.resolve(reservation.notes().trim(), tokenCtx);
+      if (StringUtils.hasText(resolvedNotes)) {
+        PdfPTable notesTable = new PdfPTable(1);
+        notesTable.setWidthPercentage(100);
+        notesTable.setSpacingAfter(10f);
+        notesTable.addCell(createKeyValueCell("Observações", resolvedNotes, SLATE_900));
+        document.add(notesTable);
+      }
     }
   }
 
@@ -292,7 +312,8 @@ public class ReservationPdfService {
       Document document,
       PdfBrandingTheme theme,
       List<ReservationItemResponse> items,
-      boolean isSalle)
+      boolean isSalle,
+      Map<String, String> tokenCtx)
       throws DocumentException {
     addSectionTitle(
         document, theme, isSalle ? "Aves / Produtos" : "Aves / Produtos Reservados");
@@ -314,7 +335,8 @@ public class ReservationPdfService {
       for (int i = 0; i < items.size(); i++) {
         ReservationItemResponse item = items.get(i);
         boolean shaded = i % 2 == 1;
-        table.addCell(createDataCell(item.productName(), Element.ALIGN_LEFT, shaded));
+        String resolvedProductName = PdfTokenResolver.resolve(item.productName(), tokenCtx);
+        table.addCell(createDataCell(resolvedProductName, Element.ALIGN_LEFT, shaded));
         table.addCell(createDataCell(String.valueOf(item.quantity()), Element.ALIGN_RIGHT, shaded));
         table.addCell(
             createDataCell(
@@ -374,7 +396,8 @@ public class ReservationPdfService {
       Document document,
       PdfBrandingTheme theme,
       ReservationResponse reservation,
-      boolean isSalle)
+      boolean isSalle,
+      Map<String, String> tokenCtx)
       throws DocumentException {
     List<ReservationInstallmentResponse> installments = reservation.installments();
     addSectionTitle(
@@ -410,10 +433,12 @@ public class ReservationPdfService {
                   reservation.id(),
                   inst.installmentNumber(),
                   totalInstallments);
-      String label =
+      String resolvedDesc =
           StringUtils.hasText(inst.description())
-              ? baseLabel + " (" + inst.description().trim() + ")"
-              : baseLabel;
+              ? PdfTokenResolver.resolve(inst.description().trim(), tokenCtx)
+              : "";
+      String label =
+          StringUtils.hasText(resolvedDesc) ? baseLabel + " (" + resolvedDesc + ")" : baseLabel;
       table.addCell(createDataCell(label, Element.ALIGN_LEFT, shaded, FONT_TD_BOLD));
       table.addCell(
           createDataCell(
@@ -448,7 +473,8 @@ public class ReservationPdfService {
       PdfBrandingTheme theme,
       ReservationResponse reservation,
       ZoneId zoneId,
-      boolean isSalle)
+      boolean isSalle,
+      Map<String, String> tokenCtx)
       throws DocumentException {
     List<ReservationPaymentResponse> payments = reservation.payments();
     addSectionTitle(document, theme, "Histórico de Pagamentos (" + payments.size() + ")");
@@ -479,10 +505,16 @@ public class ReservationPdfService {
         boolean shaded = i % 2 == 1;
         List<String> details = new ArrayList<>();
         if (StringUtils.hasText(p.transactionReference())) {
-          details.add(p.transactionReference().trim());
+          String ref = PdfTokenResolver.resolve(p.transactionReference().trim(), tokenCtx);
+          if (StringUtils.hasText(ref)) {
+            details.add(ref);
+          }
         }
         if (StringUtils.hasText(p.notes())) {
-          details.add(p.notes().trim());
+          String note = PdfTokenResolver.resolve(p.notes().trim(), tokenCtx);
+          if (StringUtils.hasText(note)) {
+            details.add(note);
+          }
         }
         String paymentLabel =
             p.paymentNumber() != null

@@ -185,9 +185,204 @@ class PdfDesignEngineTest {
       PdfTextExtractor extractor = new PdfTextExtractor(reader);
       String p1 = extractor.getTextFromPage(1).replace('\u00a0', ' ').replaceAll(" +", " ");
       String p2 = extractor.getTextFromPage(2).replace('\u00a0', ' ').replaceAll(" +", " ");
-      assertThat(p1).contains("Aviário Teste").contains("Página 1 de 2");
-      assertThat(p2).contains("Aviário Teste").contains("Página 2 de 2");
+      assertThat(p1).contains("Aviário Teste").contains("Página 1 de 2").doesNotContain("{{", "}}");
+      assertThat(p2).contains("Aviário Teste").contains("Página 2 de 2").doesNotContain("{{", "}}");
       assertThat(hasEmbeddedImage(reader, 1)).isTrue();
+    }
+  }
+
+  @Test
+  void shouldResolveAllDynamicVariablesAcrossCompanyConfigurationsWithZeroUnresolvedPlaceholders()
+      throws Exception {
+    String allTokensBlock =
+        String.join(
+            " · ",
+            "{{company.name}}",
+            "{{company.legal_name}}",
+            "{{company.legalName}}",
+            "{{company.tax_identifier}}",
+            "{{company.cnpj}}",
+            "{{company.cpf}}",
+            "{{company.ctf_number}}",
+            "{{company.email}}",
+            "{{company.phone}}",
+            "{{company.whatsapp}}",
+            "{{company.website}}",
+            "{{company.address}}",
+            "{{company.city}}",
+            "{{company.state}}",
+            "{{company.postal_code}}",
+            "{{company.additional_information}}",
+            "{{document.title}}",
+            "{{document.subtitle}}",
+            "{{document.date}}",
+            "{{company.nonexistent_placeholder}}");
+
+    PdfDesignDocument richHeader =
+        new PdfDesignDocument(
+            2,
+            523f,
+            92f,
+            28f,
+            36f,
+            28f,
+            36f,
+            "#0F172A",
+            1f,
+            null,
+            0f,
+            "#4F46E5",
+            2f,
+            false,
+            4f,
+            List.of(
+                PdfCanvasElement.text(
+                    "hdr-all",
+                    "All Tokens",
+                    8f,
+                    8f,
+                    507f,
+                    76f,
+                    1,
+                    allTokensBlock,
+                    "HELVETICA",
+                    7.5f,
+                    false,
+                    false,
+                    "LEFT",
+                    "TOP",
+                    "#FFFFFF")));
+    PdfDesignDocument richFooter =
+        new PdfDesignDocument(
+            2,
+            523f,
+            32f,
+            28f,
+            36f,
+            28f,
+            36f,
+            "#FFFFFF",
+            1f,
+            "#CBD5E1",
+            0.75f,
+            null,
+            0f,
+            false,
+            4f,
+            List.of(
+                PdfCanvasElement.text(
+                    "ftr-all",
+                    "Footer Tokens",
+                    8f,
+                    6f,
+                    507f,
+                    20f,
+                    1,
+                    "{{company.name}} · {{company.website}} · Página {{page.number}} de {{page.total}}",
+                    "HELVETICA",
+                    8f,
+                    false,
+                    false,
+                    "LEFT",
+                    "MIDDLE",
+                    "#475569")));
+
+    UpdateCompanyPdfSettingsRequest draft =
+        new UpdateCompanyPdfSettingsRequest("A4", "PORTRAIT", true, richHeader, true, richFooter);
+
+    // 1. Complete company configuration (SOLVTECH with CNPJ, CTF, contacts, address, extra info)
+    Company fullCompany = new Company();
+    fullCompany.setId(UUID.randomUUID());
+    fullCompany.setName("SOLVTECH");
+    fullCompany.setLegalName("SOLVTECH TECNOLOGIA LTDA");
+    fullCompany.setCnpj("11222333000181");
+    fullCompany.setTaxIdentifier("11222333000181");
+    fullCompany.setCtfNumber("765432-1");
+    fullCompany.setEmail("contato@solvtech.com.br");
+    fullCompany.setPhone("1133334444");
+    fullCompany.setWhatsapp("11988887777");
+    fullCompany.setWebsite("https://solvtech.com.br");
+    fullCompany.setAdditionalInformation("Suporte corporativo");
+    CompanyAddress addr =
+        new CompanyAddress(
+            "01310100", "Av. Paulista", "1000", "Sala 12", "Bela Vista", "Sao Paulo", "SP");
+    fullCompany.setAddress(addr);
+
+    byte[] fullPdf =
+        PdfDesignRenderer.generatePreviewPdf(
+            fullCompany, null, Map.of(), draft, ZoneId.of("America/Sao_Paulo"));
+    try (PdfReader reader = new PdfReader(fullPdf)) {
+      PdfTextExtractor extractor = new PdfTextExtractor(reader);
+      for (int p = 1; p <= reader.getNumberOfPages(); p++) {
+        String text = extractor.getTextFromPage(p).replace('\u00a0', ' ').replaceAll("\\s+", " ");
+        assertThat(text)
+            .contains("SOLVTECH")
+            .contains("SOLVTECH TECNOLOGIA LTDA")
+            .contains("11.222.333/0001-81")
+            .contains("765432-1")
+            .contains("contato@solvtech.com.br")
+            .contains("(11) 3333-4444")
+            .contains("(11) 98888-7777")
+            .contains("https://solvtech.com.br")
+            .contains("Av. Paulista, 1000")
+            .contains("Sao Paulo")
+            .contains("01310-100")
+            .contains("Suporte corporativo")
+            .contains("Documento de Exemplo")
+            .contains("Página " + p + " de " + reader.getNumberOfPages())
+            .doesNotContain("{{")
+            .doesNotContain("}}")
+            .doesNotContain("company.name");
+      }
+    }
+
+    // 2. Minimal company configuration (only name + CPF, all optional fields null)
+    Company minimalCompany = new Company();
+    minimalCompany.setId(UUID.randomUUID());
+    minimalCompany.setName("SOLVTECH");
+    minimalCompany.setCpf("52998224725");
+    minimalCompany.setTaxIdentifier("52998224725");
+
+    byte[] minimalPdf =
+        PdfDesignRenderer.generatePreviewPdf(
+            minimalCompany, null, Map.of(), draft, ZoneId.of("America/Sao_Paulo"));
+    try (PdfReader reader = new PdfReader(minimalPdf)) {
+      PdfTextExtractor extractor = new PdfTextExtractor(reader);
+      for (int p = 1; p <= reader.getNumberOfPages(); p++) {
+        String text = extractor.getTextFromPage(p).replace('\u00a0', ' ').replaceAll("\\s+", " ");
+        assertThat(text)
+            .contains("SOLVTECH")
+            .contains("529.982.247-25")
+            .contains("Página " + p + " de " + reader.getNumberOfPages())
+            .doesNotContain("{{")
+            .doesNotContain("}}")
+            .doesNotContain("null");
+      }
+    }
+
+    // 3. Default header & footer design with null company fields
+    UpdateCompanyPdfSettingsRequest defaultDraft =
+        new UpdateCompanyPdfSettingsRequest(
+            "A4",
+            "PORTRAIT",
+            true,
+            DefaultPdfDesigns.defaultHeader(),
+            true,
+            DefaultPdfDesigns.defaultFooter());
+    Company nameOnlyCompany = new Company();
+    nameOnlyCompany.setName("SOLVTECH");
+    byte[] defaultPdf =
+        PdfDesignRenderer.generatePreviewPdf(
+            nameOnlyCompany, null, Map.of(), defaultDraft, ZoneId.of("America/Sao_Paulo"));
+    try (PdfReader reader = new PdfReader(defaultPdf)) {
+      PdfTextExtractor extractor = new PdfTextExtractor(reader);
+      for (int p = 1; p <= reader.getNumberOfPages(); p++) {
+        String text = extractor.getTextFromPage(p).replace('\u00a0', ' ').replaceAll("\\s+", " ");
+        assertThat(text)
+            .contains("SOLVTECH")
+            .doesNotContain("{{")
+            .doesNotContain("}}");
+      }
     }
   }
 

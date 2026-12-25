@@ -157,32 +157,65 @@ export function resolvePreviewTokens(
     taxParts.push(`CPF: ${cpf}`);
   }
 
-  const map: Record<string, string> = {
-    "company.name": company?.name?.trim() || "",
-    "company.legal_name": company?.legalName?.trim() || "",
-    "company.tax_identifier": taxParts.join(" · "),
-    "company.cnpj": cnpj,
-    "company.cpf": cpf,
-    "company.email": company?.email?.trim() || "",
-    "company.phone": formatPhoneStr(company?.phone),
-    "company.whatsapp": formatPhoneStr(company?.whatsapp),
-    "company.website": company?.website?.trim() || "",
-    "company.address": formatAddressStr(company),
-    "company.city": company?.address?.city?.trim() || "",
-    "company.state": company?.address?.state?.trim() || "",
-    "company.postal_code": company?.address?.postalCode?.trim() || "",
-    "company.additional_information": company?.additionalInformation?.trim() || "",
-    "document.title": docTitle,
-    "document.subtitle": docSubtitle,
-    "document.date": new Date().toLocaleString("pt-BR", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-    "page.number": String(pageNumber),
-    "page.total": String(pageTotal),
+  const putAliases = (target: Record<string, string>, snakeKey: string, val: string) => {
+    const lower = snakeKey.toLowerCase();
+    target[lower] = val;
+    const camel = lower.replace(/_([a-z])/g, (_m, ch: string) => ch.toUpperCase());
+    target[camel] = val;
+    target[camel.toLowerCase()] = val;
+  };
+
+  const formattedDate = new Date().toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  const map: Record<string, string> = {};
+  putAliases(map, "company.name", company?.name?.trim() || "");
+  putAliases(map, "company.legal_name", company?.legalName?.trim() || "");
+  putAliases(map, "company.tax_identifier", taxParts.join(" · "));
+  putAliases(map, "company.cnpj", cnpj);
+  putAliases(map, "company.cpf", cpf);
+  putAliases(map, "company.ctf_number", company?.ctfNumber?.trim() || "");
+  map["company.ctf"] = company?.ctfNumber?.trim() || "";
+  putAliases(map, "company.email", company?.email?.trim() || "");
+  putAliases(map, "company.phone", formatPhoneStr(company?.phone));
+  putAliases(map, "company.whatsapp", formatPhoneStr(company?.whatsapp));
+  putAliases(map, "company.website", company?.website?.trim() || "");
+  putAliases(map, "company.address", formatAddressStr(company));
+  putAliases(map, "company.street", company?.address?.street?.trim() || "");
+  putAliases(map, "company.number", company?.address?.number?.trim() || "");
+  putAliases(map, "company.complement", company?.address?.complement?.trim() || "");
+  putAliases(map, "company.neighborhood", company?.address?.neighborhood?.trim() || "");
+  putAliases(map, "company.city", company?.address?.city?.trim() || "");
+  putAliases(map, "company.state", company?.address?.state?.trim() || "");
+  putAliases(map, "company.postal_code", company?.address?.postalCode?.trim() || "");
+  map["company.cep"] = company?.address?.postalCode?.trim() || "";
+  map["company.zip"] = company?.address?.postalCode?.trim() || "";
+  putAliases(map, "company.additional_information", company?.additionalInformation?.trim() || "");
+  map["company.additional_info"] = company?.additionalInformation?.trim() || "";
+  putAliases(map, "document.title", docTitle);
+  putAliases(map, "document.subtitle", docSubtitle);
+  putAliases(map, "document.date", formattedDate);
+  putAliases(map, "document.generated_at", formattedDate);
+  putAliases(map, "page.number", String(pageNumber));
+  putAliases(map, "page.total", String(pageTotal));
+
+  const lookup = (rawKey: string): string => {
+    const trimmed = rawKey.trim();
+    if (!trimmed) return "";
+    if (trimmed in map) return map[trimmed] ?? "";
+    const lower = trimmed.toLowerCase();
+    if (lower in map) return map[lower] ?? "";
+    const snake = trimmed.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    if (snake in map) return map[snake] ?? "";
+    if (!lower.includes(".") && `company.${snake}` in map) {
+      return map[`company.${snake}`] ?? "";
+    }
+    return "";
   };
 
   return template
@@ -191,12 +224,16 @@ export function resolvePreviewTokens(
     .split("\n")
     .map((line) =>
       line
-        .replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*}}/g, (_m, key: string) => map[key] ?? "")
-        .replace(/\s*·\s*·\s*/g, " · ")
+        .replace(/\{\{\s*([^{}]*?)\s*}}/g, (_m, key: string) => lookup(key))
+        .replace(/\{\{\s*[a-zA-Z0-9_.]*/g, "")
+        .replace(/\{\{|}}/g, "")
+        .replace(/(?:\s*[·|]\s*){2,}/g, " · ")
         .replace(/^\s*[·\-|]+\s*/, "")
         .replace(/\s*[·\-|]+\s*$/, "")
+        .replace(/ {2,}/g, " ")
         .trim()
     )
+    .filter((line) => line.length > 0)
     .join("\n")
     .trim();
 }

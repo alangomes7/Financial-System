@@ -141,7 +141,7 @@ export const COMPANY_NAV_ITEMS: NavItem[] = [
     href: "/settings",
     children: [
       { id: "settings-profile", labelKey: "companyProfile", icon: "Building2", href: "/company-profile" },
-      { id: "settings-credentials", labelKey: "loginCredentials", icon: "KeyRound", href: "/settings?credentials=1" },
+      { id: "settings-credentials", labelKey: "loginCredentials", icon: "KeyRound", href: "/settings?tab=credentials" },
       { id: "settings-branding", labelKey: "brandingPdf", icon: "FileText", href: "/settings?tab=branding" },
     ],
   },
@@ -166,6 +166,15 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
           { id: "companies-new", labelKey: "registerCompany", href: "/admin/companies?action=new" },
         ],
       },
+    ],
+  },
+  {
+    id: "admin-settings",
+    labelKey: "settings",
+    icon: "Settings",
+    href: "/settings?tab=credentials",
+    children: [
+      { id: "admin-settings-credentials", labelKey: "loginCredentials", icon: "KeyRound", href: "/settings?tab=credentials" },
     ],
   },
 ];

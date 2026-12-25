@@ -4,6 +4,7 @@ import br.com.financial.common.util.BrazilianFormatters;
 import br.com.financial.company.entity.Company;
 import br.com.financial.pdf.design.CompanyPdfSettingsResponse;
 import br.com.financial.pdf.design.PdfDesignRenderer;
+import br.com.financial.pdf.design.PdfTokenResolver;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
@@ -26,6 +27,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
@@ -110,7 +112,7 @@ public final class PdfBrandingRenderer {
 
         return PdfDesignRenderer.stampHeaderAndFooter(
             baos.toByteArray(),
-            company,
+            company != null ? company : theme.company(),
             custom,
             theme.logoBytes(),
             theme.assetBytes(),
@@ -120,16 +122,34 @@ public final class PdfBrandingRenderer {
             zoneId);
       }
 
+      Company effectiveCompany =
+          company != null ? company : (theme != null ? theme.company() : null);
+      Map<String, String> defaultTokenCtx =
+          PdfTokenResolver.buildContext(
+              effectiveCompany, reportTitle, reportSubtitle, generatedAt, zoneId, 1, 1);
+      String resolvedReportTitle = PdfTokenResolver.resolve(reportTitle, defaultTokenCtx);
+      String resolvedReportSubtitle = PdfTokenResolver.resolve(reportSubtitle, defaultTokenCtx);
+      String resolvedCompanyName =
+          effectiveCompany != null
+              ? PdfTokenResolver.resolve(effectiveCompany.getName(), defaultTokenCtx)
+              : "";
+
       Document document = new Document(PageSize.A4, 34f, 34f, 32f, 44f);
       PdfWriter pdfWriter = PdfWriter.getInstance(document, baos);
       pdfWriter.setPageEvent(
           new BrandedFooterPageEvent(
-              company.getName(),
+              resolvedCompanyName,
               BrazilianFormatters.formatDateTime(generatedAt, zoneId),
               theme));
       document.open();
       addBrandedCompanyHeader(
-          document, company, theme, reportTitle, reportSubtitle, generatedAt, zoneId);
+          document,
+          effectiveCompany,
+          theme,
+          resolvedReportTitle,
+          resolvedReportSubtitle,
+          generatedAt,
+          zoneId);
       bodyWriter.write(document);
       document.close();
       return baos.toByteArray();
@@ -223,25 +243,39 @@ public final class PdfBrandingRenderer {
 
   private static void populateCompanyIdentity(
       PdfPCell cell, Company company, PdfBrandingTheme theme) {
-    Paragraph companyName = new Paragraph(company.getName(), theme.companyNameFont());
-    companyName.setSpacingAfter(3f);
-    cell.addElement(companyName);
+    if (company == null) {
+      return;
+    }
+    Map<String, String> ctx = PdfTokenResolver.buildContext(company, null, null, null, null, null, null);
+    String cleanName = PdfTokenResolver.resolve(company.getName(), ctx);
+    if (StringUtils.hasText(cleanName)) {
+      Paragraph companyName = new Paragraph(cleanName, theme.companyNameFont());
+      companyName.setSpacingAfter(3f);
+      cell.addElement(companyName);
+    }
 
     String identificationLine =
         CompanyIdentificationFormatter.formatHeaderIdentificationLine(company);
     if (identificationLine != null) {
-      Paragraph taxLine = new Paragraph(identificationLine, theme.headerSubFont());
+      Paragraph taxLine =
+          new Paragraph(PdfTokenResolver.resolve(identificationLine, ctx), theme.headerSubFont());
       taxLine.setSpacingAfter(2f);
       cell.addElement(taxLine);
     }
 
     List<String> contacts = new ArrayList<>();
     if (StringUtils.hasText(company.getEmail())) {
-      contacts.add(company.getEmail().trim());
+      String cleanEmail = PdfTokenResolver.resolve(company.getEmail().trim(), ctx);
+      if (StringUtils.hasText(cleanEmail)) {
+        contacts.add(cleanEmail);
+      }
     }
     String phone = BrazilianFormatters.formatPhone(company.getPhone());
     if (phone != null) {
-      contacts.add(phone);
+      String cleanPhone = PdfTokenResolver.resolve(phone, ctx);
+      if (StringUtils.hasText(cleanPhone)) {
+        contacts.add(cleanPhone);
+      }
     }
     if (!contacts.isEmpty()) {
       Paragraph contactLine = new Paragraph(String.join(" · ", contacts), theme.headerSubFont());
@@ -251,7 +285,10 @@ public final class PdfBrandingRenderer {
 
     String address = BrazilianFormatters.formatCompanyAddress(company.getAddress());
     if (address != null) {
-      cell.addElement(new Paragraph(address, theme.headerSubFont()));
+      String cleanAddr = PdfTokenResolver.resolve(address, ctx);
+      if (StringUtils.hasText(cleanAddr)) {
+        cell.addElement(new Paragraph(cleanAddr, theme.headerSubFont()));
+      }
     }
   }
 

@@ -35,6 +35,7 @@ public class InventoryService {
   private final StockMovementRepository stockMovementRepository;
   private final InventoryValidationService inventoryValidationService;
   private final StockMovementMapper stockMovementMapper;
+  private final StockMovementRetentionCleanupService retentionCleanupService;
   private final TenantAccessGuard tenantAccessGuard;
 
   public void recordInitialStock(UUID companyId, Product product, int initialQuantity) {
@@ -324,22 +325,30 @@ public class InventoryService {
       throw new ResourceNotFoundException("Product not found");
     }
 
+    java.time.Instant retentionCutoff =
+        retentionCleanupService.resolveReportRetentionCutoff(companyId);
+
     List<StockMovement> movements;
     if (productId != null && movementType != null) {
       movements =
           stockMovementRepository
-              .findAllByCompanyIdAndProductIdAndMovementTypeOrderByCreatedAtDesc(
-                  companyId, productId, movementType);
+              .findAllByCompanyIdAndProductIdAndMovementTypeAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
+                  companyId, productId, movementType, retentionCutoff);
     } else if (productId != null) {
       movements =
-          stockMovementRepository.findAllByCompanyIdAndProductIdOrderByCreatedAtDesc(
-              companyId, productId);
+          stockMovementRepository
+              .findAllByCompanyIdAndProductIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
+                  companyId, productId, retentionCutoff);
     } else if (movementType != null) {
       movements =
-          stockMovementRepository.findAllByCompanyIdAndMovementTypeOrderByCreatedAtDesc(
-              companyId, movementType);
+          stockMovementRepository
+              .findAllByCompanyIdAndMovementTypeAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
+                  companyId, movementType, retentionCutoff);
     } else {
-      movements = stockMovementRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+      movements =
+          stockMovementRepository
+              .findAllByCompanyIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
+                  companyId, retentionCutoff);
     }
 
     return movements.stream().map(stockMovementMapper::toResponse).toList();

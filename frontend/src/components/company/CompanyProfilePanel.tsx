@@ -173,7 +173,7 @@ export function CompanyProfilePanel({
         />
       )}
 
-      {showProfile && company && (
+      {mode === "full" && company && (
         <OwnCredentialsSectionCard
           currentEmail={company.accountEmail}
           onEmailUpdated={(nextEmail) => {

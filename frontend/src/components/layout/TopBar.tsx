@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { KeyRound, LogOut, Menu, Power } from "lucide-react";
+import { LogOut, Menu, Power } from "lucide-react";
 import type { NavItem } from "@/lib/navigation";
 import { useLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
@@ -14,10 +14,9 @@ import { TopCascadeMenu } from "./TopCascadeMenu";
 interface TopBarProps {
   items: NavItem[];
   onOpenMobileDrawer: () => void;
-  onOpenCredentials: () => void;
 }
 
-export function TopBar({ items, onOpenMobileDrawer, onOpenCredentials }: TopBarProps) {
+export function TopBar({ items, onOpenMobileDrawer }: TopBarProps) {
   const { t } = useLocale();
   const { session, company, companySettings, companyLogoUrl, logout } = useAuth();
 
@@ -73,10 +72,9 @@ export function TopBar({ items, onOpenMobileDrawer, onOpenCredentials }: TopBarP
         <LanguageSwitcher compact />
 
         {session?.accountType === "SYSTEM_ADMIN" ? (
-          <button
-            type="button"
-            onClick={onOpenCredentials}
-            title={t.auth.updateOwnCredentialsTitle}
+          <Link
+            href="/settings?tab=credentials"
+            title={t.nav.settings}
             className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 transition hover:border-indigo-300 hover:bg-indigo-50/50 sm:flex"
           >
             <div className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -85,8 +83,7 @@ export function TopBar({ items, onOpenMobileDrawer, onOpenCredentials }: TopBarP
                 {session.email || t.enums.accountType.SYSTEM_ADMIN}
               </p>
             </div>
-            <KeyRound className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-          </button>
+          </Link>
         ) : (
           <Link
             href="/company-profile"
@@ -113,17 +110,6 @@ export function TopBar({ items, onOpenMobileDrawer, onOpenCredentials }: TopBarP
             </div>
           </Link>
         )}
-
-        <button
-          type="button"
-          onClick={onOpenCredentials}
-          title={t.auth.myCredentialsAction}
-          aria-label={t.auth.myCredentialsAction}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
-        >
-          <KeyRound className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t.auth.myCredentialsAction}</span>
-        </button>
 
         <button
           type="button"

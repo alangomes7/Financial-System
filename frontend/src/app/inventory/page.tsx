@@ -236,9 +236,13 @@ function InventoryContent() {
       {loading ? (
         <LoadingSkeleton rows={5} />
       ) : tab === "movements" ? (
-        movements.length === 0 ? (
-          <EmptyState title={t.common.noData} icon={<Boxes className="h-6 w-6" />} />
-        ) : (
+        <div className="space-y-3">
+          <p className="text-xs font-medium text-slate-500">
+            {t.inventory.retentionNotice}
+          </p>
+          {movements.length === 0 ? (
+            <EmptyState title={t.common.noData} icon={<Boxes className="h-6 w-6" />} />
+          ) : (
           <>
             <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs md:block">
               <div className="overflow-x-auto">
@@ -326,7 +330,8 @@ function InventoryContent() {
               ))}
             </div>
           </>
-        )
+          )}
+        </div>
       ) : report ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

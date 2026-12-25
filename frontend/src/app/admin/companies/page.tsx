@@ -13,7 +13,6 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { FormField, inputClassName } from "@/components/ui/FormField";
 import { AddressFields } from "@/components/ui/AddressFields";
-import { UpdateOwnCredentialsModal } from "@/components/auth/UpdateOwnCredentialsModal";
 import { adminCompaniesApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -77,7 +76,6 @@ function AdminCompaniesContent() {
   const [resetConfirmPassword, setResetConfirmPassword] = useState("");
   const [resettingCredentials, setResettingCredentials] = useState(false);
   const [resetFieldErrors, setResetFieldErrors] = useState<Record<string, string>>({});
-  const [ownCredentialsOpen, setOwnCredentialsOpen] = useState(false);
 
   const loadCompanies = useCallback(async () => {
     setLoading(true);
@@ -280,14 +278,6 @@ function AdminCompaniesContent() {
         subtitle={t.admin.subtitle}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setOwnCredentialsOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
-            >
-              <KeyRound className="h-4 w-4 text-indigo-600" />
-              <span>{t.admin.myAdminCredentials}</span>
-            </button>
             <button
               type="button"
               onClick={openCreateModal}
@@ -781,10 +771,6 @@ function AdminCompaniesContent() {
         }
         variant={toggleTarget?.action === "activate" ? "primary" : "danger"}
         loading={toggling}
-      />
-      <UpdateOwnCredentialsModal
-        open={ownCredentialsOpen}
-        onClose={() => setOwnCredentialsOpen(false)}
       />
     </AppShell>
   );

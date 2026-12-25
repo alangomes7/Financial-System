@@ -225,7 +225,8 @@ export interface UpdateProductRequest {
 export interface StockMovementResponse {
   id: string;
   productId: string;
-  saleId: string | null;
+  reservationId?: string | null;
+  saleId?: string | null;
   movementType: StockMovementType;
   quantityChange: number;
   previousQuantity: number;
