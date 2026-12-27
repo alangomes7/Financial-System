@@ -1,7 +1,7 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import { Building2, CheckCircle2, Edit2, KeyRound, Plus, Power, PowerOff } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -48,9 +48,13 @@ function AdminCompaniesContent() {
   const statusParam = (searchParams.get("status") as CompanyStatus | null) || "";
 
   const [companies, setCompanies] = useState<CompanyResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const requestKey = statusParam;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const loading = reloading || loadedKey !== requestKey;
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [dismissedParams, setDismissedParams] = useState<ReadonlyURLSearchParams | null>(null);
   const [editing, setEditing] = useState<CompanyResponse | null>(null);
   const [cnpj, setCnpj] = useState("");
   const [cpf, setCpf] = useState("");
@@ -77,23 +81,60 @@ function AdminCompaniesContent() {
   const [resettingCredentials, setResettingCredentials] = useState(false);
   const [resetFieldErrors, setResetFieldErrors] = useState<Record<string, string>>({});
 
-  const loadCompanies = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await adminCompaniesApi.list(statusParam || undefined);
-      setCompanies(res);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [statusParam, toast, t.common.unexpectedError]);
+  const isUrlCreateOpen =
+    searchParams.get("action") === "new" && dismissedParams !== searchParams;
+  const isModalOpen = modalOpen || isUrlCreateOpen;
+
+  const fetchCompanies = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        const res = await adminCompaniesApi.list(statusParam || undefined);
+        if (!isActive()) return;
+        setCompanies(res);
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(requestKey);
+        }
+      }
+    },
+    [requestKey, statusParam, toast, t.common.unexpectedError]
+  );
 
   useEffect(() => {
-    void loadCompanies();
-  }, [loadCompanies]);
+    let active = true;
+    async function load() {
+      try {
+        const res = await adminCompaniesApi.list(statusParam || undefined);
+        if (!active) return;
+        setCompanies(res);
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(requestKey);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [requestKey, statusParam, toast, t.common.unexpectedError]);
 
-  const openCreateModal = useCallback(() => {
+  const loadCompanies = useCallback(async () => {
+    setReloading(true);
+    try {
+      await fetchCompanies();
+    } finally {
+      setReloading(false);
+    }
+  }, [fetchCompanies]);
+
+  const resetFormFields = () => {
     setEditing(null);
     setCnpj("");
     setCpf("");
@@ -105,14 +146,12 @@ function AdminCompaniesContent() {
     setAccountEmail("");
     setAccountPassword("");
     setFieldErrors({});
-    setModalOpen(true);
-  }, []);
+  };
 
-  useEffect(() => {
-    if (searchParams.get("action") === "new") {
-      openCreateModal();
-    }
-  }, [openCreateModal, searchParams]);
+  const openCreateModal = () => {
+    resetFormFields();
+    setModalOpen(true);
+  };
 
   const openEditModal = (c: CompanyResponse) => {
     setEditing(c);
@@ -129,6 +168,8 @@ function AdminCompaniesContent() {
 
   const closeModal = () => {
     setModalOpen(false);
+    setDismissedParams(searchParams);
+    resetFormFields();
     if (searchParams.get("action") === "new") {
       router.replace("/admin/companies");
     }
@@ -493,7 +534,7 @@ function AdminCompaniesContent() {
 
       {/* Create / Edit Company Modal */}
       <Modal
-        open={modalOpen}
+        open={isModalOpen}
         onClose={closeModal}
         title={editing ? t.admin.editCompany : t.admin.registerCompany}
         size="lg"

@@ -18,8 +18,22 @@ export function TopCascadeMenu({ items }: { items: NavItem[] }) {
   const searchStr = searchParams.toString();
   const { t } = useLocale();
 
-  const [openTopId, setOpenTopId] = useState<string | null>(null);
-  const [openSubId, setOpenSubId] = useState<string | null>(null);
+  const routeKey = `${pathname}?${searchStr}`;
+  const [menuState, setMenuState] = useState<{
+    routeKey: string;
+    topId: string | null;
+    subId: string | null;
+  }>({ routeKey, topId: null, subId: null });
+  const openTopId = menuState.routeKey === routeKey ? menuState.topId : null;
+  const openSubId = menuState.routeKey === routeKey ? menuState.subId : null;
+  const setOpenTopId = (topId: string | null) =>
+    setMenuState({ routeKey, topId, subId: null });
+  const setOpenSubId = (subId: string | null) =>
+    setMenuState((prev) => ({
+      routeKey,
+      topId: prev.routeKey === routeKey ? prev.topId : null,
+      subId,
+    }));
   const containerRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -33,37 +47,29 @@ export function TopCascadeMenu({ items }: { items: NavItem[] }) {
   const scheduleClose = () => {
     clearCloseTimer();
     closeTimerRef.current = setTimeout(() => {
-      setOpenTopId(null);
-      setOpenSubId(null);
+      setMenuState((prev) => ({ ...prev, topId: null, subId: null }));
     }, 160);
   };
 
   useEffect(() => {
     const onDocMouseDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpenTopId(null);
-        setOpenSubId(null);
+        setMenuState((prev) => ({ ...prev, topId: null, subId: null }));
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOpenTopId(null);
-        setOpenSubId(null);
+        setMenuState((prev) => ({ ...prev, topId: null, subId: null }));
       }
     };
     document.addEventListener("mousedown", onDocMouseDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      clearCloseTimer();
       document.removeEventListener("mousedown", onDocMouseDown);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, []);
-
-  // Close cascade menus when route changes
-  useEffect(() => {
-    setOpenTopId(null);
-    setOpenSubId(null);
-  }, [pathname, searchStr]);
 
   return (
     <nav

@@ -70,7 +70,10 @@ function SettingsContent() {
 
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [settings, setSettings] = useState<CompanySettingsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const shouldFetch = !isSystemAdmin;
+  const requestKey = `${desktopMode}:${isSystemAdmin}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const loading = shouldFetch && loadedKey !== requestKey;
 
   useEffect(() => {
     if (legacyCredentialsParam) {
@@ -135,27 +138,30 @@ function SettingsContent() {
     }
   };
 
-  const loadAll = useCallback(async () => {
-    if (isSystemAdmin) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const [compRes, setRes] = await Promise.all([companyApi.me(), settingsApi.get()]);
-      setCompany(compRes);
-      setSettings(setRes);
-      await loadDesktopBackups();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [isSystemAdmin, loadDesktopBackups, toast, t.common.unexpectedError]);
-
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    if (!shouldFetch) return;
+    let active = true;
+    async function load() {
+      try {
+        const [compRes, setRes] = await Promise.all([companyApi.me(), settingsApi.get()]);
+        if (!active) return;
+        setCompany(compRes);
+        setSettings(setRes);
+        await loadDesktopBackups();
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(requestKey);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [loadDesktopBackups, requestKey, shouldFetch, toast, t.common.unexpectedError]);
 
   const switchTab = (next: SettingsTab) => {
     router.replace(`/settings?tab=${next}`);
@@ -378,6 +384,7 @@ function SettingsContent() {
             </div>
           </div>
           <OwnCredentialsFormFields
+            key={currentCredentialsEmail}
             initialEmail={currentCredentialsEmail}
             inlineActions
             onSaved={(nextEmail) => {

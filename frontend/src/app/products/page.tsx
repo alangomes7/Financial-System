@@ -1,7 +1,7 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import { ArrowUpDown, Ban, Edit2, Package, Plus, Search, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -32,6 +32,7 @@ function ProductsContent() {
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [dismissedParams, setDismissedParams] = useState<ReadonlyURLSearchParams | null>(null);
   const [editing, setEditing] = useState<ProductResponse | null>(null);
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("0");
@@ -73,20 +74,22 @@ function ProductsContent() {
     return () => clearTimeout(timer);
   }, [fetchProducts, search, showInactive]);
 
-  const openCreateModal = useCallback(() => {
+  const isUrlCreateOpen =
+    searchParams.get("action") === "new" && dismissedParams !== searchParams;
+  const isModalOpen = modalOpen || isUrlCreateOpen;
+
+  const resetFormFields = () => {
     setEditing(null);
     setName("");
     setQuantity("0");
     setPrice("0.00");
     setFieldErrors({});
-    setModalOpen(true);
-  }, []);
+  };
 
-  useEffect(() => {
-    if (searchParams.get("action") === "new") {
-      openCreateModal();
-    }
-  }, [openCreateModal, searchParams]);
+  const openCreateModal = () => {
+    resetFormFields();
+    setModalOpen(true);
+  };
 
   const openEditModal = (p: ProductResponse) => {
     setEditing(p);
@@ -99,6 +102,8 @@ function ProductsContent() {
 
   const closeModal = () => {
     setModalOpen(false);
+    setDismissedParams(searchParams);
+    resetFormFields();
     if (searchParams.get("action") === "new") {
       router.replace("/products");
     }
@@ -417,7 +422,7 @@ function ProductsContent() {
 
       {/* Create / Edit Product Modal */}
       <Modal
-        open={modalOpen}
+        open={isModalOpen}
         onClose={closeModal}
         title={editing ? t.products.editProduct : t.products.newProduct}
         footer={

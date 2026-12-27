@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Lock } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { FormField, inputClassName } from "@/components/ui/FormField";
@@ -24,8 +24,7 @@ interface PasswordConfirmDialogProps {
   loading?: boolean;
 }
 
-export function PasswordConfirmDialog({
-  open,
+function PasswordConfirmDialogInner({
   onClose,
   onConfirm,
   title,
@@ -34,21 +33,12 @@ export function PasswordConfirmDialog({
   showReason = true,
   showExcludePendingCheckbox = true,
   loading = false,
-}: PasswordConfirmDialogProps) {
+}: Omit<PasswordConfirmDialogProps, "open">) {
   const { t } = useLocale();
   const [password, setPassword] = useState("");
   const [reason, setReason] = useState("");
   const [excludePendingPayments, setExcludePendingPayments] = useState(true);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!open) {
-      setPassword("");
-      setReason("");
-      setExcludePendingPayments(true);
-      setError("");
-    }
-  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,7 +56,7 @@ export function PasswordConfirmDialog({
 
   return (
     <Modal
-      open={open}
+      open
       onClose={onClose}
       title={title}
       size="sm"
@@ -135,4 +125,9 @@ export function PasswordConfirmDialog({
       </form>
     </Modal>
   );
+}
+
+export function PasswordConfirmDialog({ open, ...props }: PasswordConfirmDialogProps) {
+  if (!open) return null;
+  return <PasswordConfirmDialogInner {...props} />;
 }

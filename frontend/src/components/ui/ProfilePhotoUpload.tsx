@@ -1,11 +1,45 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Camera, Trash2, Upload, User } from "lucide-react";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { formatFileSize } from "@/lib/format";
 import { isValidCustomerPhotoFile } from "@/lib/file-validation";
 import { useLocale } from "@/lib/i18n";
+
+function useFileObjectUrl(file: File | null): string | null {
+  const store = useMemo(() => {
+    if (!file) {
+      return {
+        subscribe: () => () => {},
+        getSnapshot: () => null as string | null,
+      };
+    }
+
+    let currentUrl: string | null = null;
+    const listeners = new Set<() => void>();
+
+    return {
+      subscribe: (onStoreChange: () => void) => {
+        listeners.add(onStoreChange);
+        if (!currentUrl && typeof URL !== "undefined") {
+          currentUrl = URL.createObjectURL(file);
+          onStoreChange();
+        }
+        return () => {
+          listeners.delete(onStoreChange);
+          if (listeners.size === 0 && currentUrl) {
+            URL.revokeObjectURL(currentUrl);
+            currentUrl = null;
+          }
+        };
+      },
+      getSnapshot: () => currentUrl,
+    };
+  }, [file]);
+
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => null);
+}
 
 export function ProfilePhotoUpload({
   customerId,
@@ -32,20 +66,8 @@ export function ProfilePhotoUpload({
 }) {
   const { t } = useLocale();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const previewUrl = useFileObjectUrl(selectedFile);
   const [localError, setLocalError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!selectedFile) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(selectedFile);
-    setPreviewUrl(url);
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [selectedFile]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;

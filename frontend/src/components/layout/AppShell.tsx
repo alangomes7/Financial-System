@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { getNavItemsForRole } from "@/lib/navigation";
@@ -9,6 +9,41 @@ import { SidebarDrawer } from "./SidebarDrawer";
 import { TopBar } from "./TopBar";
 
 const SIDEBAR_COLLAPSED_KEY = "financial_sidebar_collapsed";
+const sidebarListeners = new Set<() => void>();
+let fallbackCollapsed = false;
+
+function subscribeSidebarCollapsed(onStoreChange: () => void): () => void {
+  sidebarListeners.add(onStoreChange);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === SIDEBAR_COLLAPSED_KEY || event.key === null) {
+      onStoreChange();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", handleStorage);
+  }
+  return () => {
+    sidebarListeners.delete(onStoreChange);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+  };
+}
+
+function getSidebarCollapsedSnapshot(): boolean {
+  try {
+    const saved = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+    if (saved === "true") return true;
+    if (saved === "false") return false;
+  } catch {
+    return fallbackCollapsed;
+  }
+  return fallbackCollapsed;
+}
+
+function getSidebarCollapsedServerSnapshot(): boolean {
+  return false;
+}
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -19,27 +54,21 @@ function AppShellInner({ children, requiredRole }: AppShellProps) {
   const router = useRouter();
   const { session, isLoading } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = useSyncExternalStore(
+    subscribeSidebarCollapsed,
+    getSidebarCollapsedSnapshot,
+    getSidebarCollapsedServerSnapshot
+  );
 
-  useEffect(() => {
+  const toggleCollapse = () => {
+    const next = !collapsed;
+    fallbackCollapsed = next;
     try {
-      const saved = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
-      if (saved === "true") setCollapsed(true);
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
     } catch {
       // ignore
     }
-  }, []);
-
-  const toggleCollapse = () => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    sidebarListeners.forEach((listener) => listener());
   };
 
   useEffect(() => {

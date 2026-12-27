@@ -182,6 +182,15 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: frontend/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('frontend/package-lock.json') }}-${{ hashFiles('frontend/src/**', 'frontend/app/**', 'frontend/pages/**', 'frontend/components/**', 'frontend/next.config.*') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('frontend/package-lock.json') }}-
+            ${{ runner.os }}-nextjs-
+
       - name: Build
         run: npm run build
         env:

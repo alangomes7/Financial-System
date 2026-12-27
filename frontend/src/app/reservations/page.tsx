@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import {
   BookmarkCheck,
   CheckCircle2,
@@ -33,7 +33,6 @@ import { QuickAddProductModal } from "@/components/quick-add/QuickAddProductModa
 import { InstallmentScheduleConfigurator } from "@/components/installments/InstallmentScheduleConfigurator";
 import { customersApi, productsApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { buildDatedFileName } from "@/lib/file-saver";
 import {
   formatCurrency,
   formatDate,
@@ -100,7 +99,10 @@ function ReservationsContent() {
   const [summary, setSummary] = useState<ReservationSummaryResponse | null>(null);
   const [customers, setCustomers] = useState<CustomerResponse[]>([]);
   const [products, setProducts] = useState<ProductResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const requestKey = `${customerParam}:${statusParam}:${viewParam}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const loading = reloading || loadedKey !== requestKey;
   const [searchQuery, setSearchQuery] = useState("");
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ReservationResponse | null>(null);
@@ -122,9 +124,10 @@ function ReservationsContent() {
   };
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [createMode, setCreateMode] = useState<"reservation" | "salle">("reservation");
+  const [dismissedParams, setDismissedParams] = useState<ReadonlyURLSearchParams | null>(null);
+  const [createModeOverride, setCreateModeOverride] = useState<"reservation" | "salle" | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [selectedCustomerOverride, setSelectedCustomerOverride] = useState<string | null>(null);
   const [reservationDate, setReservationDate] = useState(todayDateInput);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState("");
   const [agreedTotal, setAgreedTotal] = useState("");
@@ -135,66 +138,125 @@ function ReservationsContent() {
   const [installmentCount, setInstallmentCount] = useState("2");
   const [firstDueDate, setFirstDueDate] = useState("");
   const [paymentDay, setPaymentDay] = useState("15");
-  const [installmentDrafts, setInstallmentDrafts] = useState<FlexibleInstallmentDraft[]>([]);
+  const [installmentDrafts, setInstallmentDrafts] = useState<FlexibleInstallmentDraft[]>(() =>
+    resizeFlexibleInstallmentDrafts([], 2, "", 15)
+  );
   const [items, setItems] = useState<DraftItemRow[]>([
     { key: "row-1", productId: "", quantity: 1 },
   ]);
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
   const [quickProductTargetKey, setQuickProductTargetKey] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [listRes, sumRes, custRes, prodRes] = await Promise.all([
-        reservationsApi.list({
-          customerId: customerParam || undefined,
-          status: statusParam || undefined,
-          view: !statusParam && viewParam ? viewParam : undefined,
-        }),
-        reservationsApi.summary(),
-        customersApi.list(),
-        productsApi.list(),
-      ]);
-      setReservations(listRes);
-      setSummary(sumRes);
-      setCustomers(custRes);
-      setProducts(prodRes);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [customerParam, statusParam, viewParam, toast, t.common.unexpectedError]);
+  const isUrlCreateOpen = openNewParam && dismissedParams !== searchParams;
+  const isCreateModalOpen = createOpen || isUrlCreateOpen;
+  const createMode: "reservation" | "salle" =
+    createModeOverride ?? (isUrlCreateOpen && modeParam === "salle" ? "salle" : "reservation");
+  const selectedCustomerId = selectedCustomerOverride ?? customerParam;
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
-  const openCreateModal = useCallback(
-    (prefillCustomerId?: string, mode: "reservation" | "salle" = "reservation") => {
-      setCreateMode(mode);
-      setSelectedCustomerId(prefillCustomerId || customerParam || "");
-      setReservationDate(todayDateInput());
-      setExpectedDeliveryDate("");
-      setAgreedTotal("");
-      setNotes("");
-      setSplitInstallments(false);
-      setInstallmentMode("EQUAL");
-      setInstallmentCount("2");
-      setFirstDueDate("");
-      setPaymentDay("15");
-      setInstallmentDrafts(resizeFlexibleInstallmentDrafts([], 2, "", 15));
-      setItems([{ key: `row-${Date.now()}`, productId: "", quantity: 1 }]);
-      setCreateOpen(true);
+  const fetchData = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        const [listRes, sumRes, custRes, prodRes] = await Promise.all([
+          reservationsApi.list({
+            customerId: customerParam || undefined,
+            status: statusParam || undefined,
+            view: !statusParam && viewParam ? viewParam : undefined,
+          }),
+          reservationsApi.summary(),
+          customersApi.list(),
+          productsApi.list(),
+        ]);
+        if (!isActive()) return;
+        setReservations(listRes);
+        setSummary(sumRes);
+        setCustomers(custRes);
+        setProducts(prodRes);
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(requestKey);
+        }
+      }
     },
-    [customerParam]
+    [customerParam, requestKey, statusParam, viewParam, toast, t.common.unexpectedError]
   );
 
   useEffect(() => {
-    if (openNewParam) {
-      openCreateModal(customerParam, modeParam === "salle" ? "salle" : "reservation");
+    let active = true;
+    async function load() {
+      try {
+        const [listRes, sumRes, custRes, prodRes] = await Promise.all([
+          reservationsApi.list({
+            customerId: customerParam || undefined,
+            status: statusParam || undefined,
+            view: !statusParam && viewParam ? viewParam : undefined,
+          }),
+          reservationsApi.summary(),
+          customersApi.list(),
+          productsApi.list(),
+        ]);
+        if (!active) return;
+        setReservations(listRes);
+        setSummary(sumRes);
+        setCustomers(custRes);
+        setProducts(prodRes);
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(requestKey);
+        }
+      }
     }
-  }, [openNewParam, customerParam, modeParam, openCreateModal]);
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [customerParam, requestKey, statusParam, viewParam, toast, t.common.unexpectedError]);
+
+  const loadData = useCallback(async () => {
+    setReloading(true);
+    try {
+      await fetchData();
+    } finally {
+      setReloading(false);
+    }
+  }, [fetchData]);
+
+  const resetCreateForm = () => {
+    setCreateModeOverride(null);
+    setSelectedCustomerOverride(null);
+    setReservationDate(todayDateInput());
+    setExpectedDeliveryDate("");
+    setAgreedTotal("");
+    setNotes("");
+    setSplitInstallments(false);
+    setInstallmentMode("EQUAL");
+    setInstallmentCount("2");
+    setFirstDueDate("");
+    setPaymentDay("15");
+    setInstallmentDrafts(resizeFlexibleInstallmentDrafts([], 2, "", 15));
+    setItems([{ key: "row-1", productId: "", quantity: 1 }]);
+  };
+
+  const openCreateModal = (
+    prefillCustomerId?: string,
+    mode: "reservation" | "salle" = "reservation"
+  ) => {
+    resetCreateForm();
+    setCreateModeOverride(mode);
+    setSelectedCustomerOverride(prefillCustomerId ?? customerParam ?? "");
+    setCreateOpen(true);
+  };
+
+  const closeCreateModal = () => {
+    setCreateOpen(false);
+    setDismissedParams(searchParams);
+    resetCreateForm();
+  };
 
   const customerMap = useMemo(() => {
     const map = new Map<string, CustomerResponse>();
@@ -289,7 +351,7 @@ function ReservationsContent() {
 
   const handleCustomerQuickCreated = async (created: CustomerResponse) => {
     setCustomers((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
-    setSelectedCustomerId(created.id);
+    setSelectedCustomerOverride(created.id);
     try {
       const refreshed = await customersApi.list();
       setCustomers(
@@ -415,7 +477,7 @@ function ReservationsContent() {
       toast.success(
         createMode === "salle" ? t.reservations.salleCreatedToast : t.reservations.createdToast
       );
-      setCreateOpen(false);
+      closeCreateModal();
       await loadData();
       router.push(`/reservations/detail?id=${created.id}`);
     } catch (err) {
@@ -755,8 +817,8 @@ function ReservationsContent() {
       )}
 
       <Modal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        open={isCreateModalOpen}
+        onClose={closeCreateModal}
         title={
           createMode === "salle"
             ? t.reservations.createSalleTitle
@@ -772,7 +834,7 @@ function ReservationsContent() {
           <>
             <button
               type="button"
-              onClick={() => setCreateOpen(false)}
+              onClick={closeCreateModal}
               className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               {t.common.cancel}
@@ -804,7 +866,7 @@ function ReservationsContent() {
             <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
               <button
                 type="button"
-                onClick={() => setCreateMode("reservation")}
+                onClick={() => setCreateModeOverride("reservation")}
                 className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
                   createMode === "reservation"
                     ? "bg-indigo-600 text-white shadow-xs"
@@ -815,7 +877,7 @@ function ReservationsContent() {
               </button>
               <button
                 type="button"
-                onClick={() => setCreateMode("salle")}
+                onClick={() => setCreateModeOverride("salle")}
                 className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
                   createMode === "salle"
                     ? "bg-violet-600 text-white shadow-xs"
@@ -833,7 +895,7 @@ function ReservationsContent() {
             <div className="flex items-center gap-2">
               <select
                 value={selectedCustomerId}
-                onChange={(e) => setSelectedCustomerId(e.target.value)}
+                onChange={(e) => setSelectedCustomerOverride(e.target.value)}
                 required
                 className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
               >

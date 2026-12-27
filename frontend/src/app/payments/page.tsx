@@ -78,7 +78,10 @@ function PaymentsContent() {
   const sourceParam = ((searchParams.get("source") as PaymentSource | null) || "ALL") as PaymentSource;
 
   const [payments, setPayments] = useState<UnifiedPaymentRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const requestKey = `${statusParam}:${methodParam}:${sourceParam}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const loading = reloading || loadedKey !== requestKey;
 
   const [refundTarget, setRefundTarget] = useState<UnifiedPaymentRow | null>(null);
   const [actionNotes, setActionNotes] = useState("");
@@ -96,47 +99,106 @@ function PaymentsContent() {
   const [corrNotes, setCorrNotes] = useState("");
   const [savingCorrection, setSavingCorrection] = useState(false);
 
-  const loadPayments = useCallback(async () => {
-    setLoading(true);
-    try {
-      const resList = await reservationsApi.listPayments({
-        status: statusParam || undefined,
-        paymentMethod: methodParam || undefined,
-      });
-      const combined: UnifiedPaymentRow[] = resList
-        .map((p) => {
-          const isSalle = isSalleRecord({
-            status: p.reservationStatus,
-            origin: p.reservationOrigin,
-          });
-          return {
-            source: (isSalle ? "SALE" : "RESERVATION") as "SALE" | "RESERVATION",
-            id: p.id,
-            amount: p.amount,
-            paymentMethod: p.paymentMethod,
-            paymentDate: p.paymentDate,
-            status: p.status,
-            transactionReference: p.transactionReference,
-            notes: p.notes,
-            createdAt: p.createdAt,
-            raw: p,
-          };
-        })
-        .filter((row) => sourceParam === "ALL" || row.source === sourceParam)
-        .sort(
-          (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
-        );
-      setPayments(combined);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [methodParam, sourceParam, statusParam, toast, t.common.unexpectedError]);
+  const fetchPayments = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        const resList = await reservationsApi.listPayments({
+          status: statusParam || undefined,
+          paymentMethod: methodParam || undefined,
+        });
+        if (!isActive()) return;
+        const combined: UnifiedPaymentRow[] = resList
+          .map((p) => {
+            const isSalle = isSalleRecord({
+              status: p.reservationStatus,
+              origin: p.reservationOrigin,
+            });
+            return {
+              source: (isSalle ? "SALE" : "RESERVATION") as "SALE" | "RESERVATION",
+              id: p.id,
+              amount: p.amount,
+              paymentMethod: p.paymentMethod,
+              paymentDate: p.paymentDate,
+              status: p.status,
+              transactionReference: p.transactionReference,
+              notes: p.notes,
+              createdAt: p.createdAt,
+              raw: p,
+            };
+          })
+          .filter((row) => sourceParam === "ALL" || row.source === sourceParam)
+          .sort(
+            (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
+          );
+        setPayments(combined);
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(requestKey);
+        }
+      }
+    },
+    [methodParam, requestKey, sourceParam, statusParam, toast, t.common.unexpectedError]
+  );
 
   useEffect(() => {
-    void loadPayments();
-  }, [loadPayments]);
+    let active = true;
+    async function load() {
+      try {
+        const resList = await reservationsApi.listPayments({
+          status: statusParam || undefined,
+          paymentMethod: methodParam || undefined,
+        });
+        if (!active) return;
+        const combined: UnifiedPaymentRow[] = resList
+          .map((p) => {
+            const isSalle = isSalleRecord({
+              status: p.reservationStatus,
+              origin: p.reservationOrigin,
+            });
+            return {
+              source: (isSalle ? "SALE" : "RESERVATION") as "SALE" | "RESERVATION",
+              id: p.id,
+              amount: p.amount,
+              paymentMethod: p.paymentMethod,
+              paymentDate: p.paymentDate,
+              status: p.status,
+              transactionReference: p.transactionReference,
+              notes: p.notes,
+              createdAt: p.createdAt,
+              raw: p,
+            };
+          })
+          .filter((row) => sourceParam === "ALL" || row.source === sourceParam)
+          .sort(
+            (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
+          );
+        setPayments(combined);
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(requestKey);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [methodParam, requestKey, sourceParam, statusParam, toast, t.common.unexpectedError]);
+
+  const loadPayments = useCallback(async () => {
+    setReloading(true);
+    try {
+      await fetchPayments();
+    } finally {
+      setReloading(false);
+    }
+  }, [fetchPayments]);
 
   const updateFilter = (nextStatus: string, nextMethod: string, nextSource: PaymentSource = sourceParam) => {
     const qs = new URLSearchParams();

@@ -58,7 +58,10 @@ function CustomerDetailContent() {
   const [history, setHistory] = useState<CustomerFinancialHistoryResponse | null>(null);
   const [reservations, setReservations] = useState<ReservationResponse[]>([]);
   const [activeTab, setActiveTab] = useState<"sales" | "reservations" | "payments" | "credits">("sales");
-  const [loading, setLoading] = useState(true);
+  const shouldFetch = Boolean(customerId);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const loading = reloading || (shouldFetch && loadedKey !== customerId);
 
   const [applyCreditTarget, setApplyCreditTarget] = useState<CustomerCreditResponse | null>(null);
   const [creditTargetKey, setCreditTargetKey] = useState("");
@@ -71,35 +74,81 @@ function CustomerDetailContent() {
   const [debitNotes, setDebitNotes] = useState("");
   const [debitSubmitting, setDebitSubmitting] = useState(false);
 
-  const loadData = useCallback(async () => {
-    if (!customerId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const [hist, resList] = await Promise.all([
-        customersApi.financialHistory(customerId),
-        reservationsApi.list({ customerId }).catch(() => [] as ReservationResponse[]),
-      ]);
-      setHistory(hist);
-      setReservations(resList);
+  const fetchData = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      if (!customerId) return;
       try {
-        const cust = await customersApi.get(customerId);
-        setCustomer(cust);
-      } catch {
-        setCustomer(null);
+        const [hist, resList] = await Promise.all([
+          customersApi.financialHistory(customerId),
+          reservationsApi.list({ customerId }).catch(() => [] as ReservationResponse[]),
+        ]);
+        if (!isActive()) return;
+        setHistory(hist);
+        setReservations(resList);
+        try {
+          const cust = await customersApi.get(customerId);
+          if (!isActive()) return;
+          setCustomer(cust);
+        } catch {
+          if (!isActive()) return;
+          setCustomer(null);
+        }
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(customerId);
+        }
       }
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [customerId, toast, t.common.unexpectedError]);
+    },
+    [customerId, toast, t.common.unexpectedError]
+  );
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (!shouldFetch) return;
+    let active = true;
+    async function load() {
+      try {
+        const [hist, resList] = await Promise.all([
+          customersApi.financialHistory(customerId),
+          reservationsApi.list({ customerId }).catch(() => [] as ReservationResponse[]),
+        ]);
+        if (!active) return;
+        setHistory(hist);
+        setReservations(resList);
+        try {
+          const cust = await customersApi.get(customerId);
+          if (!active) return;
+          setCustomer(cust);
+        } catch {
+          if (!active) return;
+          setCustomer(null);
+        }
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(customerId);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [customerId, shouldFetch, toast, t.common.unexpectedError]);
+
+  const loadData = useCallback(async () => {
+    if (!customerId) return;
+    setReloading(true);
+    try {
+      await fetchData();
+    } finally {
+      setReloading(false);
+    }
+  }, [customerId, fetchData]);
 
   const credits = history?.credits ?? [];
   const debits = history?.debits ?? [];

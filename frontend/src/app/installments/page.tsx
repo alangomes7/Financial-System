@@ -31,28 +31,68 @@ function InstallmentsContent() {
   const saleIdParam = searchParams.get("saleId") || "";
 
   const [installments, setInstallments] = useState<InstallmentResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const requestKey = `${saleIdParam}:${statusParam}:${overdueOnlyParam}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const loading = reloading || loadedKey !== requestKey;
   const [payTarget, setPayTarget] = useState<PayableInstallmentTarget | null>(null);
 
-  const loadInstallments = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await installmentsApi.list({
-        saleId: saleIdParam || undefined,
-        status: statusParam || undefined,
-        overdueOnly: overdueOnlyParam || undefined,
-      });
-      setInstallments(res);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [overdueOnlyParam, saleIdParam, statusParam, toast, t.common.unexpectedError]);
+  const fetchInstallments = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        const res = await installmentsApi.list({
+          saleId: saleIdParam || undefined,
+          status: statusParam || undefined,
+          overdueOnly: overdueOnlyParam || undefined,
+        });
+        if (!isActive()) return;
+        setInstallments(res);
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(requestKey);
+        }
+      }
+    },
+    [overdueOnlyParam, requestKey, saleIdParam, statusParam, toast, t.common.unexpectedError]
+  );
 
   useEffect(() => {
-    void loadInstallments();
-  }, [loadInstallments]);
+    let active = true;
+    async function load() {
+      try {
+        const res = await installmentsApi.list({
+          saleId: saleIdParam || undefined,
+          status: statusParam || undefined,
+          overdueOnly: overdueOnlyParam || undefined,
+        });
+        if (!active) return;
+        setInstallments(res);
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(requestKey);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [overdueOnlyParam, requestKey, saleIdParam, statusParam, toast, t.common.unexpectedError]);
+
+  const loadInstallments = useCallback(async () => {
+    setReloading(true);
+    try {
+      await fetchInstallments();
+    } finally {
+      setReloading(false);
+    }
+  }, [fetchInstallments]);
 
   const setFilter = (nextStatus: string, overdueOnly: boolean) => {
     const qs = new URLSearchParams();

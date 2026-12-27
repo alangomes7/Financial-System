@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { ImageUp, Link2, Link2Off, Save, Trash2 } from "lucide-react";
 import { companyApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
@@ -40,15 +40,18 @@ export function CompanyLogoUploader({
   const [removing, setRemoving] = useState(false);
   const [savingDims, setSavingDims] = useState(false);
 
-  const [logoWidth, setLogoWidth] = useState<number>(settings.logoWidthPt ?? 76);
-  const [logoHeight, setLogoHeight] = useState<number>(settings.logoHeightPt ?? 48);
+  const externalWidth = settings.logoWidthPt ?? 76;
+  const externalHeight = settings.logoHeightPt ?? 48;
+  const dimsBaseKey = `${externalWidth}:${externalHeight}`;
+  const [draftDims, setDraftDims] = useState<{
+    baseKey: string;
+    width: number;
+    height: number;
+  } | null>(null);
+  const logoWidth = draftDims?.baseKey === dimsBaseKey ? draftDims.width : externalWidth;
+  const logoHeight = draftDims?.baseKey === dimsBaseKey ? draftDims.height : externalHeight;
   const [lockRatio, setLockRatio] = useState(true);
   const [naturalRatio, setNaturalRatio] = useState<number>(76 / 48);
-
-  useEffect(() => {
-    setLogoWidth(settings.logoWidthPt ?? 76);
-    setLogoHeight(settings.logoHeightPt ?? 48);
-  }, [settings.logoWidthPt, settings.logoHeightPt]);
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
@@ -110,18 +113,20 @@ export function CompanyLogoUploader({
 
   const handleWidthChange = (nextW: number) => {
     const clampedW = Math.max(16, Math.min(300, Math.round(nextW || 16)));
-    setLogoWidth(clampedW);
-    if (lockRatio && naturalRatio > 0) {
-      setLogoHeight(Math.max(12, Math.min(200, Math.round(clampedW / naturalRatio))));
-    }
+    const nextH =
+      lockRatio && naturalRatio > 0
+        ? Math.max(12, Math.min(200, Math.round(clampedW / naturalRatio)))
+        : logoHeight;
+    setDraftDims({ baseKey: dimsBaseKey, width: clampedW, height: nextH });
   };
 
   const handleHeightChange = (nextH: number) => {
     const clampedH = Math.max(12, Math.min(200, Math.round(nextH || 12)));
-    setLogoHeight(clampedH);
-    if (lockRatio && naturalRatio > 0) {
-      setLogoWidth(Math.max(16, Math.min(300, Math.round(clampedH * naturalRatio))));
-    }
+    const nextW =
+      lockRatio && naturalRatio > 0
+        ? Math.max(16, Math.min(300, Math.round(clampedH * naturalRatio)))
+        : logoWidth;
+    setDraftDims({ baseKey: dimsBaseKey, width: nextW, height: clampedH });
   };
 
   const handleSaveDimensions = async () => {
@@ -135,6 +140,7 @@ export function CompanyLogoUploader({
         logoHeightPt: logoHeight,
       });
       onSettingsUpdated(updated);
+      setDraftDims(null);
       toast.success("Default logo dimensions saved.");
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);

@@ -49,16 +49,19 @@ export function CompanyProfilePanel({
   const toast = useToast();
   const { setCompanyProfile, refreshCompanyBranding } = useAuth();
 
-  const [company, setCompany] = useState<CompanyResponse | null>(externalCompany ?? null);
-  const [settings, setSettings] = useState<CompanySettingsResponse | null>(
-    externalSettings ?? null
-  );
-  const [loading, setLoading] = useState(
-    externalCompany === undefined && externalSettings === undefined
-  );
+  const isExternallyControlled =
+    externalCompany !== undefined || externalSettings !== undefined;
+  const [internalCompany, setInternalCompany] = useState<CompanyResponse | null>(null);
+  const [internalSettings, setInternalSettings] = useState<CompanySettingsResponse | null>(null);
+  const [internalLoading, setInternalLoading] = useState(!isExternallyControlled);
+
+  const company = externalCompany !== undefined ? externalCompany : internalCompany;
+  const settings = externalSettings !== undefined ? externalSettings : internalSettings;
+  const loading = !isExternallyControlled && internalLoading;
 
   const logoUrlRef = useRef<string | null>(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
+  const effectiveLogoPreviewUrl = settings?.hasLogo ? logoPreviewUrl : null;
 
   const replaceLogoPreviewUrl = useCallback((nextUrl: string | null) => {
     const prev = logoUrlRef.current;
@@ -95,54 +98,53 @@ export function CompanyProfilePanel({
   );
 
   useEffect(() => {
-    if (externalCompany !== undefined) {
-      setCompany(externalCompany);
+    if (externalSettings === undefined || !externalSettings?.hasLogo) {
+      return;
     }
-  }, [externalCompany]);
+    let active = true;
+    void companyApi
+      .fetchLogoBlob()
+      .then(({ blob }) => {
+        if (active) {
+          replaceLogoPreviewUrl(URL.createObjectURL(blob));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          replaceLogoPreviewUrl(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [externalSettings, replaceLogoPreviewUrl]);
 
   useEffect(() => {
-    if (externalSettings !== undefined) {
-      setSettings(externalSettings);
-      if (externalSettings) {
-        void loadLogoPreview(Boolean(externalSettings.hasLogo));
-      } else {
-        replaceLogoPreviewUrl(null);
-      }
-    }
-  }, [externalSettings, loadLogoPreview, replaceLogoPreviewUrl]);
-
-  useEffect(() => {
-    if (externalCompany !== undefined || externalSettings !== undefined) {
-      setLoading(false);
+    if (isExternallyControlled) {
       return;
     }
     let active = true;
     async function load() {
-      setLoading(true);
       try {
         const [compRes, setRes] = await Promise.all([companyApi.me(), settingsApi.get()]);
         if (!active) return;
-        setCompany(compRes);
-        setSettings(setRes);
-        await loadLogoPreview(Boolean(setRes.hasLogo));
+        setInternalCompany(compRes);
+        setInternalSettings(setRes);
+        if (setRes.hasLogo) {
+          await loadLogoPreview(true);
+        }
       } catch (err) {
         if (!active) return;
         toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
       } finally {
-        if (active) setLoading(false);
+        if (active) setInternalLoading(false);
       }
     }
     void load();
     return () => {
       active = false;
     };
-  }, [
-    externalCompany,
-    externalSettings,
-    loadLogoPreview,
-    t.common.unexpectedError,
-    toast,
-  ]);
+  }, [isExternallyControlled, loadLogoPreview, t.common.unexpectedError, toast]);
 
   if (loading) {
     return <LoadingSkeleton rows={5} />;
@@ -162,11 +164,13 @@ export function CompanyProfilePanel({
       {showProfile && company && (
         <CompanyInformationForm
           company={company}
-          logoPreviewUrl={logoPreviewUrl}
+          logoPreviewUrl={effectiveLogoPreviewUrl}
           primaryColor={safePrimary}
           onPrimaryTextColor={onPrimary}
           onUpdated={(next) => {
-            setCompany(next);
+            if (externalCompany === undefined) {
+              setInternalCompany(next);
+            }
             setCompanyProfile(next);
             onCompanyUpdated?.(next);
           }}
@@ -178,7 +182,9 @@ export function CompanyProfilePanel({
           currentEmail={company.accountEmail}
           onEmailUpdated={(nextEmail) => {
             const updatedCompany = { ...company, accountEmail: nextEmail };
-            setCompany(updatedCompany);
+            if (externalCompany === undefined) {
+              setInternalCompany(updatedCompany);
+            }
             setCompanyProfile(updatedCompany);
             onCompanyUpdated?.(updatedCompany);
           }}
@@ -190,9 +196,11 @@ export function CompanyProfilePanel({
           <CompanyLogoUploader
             companyName={company?.name}
             settings={settings}
-            logoPreviewUrl={logoPreviewUrl}
+            logoPreviewUrl={effectiveLogoPreviewUrl}
             onSettingsUpdated={(next) => {
-              setSettings(next);
+              if (externalSettings === undefined) {
+                setInternalSettings(next);
+              }
               onSettingsUpdated?.(next);
             }}
             onLogoChanged={async (hasLogo) => {
@@ -215,7 +223,7 @@ export function CompanyProfilePanel({
           </div>
           <PdfDocumentEditor
             company={company}
-            logoUrl={logoPreviewUrl}
+            logoUrl={effectiveLogoPreviewUrl}
             defaultLogoWidthPt={settings.logoWidthPt ?? 72}
             defaultLogoHeightPt={settings.logoHeightPt ?? 50}
           />

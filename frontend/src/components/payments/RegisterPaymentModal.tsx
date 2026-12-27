@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { paymentsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { formatCurrency, toIsoInstantFromLocalInput } from "@/lib/format";
@@ -27,19 +27,19 @@ const PAYMENT_METHODS: PaymentMethod[] = [
   "OTHER",
 ];
 
-export function RegisterPaymentModal({
+function RegisterPaymentModalInner({
   target,
   onClose,
   onSuccess,
 }: {
-  target: PayableInstallmentTarget | null;
+  target: PayableInstallmentTarget;
   onClose: () => void;
   onSuccess: () => void | Promise<void>;
 }) {
   const { t } = useLocale();
   const toast = useToast();
 
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(() => Number(target.outstandingBalance).toFixed(2));
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("PIX");
   const [paymentDate, setPaymentDate] = useState("");
   const [transactionReference, setTransactionReference] = useState("");
@@ -48,23 +48,11 @@ export function RegisterPaymentModal({
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    if (target) {
-      setAmount(Number(target.outstandingBalance).toFixed(2));
-      setPaymentMethod("PIX");
-      setPaymentDate("");
-      setTransactionReference("");
-      setNotes("");
-      setCarryForward(false);
-      setFieldErrors({});
-    }
-  }, [target]);
-
   const numericAmount = Number(amount);
-  const expectedAmount = target ? Number(target.outstandingBalance) : 0;
+  const expectedAmount = Number(target.outstandingBalance);
   const diff = Number.isFinite(numericAmount) && numericAmount > 0 ? numericAmount - expectedAmount : 0;
-  const isOverpayment = Boolean(target) && diff > 0.005;
-  const isUnderpayment = Boolean(target) && numericAmount > 0 && diff < -0.005;
+  const isOverpayment = diff > 0.005;
+  const isUnderpayment = numericAmount > 0 && diff < -0.005;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,14 +85,10 @@ export function RegisterPaymentModal({
 
   return (
     <Modal
-      open={Boolean(target)}
+      open
       onClose={onClose}
       title={t.payments.registerPaymentTitle}
-      subtitle={
-        target
-          ? `${target.customerName ? `${target.customerName} · ` : ""}${target.installmentLabel ?? `${t.installments.installmentNumber}${target.installmentNumber}`} · ${t.reconciliation.expectedAmount}: ${formatCurrency(target.outstandingBalance)}`
-          : undefined
-      }
+      subtitle={`${target.customerName ? `${target.customerName} · ` : ""}${target.installmentLabel ?? `${t.installments.installmentNumber}${target.installmentNumber}`} · ${t.reconciliation.expectedAmount}: ${formatCurrency(target.outstandingBalance)}`}
       footer={
         <>
           <button
@@ -227,5 +211,25 @@ export function RegisterPaymentModal({
         </FormField>
       </form>
     </Modal>
+  );
+}
+
+export function RegisterPaymentModal({
+  target,
+  onClose,
+  onSuccess,
+}: {
+  target: PayableInstallmentTarget | null;
+  onClose: () => void;
+  onSuccess: () => void | Promise<void>;
+}) {
+  if (!target) return null;
+  return (
+    <RegisterPaymentModalInner
+      key={`${target.installmentId}:${target.outstandingBalance}`}
+      target={target}
+      onClose={onClose}
+      onSuccess={onSuccess}
+    />
   );
 }

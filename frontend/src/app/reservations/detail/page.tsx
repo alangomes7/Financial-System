@@ -36,7 +36,6 @@ import {
 } from "@/lib/whatsapp-share";
 import { customersApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { buildDatedFileName } from "@/lib/file-saver";
 import {
   calculateFlexibleInstallmentSchedule,
   clampPaymentDay,
@@ -99,7 +98,10 @@ function ReservationDetailContent() {
 
   const [reservation, setReservation] = useState<ReservationResponse | null>(null);
   const [customer, setCustomer] = useState<CustomerResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const shouldFetch = Boolean(reservationId);
+  const loading = reloading || (shouldFetch && loadedKey !== reservationId);
 
   // Payment modal state
   const [payOpen, setPayOpen] = useState(false);
@@ -139,7 +141,10 @@ function ReservationDetailContent() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [saleNameDraft, setSaleNameDraft] = useState("");
+  const [saleNameEdit, setSaleNameEdit] = useState<{
+    sourceName: string;
+    value: string;
+  } | null>(null);
   const [savingSaleName, setSavingSaleName] = useState(false);
   const [lifecycleLoading, setLifecycleLoading] = useState(false);
 
@@ -161,31 +166,73 @@ function ReservationDetailContent() {
   const [corrNotes, setCorrNotes] = useState("");
   const [corrSubmitting, setCorrSubmitting] = useState(false);
 
-  const loadReservation = useCallback(async () => {
-    if (!reservationId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await reservationsApi.getById(reservationId);
-      setReservation(res);
+  const fetchReservation = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      if (!reservationId) return;
       try {
-        const cust = await customersApi.get(res.customerId);
-        setCustomer(cust);
-      } catch {
-        setCustomer(null);
+        const res = await reservationsApi.getById(reservationId);
+        if (!isActive()) return;
+        setReservation(res);
+        try {
+          const cust = await customersApi.get(res.customerId);
+          if (!isActive()) return;
+          setCustomer(cust);
+        } catch {
+          if (!isActive()) return;
+          setCustomer(null);
+        }
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(reservationId);
+        }
       }
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [reservationId, toast, t.common.unexpectedError]);
+    },
+    [reservationId, toast, t.common.unexpectedError]
+  );
 
   useEffect(() => {
-    void loadReservation();
-  }, [loadReservation]);
+    if (!shouldFetch) return;
+    let active = true;
+    async function load() {
+      try {
+        const res = await reservationsApi.getById(reservationId);
+        if (!active) return;
+        setReservation(res);
+        try {
+          const cust = await customersApi.get(res.customerId);
+          if (!active) return;
+          setCustomer(cust);
+        } catch {
+          if (!active) return;
+          setCustomer(null);
+        }
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(reservationId);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [reservationId, shouldFetch, toast, t.common.unexpectedError]);
+
+  const loadReservation = useCallback(async () => {
+    if (!reservationId) return;
+    setReloading(true);
+    try {
+      await fetchReservation();
+    } finally {
+      setReloading(false);
+    }
+  }, [fetchReservation, reservationId]);
 
   const openPaymentModal = (targetInstallment?: ReservationInstallmentResponse) => {
     if (!reservation) return;
@@ -494,11 +541,11 @@ function ReservationDetailContent() {
     }
   };
 
-  useEffect(() => {
-    if (reservation?.saleName !== undefined && reservation?.saleName !== null) {
-      setSaleNameDraft(reservation.saleName);
-    }
-  }, [reservation?.saleName]);
+  const serverSaleName = reservation?.saleName ?? "";
+  const saleNameDraft =
+    saleNameEdit && saleNameEdit.sourceName === serverSaleName
+      ? saleNameEdit.value
+      : serverSaleName;
 
   const handleSaveSaleName = async () => {
     if (!reservation) return;
@@ -511,7 +558,7 @@ function ReservationDetailContent() {
         customName: true,
       });
       setReservation(updated);
-      setSaleNameDraft(updated.saleName ?? trimmed);
+      setSaleNameEdit(null);
       toast.success(t.reservations.saleNameSavedToast);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
@@ -528,7 +575,7 @@ function ReservationDetailContent() {
         customName: false,
       });
       setReservation(updated);
-      setSaleNameDraft(updated.saleName ?? "");
+      setSaleNameEdit(null);
       toast.success(t.reservations.saleNameSavedToast);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
@@ -806,7 +853,9 @@ function ReservationDetailContent() {
                   type="text"
                   maxLength={180}
                   value={saleNameDraft}
-                  onChange={(e) => setSaleNameDraft(e.target.value)}
+                  onChange={(e) =>
+                    setSaleNameEdit({ sourceName: serverSaleName, value: e.target.value })
+                  }
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
                 <p className="text-xs text-slate-500">

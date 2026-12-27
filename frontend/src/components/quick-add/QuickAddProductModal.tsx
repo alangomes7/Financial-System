@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { FormField, inputClassName } from "@/components/ui/FormField";
 import { productsApi } from "@/lib/api";
@@ -16,12 +16,11 @@ interface QuickAddProductModalProps {
   defaultQuantity?: number;
 }
 
-export function QuickAddProductModal({
-  open,
+function QuickAddProductModalInner({
   onClose,
   onCreated,
   defaultQuantity = 1,
-}: QuickAddProductModalProps) {
+}: Omit<QuickAddProductModalProps, "open">) {
   const { t } = useLocale();
   const toast = useToast();
 
@@ -30,16 +29,6 @@ export function QuickAddProductModal({
   const [price, setPrice] = useState("0.00");
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (open) {
-      setName("");
-      setQuantity(String(defaultQuantity));
-      setPrice("0.00");
-      setFieldErrors({});
-      setSubmitting(false);
-    }
-  }, [open, defaultQuantity]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,7 +81,7 @@ export function QuickAddProductModal({
 
   return (
     <Modal
-      open={open}
+      open
       onClose={onClose}
       title={t.quickAdd.productTitle}
       subtitle={t.quickAdd.productSubtitle}
@@ -174,5 +163,20 @@ export function QuickAddProductModal({
         </div>
       </form>
     </Modal>
+  );
+}
+
+export function QuickAddProductModal({
+  open,
+  defaultQuantity = 1,
+  ...props
+}: QuickAddProductModalProps) {
+  if (!open) return null;
+  return (
+    <QuickAddProductModalInner
+      key={defaultQuantity}
+      defaultQuantity={defaultQuantity}
+      {...props}
+    />
   );
 }

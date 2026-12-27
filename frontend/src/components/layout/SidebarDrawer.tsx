@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -43,11 +43,22 @@ export function SidebarDrawer({
   const { t } = useLocale();
   const { session, company, companySettings, companyLogoUrl, logout } = useAuth();
 
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [flyoutId, setFlyoutId] = useState<string | null>(null);
+  const routeKey = `${pathname}?${searchStr}`;
+  const [manualExpanded, setManualExpanded] = useState<Record<string, boolean>>({});
+  const [collapsedOnRoute, setCollapsedOnRoute] = useState<{
+    routeKey: string;
+    ids: Record<string, boolean>;
+  }>({ routeKey, ids: {} });
+  const [flyoutState, setFlyoutState] = useState<{
+    routeKey: string;
+    id: string | null;
+  }>({ routeKey, id: null });
 
-  // Auto-expand active ancestor groups on route change
-  useEffect(() => {
+  const flyoutId = flyoutState.routeKey === routeKey ? flyoutState.id : null;
+  const setFlyoutId = (id: string | null) => setFlyoutState({ routeKey, id });
+
+  // Derive active ancestor groups for the current route
+  const activeAncestorIds = useMemo(() => {
     const next: Record<string, boolean> = {};
     const markActive = (list: NavItem[]) => {
       for (const item of list) {
@@ -58,9 +69,15 @@ export function SidebarDrawer({
       }
     };
     markActive(items);
-    setExpandedIds((prev) => ({ ...prev, ...next }));
-    setFlyoutId(null);
+    return next;
   }, [items, pathname, searchStr]);
+
+  const isGroupExpanded = (id: string): boolean => {
+    if (collapsedOnRoute.routeKey === routeKey && collapsedOnRoute.ids[id]) {
+      return false;
+    }
+    return Boolean(activeAncestorIds[id] || manualExpanded[id]);
+  };
 
   // Lock body scroll when mobile drawer is open + close on Escape
   useEffect(() => {
@@ -78,7 +95,29 @@ export function SidebarDrawer({
   }, [mobileOpen, onCloseMobile]);
 
   const toggleGroup = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    const currentlyExpanded = isGroupExpanded(id);
+    if (currentlyExpanded) {
+      setManualExpanded((prev) => ({ ...prev, [id]: false }));
+      if (activeAncestorIds[id]) {
+        setCollapsedOnRoute((prev) => ({
+          routeKey,
+          ids: {
+            ...(prev.routeKey === routeKey ? prev.ids : {}),
+            [id]: true,
+          },
+        }));
+      }
+    } else {
+      setManualExpanded((prev) => ({ ...prev, [id]: true }));
+      if (collapsedOnRoute.routeKey === routeKey && collapsedOnRoute.ids[id]) {
+        setCollapsedOnRoute((prev) => {
+          if (prev.routeKey !== routeKey) return prev;
+          const nextIds = { ...prev.ids };
+          delete nextIds[id];
+          return { routeKey, ids: nextIds };
+        });
+      }
+    }
   };
 
   const renderDrawerItems = (isRail: boolean) => {
@@ -177,7 +216,7 @@ export function SidebarDrawer({
         {items.map((topItem) => {
           const topActive = hasActiveDescendant(topItem, pathname, searchStr);
           const hasChildren = Boolean(topItem.children && topItem.children.length > 0);
-          const isExpanded = Boolean(expandedIds[topItem.id]);
+          const isExpanded = isGroupExpanded(topItem.id);
 
           return (
             <div key={topItem.id} className="space-y-0.5">
@@ -222,7 +261,7 @@ export function SidebarDrawer({
                 <div className="ml-3.5 space-y-0.5 border-l border-slate-200 pl-2.5 pt-0.5">
                   {topItem.children!.map((child) => {
                     const childHasSub = Boolean(child.children && child.children.length > 0);
-                    const childExpanded = Boolean(expandedIds[child.id]);
+                    const childExpanded = isGroupExpanded(child.id);
                     const childActive = hasActiveDescendant(child, pathname, searchStr);
 
                     if (!childHasSub) {

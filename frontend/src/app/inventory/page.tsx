@@ -1,7 +1,7 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import { Boxes, Plus } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -37,8 +37,16 @@ function InventoryContent() {
   const { locale, t } = useLocale();
   const toast = useToast();
 
-  const initialTab = searchParams.get("tab") === "report" ? "report" : "movements";
-  const [tab, setTab] = useState<"movements" | "report">(initialTab);
+  const searchKey = searchParams.toString();
+  const urlTab: "movements" | "report" =
+    searchParams.get("tab") === "report" ? "report" : "movements";
+  const [tabOverride, setTabOverride] = useState<{
+    searchKey: string;
+    tab: "movements" | "report";
+  } | null>(null);
+  const tab = tabOverride?.searchKey === searchKey ? tabOverride.tab : urlTab;
+  const setTab = (next: "movements" | "report") =>
+    setTabOverride({ searchKey, tab: next });
   const [filterProductId, setFilterProductId] = useState("");
   const [filterType, setFilterType] = useState<StockMovementType | "">("");
   const [threshold, setThreshold] = useState(5);
@@ -46,9 +54,13 @@ function InventoryContent() {
   const [products, setProducts] = useState<ProductResponse[]>([]);
   const [movements, setMovements] = useState<StockMovementResponse[]>([]);
   const [report, setReport] = useState<InventoryReportResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const requestKey = `${filterProductId}:${filterType}:${threshold}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const loading = reloading || loadedKey !== requestKey;
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [dismissedParams, setDismissedParams] = useState<ReadonlyURLSearchParams | null>(null);
   const [productId, setProductId] = useState("");
   const [movementType, setMovementType] = useState<StockMovementType>("PURCHASE");
   const [quantityChange, setQuantityChange] = useState("1");
@@ -56,34 +68,79 @@ function InventoryContent() {
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
+  const isUrlCreateOpen =
+    searchParams.get("action") === "new" &&
+    products.length > 0 &&
+    dismissedParams !== searchParams;
+  const isModalOpen = modalOpen || isUrlCreateOpen;
+  const effectiveProductId = productId || products[0]?.id || "";
+
+  const fetchData = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        const [prods, movs, rep] = await Promise.all([
+          productsApi.list(),
+          inventoryApi.listMovements({
+            productId: filterProductId || undefined,
+            movementType: filterType || undefined,
+          }),
+          dashboardApi.inventoryReport(threshold),
+        ]);
+        if (!isActive()) return;
+        setProducts(prods);
+        setMovements(movs);
+        setReport(rep);
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(requestKey);
+        }
+      }
+    },
+    [filterProductId, filterType, requestKey, threshold, toast, t.common.unexpectedError]
+  );
+
   useEffect(() => {
-    setTab(searchParams.get("tab") === "report" ? "report" : "movements");
-  }, [searchParams]);
+    let active = true;
+    async function load() {
+      try {
+        const [prods, movs, rep] = await Promise.all([
+          productsApi.list(),
+          inventoryApi.listMovements({
+            productId: filterProductId || undefined,
+            movementType: filterType || undefined,
+          }),
+          dashboardApi.inventoryReport(threshold),
+        ]);
+        if (!active) return;
+        setProducts(prods);
+        setMovements(movs);
+        setReport(rep);
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(requestKey);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [filterProductId, filterType, requestKey, threshold, toast, t.common.unexpectedError]);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setReloading(true);
     try {
-      const [prods, movs, rep] = await Promise.all([
-        productsApi.list(),
-        inventoryApi.listMovements({
-          productId: filterProductId || undefined,
-          movementType: filterType || undefined,
-        }),
-        dashboardApi.inventoryReport(threshold),
-      ]);
-      setProducts(prods);
-      setMovements(movs);
-      setReport(rep);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      await fetchData();
     } finally {
-      setLoading(false);
+      setReloading(false);
     }
-  }, [filterProductId, filterType, threshold, toast, t.common.unexpectedError]);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
+  }, [fetchData]);
 
   const productMap = useMemo(() => {
     const map = new Map<string, ProductResponse>();
@@ -91,23 +148,24 @@ function InventoryContent() {
     return map;
   }, [products]);
 
-  const openModal = useCallback(() => {
-    setProductId(products[0]?.id || "");
+  const resetModalFields = () => {
+    setProductId("");
     setMovementType("PURCHASE");
     setQuantityChange("1");
     setReason("");
     setFieldErrors({});
-    setModalOpen(true);
-  }, [products]);
+  };
 
-  useEffect(() => {
-    if (searchParams.get("action") === "new" && products.length > 0) {
-      openModal();
-    }
-  }, [openModal, products.length, searchParams]);
+  const openModal = () => {
+    resetModalFields();
+    setProductId(products[0]?.id || "");
+    setModalOpen(true);
+  };
 
   const closeModal = () => {
     setModalOpen(false);
+    setDismissedParams(searchParams);
+    resetModalFields();
     if (searchParams.get("action") === "new") {
       router.replace("/inventory");
     }
@@ -119,7 +177,7 @@ function InventoryContent() {
     setFieldErrors({});
     try {
       await inventoryApi.recordMovement({
-        productId,
+        productId: effectiveProductId,
         movementType,
         quantityChange: Number(quantityChange),
         reason: reason.trim() || null,
@@ -139,7 +197,7 @@ function InventoryContent() {
     }
   };
 
-  const selectedProduct = productMap.get(productId);
+  const selectedProduct = productMap.get(effectiveProductId);
 
   return (
     <AppShell requiredRole="COMPANY_ACCOUNT">
@@ -411,7 +469,7 @@ function InventoryContent() {
 
       {/* Record Movement Modal */}
       <Modal
-        open={modalOpen}
+        open={isModalOpen}
         onClose={closeModal}
         title={t.inventory.recordMovement}
         footer={
@@ -439,7 +497,7 @@ function InventoryContent() {
           <FormField label={t.inventory.product} error={fieldErrors.productId} required>
             <select
               required
-              value={productId}
+              value={effectiveProductId}
               onChange={(e) => setProductId(e.target.value)}
               className={inputClassName}
             >

@@ -58,25 +58,23 @@ export function CustomerAvatar({
 }) {
   const isProtectedPhoto = Boolean(photo && photo.startsWith("/api/"));
   const cacheKey = `${customerId}:${photo || ""}:${updatedAt || ""}`;
-  const [src, setSrc] = useState<string | null>(() => {
-    if (!photo) return null;
-    if (!isProtectedPhoto) return photo;
-    return avatarCache.get(cacheKey) || null;
-  });
+  const [fetchedEntry, setFetchedEntry] = useState<{
+    key: string;
+    url: string | null;
+  } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+
+  const cachedUrl = isProtectedPhoto ? avatarCache.get(cacheKey) ?? null : null;
+  const asyncUrl = fetchedEntry?.key === cacheKey ? fetchedEntry.url : null;
+  const rawSrc = !photo ? null : !isProtectedPhoto ? photo : cachedUrl ?? asyncUrl;
+  const src = failedKey === cacheKey ? null : rawSrc;
 
   useEffect(() => {
-    if (!photo) {
-      setSrc(null);
-      return;
-    }
-    if (!isProtectedPhoto) {
-      setSrc(photo);
+    if (!photo || !isProtectedPhoto) {
       return;
     }
 
-    const cached = avatarCache.get(cacheKey);
-    if (cached) {
-      setSrc(cached);
+    if (avatarCache.has(cacheKey)) {
       return;
     }
 
@@ -99,7 +97,7 @@ export function CustomerAvatar({
 
     void pending.then((resolvedUrl) => {
       if (!cancelled) {
-        setSrc(resolvedUrl);
+        setFetchedEntry({ key: cacheKey, url: resolvedUrl });
       }
     });
 
@@ -116,7 +114,7 @@ export function CustomerAvatar({
       <img
         src={src}
         alt={name}
-        onError={() => setSrc(null)}
+        onError={() => setFailedKey(cacheKey)}
         className={`shrink-0 rounded-full border border-slate-200 object-cover bg-slate-100 ${SIZE_CLASSES[size]} ${className}`}
       />
     );

@@ -56,34 +56,80 @@ export default function DashboardPage() {
   const [inventory, setInventory] = useState<InventoryReportResponse | null>(null);
   const [reservationSummary, setReservationSummary] =
     useState<ReservationSummaryResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const requestKey = `${year}:${threshold}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const loading = reloading || loadedKey !== requestKey;
   const [payTarget, setPayTarget] = useState<PayableInstallmentTarget | null>(null);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [sumRes, monRes, ovRes, invRes, resSum] = await Promise.all([
-        dashboardApi.financialSummary(),
-        dashboardApi.monthlyReport(year),
-        dashboardApi.overdueInstallments(),
-        dashboardApi.inventoryReport(threshold),
-        reservationsApi.summary().catch(() => null),
-      ]);
-      setSummary(sumRes);
-      setMonthly(monRes);
-      setOverdue(ovRes);
-      setInventory(invRes);
-      setReservationSummary(resSum);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [threshold, toast, t.common.unexpectedError, year]);
+  const fetchAll = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        const [sumRes, monRes, ovRes, invRes, resSum] = await Promise.all([
+          dashboardApi.financialSummary(),
+          dashboardApi.monthlyReport(year),
+          dashboardApi.overdueInstallments(),
+          dashboardApi.inventoryReport(threshold),
+          reservationsApi.summary().catch(() => null),
+        ]);
+        if (!isActive()) return;
+        setSummary(sumRes);
+        setMonthly(monRes);
+        setOverdue(ovRes);
+        setInventory(invRes);
+        setReservationSummary(resSum);
+      } catch (err) {
+        if (!isActive()) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (isActive()) {
+          setLoadedKey(requestKey);
+        }
+      }
+    },
+    [requestKey, threshold, toast, t.common.unexpectedError, year]
+  );
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    let active = true;
+    async function load() {
+      try {
+        const [sumRes, monRes, ovRes, invRes, resSum] = await Promise.all([
+          dashboardApi.financialSummary(),
+          dashboardApi.monthlyReport(year),
+          dashboardApi.overdueInstallments(),
+          dashboardApi.inventoryReport(threshold),
+          reservationsApi.summary().catch(() => null),
+        ]);
+        if (!active) return;
+        setSummary(sumRes);
+        setMonthly(monRes);
+        setOverdue(ovRes);
+        setInventory(invRes);
+        setReservationSummary(resSum);
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
+      } finally {
+        if (active) {
+          setLoadedKey(requestKey);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [requestKey, threshold, toast, t.common.unexpectedError, year]);
+
+  const loadAll = useCallback(async () => {
+    setReloading(true);
+    try {
+      await fetchAll();
+    } finally {
+      setReloading(false);
+    }
+  }, [fetchAll]);
 
   const maxMonthlyVal = Math.max(
     1,

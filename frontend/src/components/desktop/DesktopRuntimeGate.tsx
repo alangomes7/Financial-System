@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Power, RefreshCw, WifiOff } from "lucide-react";
 import { setBackendUnavailableListener } from "@/lib/api-client";
 import {
@@ -13,14 +13,44 @@ import {
 } from "@/lib/desktop-runtime";
 import { useLocale } from "@/lib/i18n";
 
+const emptySubscribe = () => () => {};
+
+function subscribeOnlineStatus(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  window.addEventListener("online", onStoreChange);
+  window.addEventListener("offline", onStoreChange);
+  return () => {
+    window.removeEventListener("online", onStoreChange);
+    window.removeEventListener("offline", onStoreChange);
+  };
+}
+
+function getOfflineSnapshot(): boolean {
+  return typeof navigator !== "undefined" ? !navigator.onLine : false;
+}
+
+function getOfflineServerSnapshot(): boolean {
+  return false;
+}
+
 export function DesktopRuntimeGate({ children }: { children: React.ReactNode }) {
   const { t } = useLocale();
-  const [mounted, setMounted] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  const isDesktop = mounted && isTauriRuntime();
+  const isOffline = useSyncExternalStore(
+    subscribeOnlineStatus,
+    getOfflineSnapshot,
+    getOfflineServerSnapshot
+  );
   const [status, setStatus] = useState<DesktopBackendStatus | null>(null);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [isOffline, setIsOffline] = useState(false);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
 
   const pollStatus = useCallback(async () => {
@@ -48,20 +78,9 @@ export function DesktopRuntimeGate({ children }: { children: React.ReactNode }) 
   }, [t.desktop.startupErrorFallback]);
 
   useEffect(() => {
-    setMounted(true);
-    const tauri = isTauriRuntime();
-    setIsDesktop(tauri);
-    setIsOffline(typeof navigator !== "undefined" ? !navigator.onLine : false);
-
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
     setBackendUnavailableListener((unavailable) => setBackendUnavailable(unavailable));
 
     return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
       setBackendUnavailableListener(null);
     };
   }, []);

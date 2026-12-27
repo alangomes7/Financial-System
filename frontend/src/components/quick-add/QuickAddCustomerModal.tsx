@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { FormField, inputClassName } from "@/components/ui/FormField";
 import { customersApi } from "@/lib/api";
@@ -16,11 +16,10 @@ interface QuickAddCustomerModalProps {
   onCreated: (customer: CustomerResponse) => void;
 }
 
-export function QuickAddCustomerModal({
-  open,
+function QuickAddCustomerModalInner({
   onClose,
   onCreated,
-}: QuickAddCustomerModalProps) {
+}: Omit<QuickAddCustomerModalProps, "open">) {
   const { t } = useLocale();
   const toast = useToast();
 
@@ -29,16 +28,6 @@ export function QuickAddCustomerModal({
   const [whatsapp, setWhatsapp] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (open) {
-      setName("");
-      setCpf("");
-      setWhatsapp("");
-      setFieldErrors({});
-      setSubmitting(false);
-    }
-  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,7 +83,7 @@ export function QuickAddCustomerModal({
 
   return (
     <Modal
-      open={open}
+      open
       onClose={onClose}
       title={t.quickAdd.customerTitle}
       subtitle={t.quickAdd.customerSubtitle}
@@ -179,4 +168,9 @@ export function QuickAddCustomerModal({
       </form>
     </Modal>
   );
+}
+
+export function QuickAddCustomerModal({ open, ...props }: QuickAddCustomerModalProps) {
+  if (!open) return null;
+  return <QuickAddCustomerModalInner {...props} />;
 }

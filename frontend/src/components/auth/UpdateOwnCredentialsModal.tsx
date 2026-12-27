@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { KeyRound } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { FormField, inputClassName } from "@/components/ui/FormField";
@@ -30,16 +30,13 @@ export function OwnCredentialsFormFields({
   const toast = useToast();
   const { session, updateSessionEmail } = useAuth();
 
-  const [email, setEmail] = useState(initialEmail);
+  const [emailDraft, setEmailDraft] = useState<{ base: string; value: string } | null>(null);
+  const email = emailDraft?.base === initialEmail ? emailDraft.value : initialEmail;
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    setEmail(initialEmail);
-  }, [initialEmail]);
 
   const setBusy = (val: boolean) => {
     setSubmitting(val);
@@ -91,6 +88,7 @@ export function OwnCredentialsFormFields({
           ? await authApi.updateAdminCredentials(payload)
           : await companyApi.updateMyCredentials(payload);
       updateSessionEmail(updated.email);
+      setEmailDraft(null);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
@@ -122,7 +120,7 @@ export function OwnCredentialsFormFields({
             maxLength={150}
             autoComplete="username"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => setEmailDraft({ base: initialEmail, value: e.target.value })}
             className={inputClassName}
           />
         </FormField>
@@ -245,15 +243,18 @@ export function UpdateOwnCredentialsModal({
         </>
       }
     >
-      <OwnCredentialsFormFields
-        initialEmail={currentEmail}
-        submitButtonFormId="own-credentials-modal-form"
-        onSubmittingChange={setSubmitting}
-        onSaved={(updatedEmail) => {
-          onSavedEmail?.(updatedEmail);
-          onClose();
-        }}
-      />
+      {open && (
+        <OwnCredentialsFormFields
+          key={currentEmail}
+          initialEmail={currentEmail}
+          submitButtonFormId="own-credentials-modal-form"
+          onSubmittingChange={setSubmitting}
+          onSaved={(updatedEmail) => {
+            onSavedEmail?.(updatedEmail);
+            onClose();
+          }}
+        />
+      )}
     </Modal>
   );
 }

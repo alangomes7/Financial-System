@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import Link from "next/link";
 import { Edit2, KeyRound } from "lucide-react";
 import { AddressFields } from "@/components/ui/AddressFields";
@@ -68,17 +68,23 @@ export function CompanyInformationForm({
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const [name, setName] = useState("");
-  const [legalName, setLegalName] = useState("");
-  const [cnpj, setCnpj] = useState("");
-  const [cpf, setCpf] = useState("");
-  const [ctf, setCtf] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [whatsapp, setWhatsapp] = useState("");
-  const [website, setWebsite] = useState("");
-  const [additionalInfo, setAdditionalInfo] = useState("");
-  const [address, setAddress] = useState<AddressDto>(EMPTY_ADDRESS);
+  const [name, setName] = useState(() => company.name || "");
+  const [legalName, setLegalName] = useState(() => company.legalName || "");
+  const [cnpj, setCnpj] = useState(
+    () => company.cnpj || (onlyDigits(company.taxIdentifier).length === 14 ? company.taxIdentifier : "")
+  );
+  const [cpf, setCpf] = useState(
+    () => company.cpf || (onlyDigits(company.taxIdentifier).length === 11 ? company.taxIdentifier : "")
+  );
+  const [ctf, setCtf] = useState(() => company.ctfNumber || "");
+  const [email, setEmail] = useState(() => company.email || "");
+  const [phone, setPhone] = useState(() => company.phone || "");
+  const [whatsapp, setWhatsapp] = useState(() => company.whatsapp || "");
+  const [website, setWebsite] = useState(() => company.website || "");
+  const [additionalInfo, setAdditionalInfo] = useState(
+    () => company.additionalInformation || ""
+  );
+  const [address, setAddress] = useState<AddressDto>(() => company.address || EMPTY_ADDRESS);
 
   const populate = useCallback((comp: CompanyResponse) => {
     setName(comp.name || "");
@@ -93,10 +99,6 @@ export function CompanyInformationForm({
     setAdditionalInfo(comp.additionalInformation || "");
     setAddress(comp.address || EMPTY_ADDRESS);
   }, []);
-
-  useEffect(() => {
-    populate(company);
-  }, [company, populate]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

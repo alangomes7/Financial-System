@@ -58,7 +58,8 @@ export function PdfDocumentEditor({
   const { company: authCompany } = useAuth();
   const company = propCompany ?? authCompany;
   const toast = useToast();
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const loading = !loaded;
   const [saving, setSaving] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [settings, setSettings] = useState<CompanyPdfSettingsResponse | null>(null);
@@ -119,35 +120,41 @@ export function PdfDocumentEditor({
     }
   }, [registerAssetUrl]);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await pdfDesignApi.get();
-      setSettings(res);
-      const initialDraft: UpdateCompanyPdfSettingsRequest = {
-        pageSize: res.pageSize,
-        pageOrientation: res.pageOrientation,
-        headerEnabled: res.headerEnabled,
-        headerDesign: res.headerDesign,
-        footerEnabled: res.footerEnabled,
-        footerDesign: res.footerDesign,
-      };
-      setDraft(initialDraft);
-      lastCommittedRef.current = cloneDeep(initialDraft);
-      setPast([]);
-      setFuture([]);
-      setDirty(false);
-      await loadAssets();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Failed to load PDF design.");
-    } finally {
-      setLoading(false);
-    }
-  }, [loadAssets, toast]);
-
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    let active = true;
+    async function load() {
+      try {
+        const res = await pdfDesignApi.get();
+        if (!active) return;
+        setSettings(res);
+        const initialDraft: UpdateCompanyPdfSettingsRequest = {
+          pageSize: res.pageSize,
+          pageOrientation: res.pageOrientation,
+          headerEnabled: res.headerEnabled,
+          headerDesign: res.headerDesign,
+          footerEnabled: res.footerEnabled,
+          footerDesign: res.footerDesign,
+        };
+        setDraft(initialDraft);
+        lastCommittedRef.current = cloneDeep(initialDraft);
+        setPast([]);
+        setFuture([]);
+        setDirty(false);
+        await loadAssets();
+      } catch (err) {
+        if (!active) return;
+        toast.error(err instanceof ApiError ? err.message : "Failed to load PDF design.");
+      } finally {
+        if (active) {
+          setLoaded(true);
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [loadAssets, toast]);
 
   const pushHistory = useCallback((snapshot: UpdateCompanyPdfSettingsRequest) => {
     setPast((prev) => [...prev.slice(-49), cloneDeep(snapshot)]);

@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from "next/navigation";
 import {
   Ban,
   Edit2,
@@ -61,6 +61,7 @@ function CustomersContent() {
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [dismissedParams, setDismissedParams] = useState<ReadonlyURLSearchParams | null>(null);
   const [editing, setEditing] = useState<CustomerResponse | null>(null);
   const [customerType, setCustomerType] = useState<CustomerType>("INDIVIDUAL");
   const [cpf, setCpf] = useState("");
@@ -100,7 +101,11 @@ function CustomersContent() {
     return () => clearTimeout(timer);
   }, [fetchCustomers, search, showInactive]);
 
-  const openCreateModal = useCallback(() => {
+  const isUrlCreateOpen =
+    searchParams.get("action") === "new" && dismissedParams !== searchParams;
+  const isModalOpen = modalOpen || isUrlCreateOpen;
+
+  const resetFormFields = () => {
     setEditing(null);
     setCustomerType("INDIVIDUAL");
     setCpf("");
@@ -111,14 +116,12 @@ function CustomersContent() {
     setPhotoUploadProgress(null);
     setAddress(EMPTY_ADDRESS);
     setFieldErrors({});
-    setModalOpen(true);
-  }, []);
+  };
 
-  useEffect(() => {
-    if (searchParams.get("action") === "new") {
-      openCreateModal();
-    }
-  }, [openCreateModal, searchParams]);
+  const openCreateModal = () => {
+    resetFormFields();
+    setModalOpen(true);
+  };
 
   const openEditModal = (c: CustomerResponse) => {
     const doc = c.documentNumber || c.cpf;
@@ -140,9 +143,8 @@ function CustomersContent() {
 
   const closeModal = () => {
     setModalOpen(false);
-    setSelectedPhotoFile(null);
-    setRemoveExistingPhoto(false);
-    setPhotoUploadProgress(null);
+    setDismissedParams(searchParams);
+    resetFormFields();
     if (searchParams.get("action") === "new") {
       router.replace("/customers");
     }
@@ -488,7 +490,7 @@ function CustomersContent() {
 
       {/* Create / Edit Modal */}
       <Modal
-        open={modalOpen}
+        open={isModalOpen}
         onClose={closeModal}
         title={editing ? t.customers.editCustomer : t.customers.newCustomer}
         size="lg"
