@@ -599,6 +599,10 @@ public class ReservationService {
     reservation.setStatus(targetStatus);
     reservation = reservationRepository.save(reservation);
 
+    if (targetStatus == ReservationStatus.SALLE) {
+      paymentReconciliationService.syncReservationCompletionCredit(companyId, reservation);
+    }
+
     recordStatusChange(companyId, reservationId, fromStatus, targetStatus, actorEmail, reason);
 
     return loadEnrichedResponse(companyId, reservation);

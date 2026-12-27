@@ -333,18 +333,30 @@ class ProductAndInventoryIntegrationTest extends AbstractIntegrationTest {
         .andExpect(jsonPath("$.length()").value(1))
         .andExpect(jsonPath("$[0].id").value(notebook.id().toString()));
 
-    // Soft delete product preserves DB record & historical movements
+    // Soft-deactivate product (POST /api/products/{id}/deactivate) preserves DB record & historical movements
     mockMvc
         .perform(
-            delete("/api/products/{id}", notebook.id())
+            post("/api/products/{id}/deactivate", notebook.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
-        .andExpect(status().isNoContent());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(false))
+        .andExpect(jsonPath("$.deletedAt").isNotEmpty());
+
+    // Hidden from default active product listing unless includeInactive=true
+    mockMvc
+        .perform(
+            get("/api/products")
+                .param("search", "max")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
 
     mockMvc
         .perform(
             get("/api/products/{id}", notebook.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
-        .andExpect(status().isNotFound());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(false));
 
     mockMvc
         .perform(
@@ -354,8 +366,38 @@ class ProductAndInventoryIntegrationTest extends AbstractIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(4));
 
+    // Tenant isolation preserved for deactivated product movements
+    mockMvc
+        .perform(
+            get("/api/inventory/movements")
+                .param("productId", notebook.id().toString())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyBTokens.accessToken()))
+        .andExpect(status().isNotFound());
+
     Product persisted = productRepository.findById(notebook.id()).orElseThrow();
     assertThat(persisted.getDeletedAt()).isNotNull();
+
+    // Permanent delete (DELETE /api/products/{id}) of a product without reservation/sale history removes it completely -> 404
+    mockMvc
+        .perform(
+            delete("/api/products/{id}", mouse.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
+        .andExpect(status().isNoContent());
+
+    mockMvc
+        .perform(
+            get("/api/products/{id}", mouse.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
+        .andExpect(status().isNotFound());
+
+    mockMvc
+        .perform(
+            get("/api/inventory/movements")
+                .param("productId", mouse.id().toString())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
+        .andExpect(status().isNotFound());
+
+    assertThat(productRepository.findById(mouse.id())).isEmpty();
   }
 
   @Test

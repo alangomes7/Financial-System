@@ -2,7 +2,9 @@ package br.com.financial.reservation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import br.com.financial.auth.dto.AuthTokenResponse;
@@ -21,6 +23,8 @@ import br.com.financial.reservation.dto.CreateReservationItemRequest;
 import br.com.financial.reservation.dto.CreateReservationPaymentRequest;
 import br.com.financial.reservation.dto.CreateReservationRequest;
 import br.com.financial.reservation.dto.ReservationResponse;
+import br.com.financial.reservation.dto.UpdateReservationStatusRequest;
+import br.com.financial.reservation.entity.ReservationStatus;
 import br.com.financial.support.AbstractIntegrationTest;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -123,11 +127,11 @@ class OverpaymentCreditOnCompletionIntegrationTest extends AbstractIntegrationTe
             .getContentAsString();
     ProductResponse product = objectMapper.readValue(productBody, ProductResponse.class);
 
-    // 1. Create a Salle of 200.00 and overpay 250.00
+    // 1. Create a Reservation (PENDING) of 200.00 and overpay 250.00
     String salle1Body =
         mockMvc
             .perform(
-                post("/api/reservations/salles")
+                post("/api/reservations")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(
@@ -138,7 +142,7 @@ class OverpaymentCreditOnCompletionIntegrationTest extends AbstractIntegrationTe
                                 Instant.now(),
                                 LocalDate.now().plusDays(10),
                                 new BigDecimal("200.00"),
-                                "Overpaid salle"))))
+                                "Overpaid reservation converted to salle"))))
             .andExpect(status().isCreated())
             .andReturn()
             .getResponse()
@@ -162,12 +166,19 @@ class OverpaymentCreditOnCompletionIntegrationTest extends AbstractIntegrationTe
                             false))))
         .andExpect(status().isCreated());
 
-    // 2. Conclude the overpaid Salle -> should generate 50.00 credit on client profile
+    // 2. Transition the overpaid Reservation to SALLE via PATCH /api/reservations/{id}/status -> generates 50.00 credit on client profile
     mockMvc
         .perform(
-            post("/api/reservations/{id}/complete", salle1.id())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-        .andExpect(status().isOk());
+            patch("/api/reservations/{id}/status", salle1.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateReservationStatusRequest(
+                            ReservationStatus.SALLE, "Conclude as Salle", null))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SALLE"))
+        .andExpect(jsonPath("$.financialStatus").value("PAID"));
 
     String summaryBody =
         mockMvc
@@ -246,5 +257,39 @@ class OverpaymentCreditOnCompletionIntegrationTest extends AbstractIntegrationTe
 
     assertThat(salle2After.paidAmount()).isEqualByComparingTo("50.00");
     assertThat(salle2After.outstandingBalance()).isEqualByComparingTo("50.00");
+
+    // 4. Overpaying a direct Salle also generates an available customer credit without a /complete step
+    mockMvc
+        .perform(
+            post("/api/reservations/{id}/payments", salle2.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new CreateReservationPaymentRequest(
+                            new BigDecimal("80.00"),
+                            PaymentMethod.PIX,
+                            Instant.now(),
+                            "OVER-DIRECT-1",
+                            null,
+                            null,
+                            false))))
+        .andExpect(status().isCreated());
+
+    String summaryAfterDirectOverpayBody =
+        mockMvc
+            .perform(
+                get("/api/reconciliation/customers/{customerId}", customer.id())
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    CustomerReconciliationSummaryResponse summaryAfterDirectOverpay =
+        objectMapper.readValue(
+            summaryAfterDirectOverpayBody, CustomerReconciliationSummaryResponse.class);
+
+    assertThat(summaryAfterDirectOverpay.totalAvailableCredits()).isEqualByComparingTo("30.00");
+    assertThat(summaryAfterDirectOverpay.credits()).hasSize(2);
   }
 }

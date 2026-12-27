@@ -1,0 +1,32 @@
+
+# Stage 1: Build gosu with patched Go
+FROM golang:1.26.12-alpine AS gosu-builder
+
+RUN apk add --no-cache git
+
+RUN git clone --depth 1 --branch 1.20 \
+    https://github.com/tianon/gosu.git /src/gosu
+
+WORKDIR /src/gosu
+
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags="-s -w" \
+    -o /gosu .
+
+RUN go version -m /gosu
+
+# Stage 2: PostgreSQL
+FROM postgres:17-alpine3.25
+
+USER root
+
+# Apply Alpine security updates
+RUN apk upgrade --no-cache \
+    && apk info -v | grep -E '^(busybox|busybox-binsh|ssl_client)-'
+
+# Install patched gosu
+COPY --from=gosu-builder /gosu /usr/local/bin/gosu
+
+RUN chmod 755 /usr/local/bin/gosu \
+    && gosu --version \
+    && gosu postgres id

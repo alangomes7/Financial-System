@@ -2,6 +2,7 @@ package br.com.financial.reservation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -23,6 +24,7 @@ import br.com.financial.reservation.dto.CreateReservationPaymentRequest;
 import br.com.financial.reservation.dto.CreateReservationRequest;
 import br.com.financial.reservation.dto.ReservationResponse;
 import br.com.financial.reservation.dto.UpdateReservationRequest;
+import br.com.financial.reservation.dto.UpdateReservationStatusRequest;
 import br.com.financial.reservation.entity.ReservationStatus;
 import br.com.financial.reservation.service.ReservationService;
 import br.com.financial.security.TenantContext;
@@ -108,11 +110,16 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
     ProductResponse araraAfterReserve = getProduct(companyATokens.accessToken(), arara.id());
     assertThat(araraAfterReserve.quantity()).isEqualTo(2);
 
-    // Cannot mark as delivered before full payment
+    // Invalid lifecycle transition (PENDING -> PENDING) rejected with 409 Conflict
     mockMvc
         .perform(
-            post("/api/reservations/{id}/deliver", created.id())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
+            patch("/api/reservations/{id}/status", created.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateReservationStatusRequest(
+                            ReservationStatus.PENDING, null, null))))
         .andExpect(status().isConflict());
 
     // Flexible partial payments: 500 + 1200 + 300 + 1500 = 3500
@@ -147,29 +154,21 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
             get("/api/reservations/{id}", created.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("PENDING"))
         .andExpect(jsonPath("$.financialStatus").value("PARTIALLY_PAID"))
         .andExpect(jsonPath("$.paidAmount").value(3500.0))
         .andExpect(jsonPath("$.outstandingBalance").value(1500.0))
         .andExpect(jsonPath("$.paymentCompletionPercentage").value(70.0))
         .andExpect(jsonPath("$.confirmedPaymentsCount").value(4));
 
-    // Overpayment > 1500 rejected
+    // Cannot cancel a reservation while confirmed payments exist
     mockMvc
         .perform(
-            post("/api/reservations/{id}/payments", created.id())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        new CreateReservationPaymentRequest(
-                            new BigDecimal("1600.00"),
-                            PaymentMethod.PIX,
-                            Instant.now(),
-                            "OVER",
-                            null))))
+            post("/api/reservations/{id}/cancel", created.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isConflict());
 
-    // Final payment 1500 -> FULLY_PAID
+    // Final payment 1500 -> financialStatus PAID while lifecycle remains PENDING until manually transitioned
     recordPayment(
         companyATokens.accessToken(),
         created.id(),
@@ -182,12 +181,13 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
             get("/api/reservations/{id}", created.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("PENDING"))
         .andExpect(jsonPath("$.financialStatus").value("PAID"))
         .andExpect(jsonPath("$.paidAmount").value(5000.0))
         .andExpect(jsonPath("$.outstandingBalance").value(0.0))
         .andExpect(jsonPath("$.paymentCompletionPercentage").value(100.0));
 
-    // Cancelling Payment 1 reverts status to PARTIALLY_PAID (history preserved)
+    // Cancelling Payment 1 reverts financialStatus to PARTIALLY_PAID (history preserved)
     mockMvc
         .perform(
             post("/api/reservations/{id}/payments/{paymentId}/cancel", created.id(), pay1Id)
@@ -220,13 +220,49 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
                         new UpdateReservationRequest(null, new BigDecimal("4000.00"), "Invalid"))))
         .andExpect(status().isConflict());
 
-    // Pay remaining 500 -> PAID (financial status derived from balance)
+    // Pay remaining 500 -> PAID (financial status derived from balance) and manually transition PENDING -> CONFIRMED -> SALLE
     recordPayment(
         companyATokens.accessToken(),
         created.id(),
         new BigDecimal("500.00"),
         PaymentMethod.PIX,
         "PIX-6");
+
+    mockMvc
+        .perform(
+            patch("/api/reservations/{id}/status", created.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateReservationStatusRequest(
+                            ReservationStatus.CONFIRMED, "Confirmada pelo cliente", null))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+    mockMvc
+        .perform(
+            post("/api/reservations/{id}/status", created.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateReservationStatusRequest(
+                            ReservationStatus.SALLE, "Convertida em venda", null))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SALLE"));
+
+    // Invalid reverse transition SALLE -> CONFIRMED rejected with 409 Conflict
+    mockMvc
+        .perform(
+            patch("/api/reservations/{id}/status", created.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        new UpdateReservationStatusRequest(
+                            ReservationStatus.CONFIRMED, null, null))))
+        .andExpect(status().isConflict());
 
     mockMvc
         .perform(
@@ -287,14 +323,14 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
         .andExpect(jsonPath("$.status").value("CANCELLED"));
     assertThat(getProduct(companyATokens.accessToken(), arara.id()).quantity()).isEqualTo(2);
 
-    // Concurrent overpayment guard test on a third reservation
+    // Concurrent row-locking test on a third reservation: 4 concurrent 300.00 payments serialize cleanly on the locked reservation row
     ReservationResponse concurrentRes =
         createReservation(
             companyATokens.accessToken(),
             customerA.id(),
             arara.id(),
             1,
-            new BigDecimal("1000.00"),
+            new BigDecimal("1200.00"),
             null,
             "Concorrencia");
 
@@ -314,7 +350,7 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
               reservationService.registerPayment(
                   concurrentRes.id(),
                   new CreateReservationPaymentRequest(
-                      new BigDecimal("600.00"),
+                      new BigDecimal("300.00"),
                       PaymentMethod.PIX,
                       Instant.now(),
                       "CONC-" + idx,
@@ -339,7 +375,16 @@ class ReservationIntegrationTest extends AbstractIntegrationTest {
     }
     pool.shutdown();
 
-    assertThat(successCount).isEqualTo(1);
+    assertThat(successCount).isEqualTo(4);
+    mockMvc
+        .perform(
+            get("/api/reservations/{id}", concurrentRes.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyATokens.accessToken()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.paidAmount").value(1200.0))
+        .andExpect(jsonPath("$.outstandingBalance").value(0.0))
+        .andExpect(jsonPath("$.financialStatus").value("PAID"))
+        .andExpect(jsonPath("$.confirmedPaymentsCount").value(4));
     mockMvc
         .perform(
             get("/api/reservations/summary")

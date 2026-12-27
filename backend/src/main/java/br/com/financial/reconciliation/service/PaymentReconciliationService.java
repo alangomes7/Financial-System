@@ -80,8 +80,9 @@ public class PaymentReconciliationService {
                 companyId, reservation.getId()));
     List<PaymentReconciliationAdjustment> adjustments = new ArrayList<>();
 
-    if (totalPaid.compareTo(reservationTotal) <= 0) {
-      // Ensure any previously generated unconsumed overpayment credit is reversed if a payment was
+    if (totalPaid.compareTo(reservationTotal) <= 0 || reservation.getStatus().isSalleStage()) {
+      // Ensure overpayment credits are generated/updated when overpaying a Salle, and any
+      // previously generated unconsumed overpayment credit is reversed if a payment was
       // cancelled, refunded, or reduced.
       reconcileCreditAndDebit(
           companyId,

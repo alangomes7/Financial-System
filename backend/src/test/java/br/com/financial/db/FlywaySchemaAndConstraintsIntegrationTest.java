@@ -11,12 +11,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest {
 
   @Test
-  void shouldHaveAppliedFlywayMigrationsV1ThroughV19() {
+  void shouldHaveAppliedFlywayMigrationsV1ThroughV31() {
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(19);
+    assertThat(appliedCount).isEqualTo(31);
   }
 
   @Test
@@ -163,7 +163,7 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
   }
 
   @Test
-  void shouldEnforceCustomerConstraintsAndSoftDeleteUniqueCpf() {
+  void shouldEnforceCustomerConstraintsAndUniqueDocumentNumberPerCompany() {
     UUID companyA = UUID.randomUUID();
     UUID companyB = UUID.randomUUID();
     jdbcTemplate.update(
@@ -181,26 +181,7 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
         "b@example.com",
         "ACTIVE");
 
-    // Invalid CPF length
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyA,
-                    "1234567890",
-                    "Bad CPF"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    UUID customerA1 = UUID.randomUUID();
-    jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
-        customerA1,
-        companyA,
-        "52998224725",
-        "Customer A1");
-
-    // Duplicate active CPF in same company must fail
+    // Missing document_number (non-null per V22) must fail
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
@@ -208,27 +189,81 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
                     UUID.randomUUID(),
                     companyA,
                     "52998224725",
+                    "Missing Document Number"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // Invalid postal_code or state length check constraints still enforced
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    "52998224725",
+                    "INDIVIDUAL",
+                    "52998224725",
+                    "Bad Postal",
+                    "12345"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    UUID customerA1 = UUID.randomUUID();
+    jdbcTemplate.update(
+        "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name) VALUES (?, ?, ?, ?, ?, ?)",
+        customerA1,
+        companyA,
+        "52998224725",
+        "INDIVIDUAL",
+        "52998224725",
+        "Customer A1");
+
+    // COMPANY customer with 14-digit CNPJ succeeds per V22
+    jdbcTemplate.update(
+        "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name) VALUES (?, ?, ?, ?, ?, ?)",
+        UUID.randomUUID(),
+        companyA,
+        "11222333000181",
+        "COMPANY",
+        "11222333000181",
+        "Company Customer A");
+
+    // Duplicate active CPF / document_number in same company must fail
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    "52998224725",
+                    "INDIVIDUAL",
+                    "52998224725",
                     "Customer A1 Dup"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Same CPF in another company must succeed
+    // Same document_number in another company must succeed (tenant-isolated uniqueness)
     jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
+        "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name) VALUES (?, ?, ?, ?, ?, ?)",
         UUID.randomUUID(),
         companyB,
         "52998224725",
+        "INDIVIDUAL",
+        "52998224725",
         "Customer B1");
 
-    // Soft deleting Customer A1 allows re-creating another active customer with same CPF
+    // V22 uq_customers_company_document_number enforces uniqueness across soft-deleted rows too
     jdbcTemplate.update(
         "UPDATE customers SET deleted_at = NOW() WHERE id = ?",
         customerA1);
-    jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
-        UUID.randomUUID(),
-        companyA,
-        "52998224725",
-        "Customer A1 Recreated");
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    "52998224725",
+                    "INDIVIDUAL",
+                    "52998224725",
+                    "Customer A1 Recreated"))
+        .isInstanceOf(DataIntegrityViolationException.class);
   }
 
   @Test
@@ -354,7 +389,7 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
   }
 
   @Test
-  void shouldEnforceSalesSaleItemsInstallmentsAndTenantCompositeForeignKeys() {
+  void shouldEnforceUnifiedReservationsInstallmentsPaymentsAndTenantCompositeForeignKeys() {
     UUID companyA = UUID.randomUUID();
     UUID companyB = UUID.randomUUID();
     jdbcTemplate.update(
@@ -374,9 +409,11 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
 
     UUID customerA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
+        "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name) VALUES (?, ?, ?, ?, ?, ?)",
         customerA,
         companyA,
+        "52998224725",
+        "INDIVIDUAL",
         "52998224725",
         "Customer A");
 
@@ -389,25 +426,25 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
         10,
         20.00);
 
-    // Cross-tenant sale referencing Company A customer under Company B must fail composite FK
+    // Cross-tenant reservation referencing Company A customer under Company B must fail composite FK
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO sales (id, company_id, customer_id, sale_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyB,
                     customerA,
                     1,
                     20.00,
                     0.00,
-                    "DRAFT"))
+                    "PENDING"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
     // CANCELLED without cancelled_at must fail check constraint
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO sales (id, company_id, customer_id, sale_number, total_amount, discount_amount, status, cancelled_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status, cancelled_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
                     UUID.randomUUID(),
                     companyA,
                     customerA,
@@ -417,33 +454,88 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
                     "CANCELLED"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    UUID saleA = UUID.randomUUID();
+    // SALLE without salle_at or legacy COMPLETED status must fail V28/V29 check constraints
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status, salle_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+                    UUID.randomUUID(),
+                    companyA,
+                    customerA,
+                    1,
+                    20.00,
+                    0.00,
+                    "SALLE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    customerA,
+                    1,
+                    20.00,
+                    0.00,
+                    "COMPLETED"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // Invalid installment_configuration_mode (V30) or origin (V26) rejected
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status, installment_configuration_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    customerA,
+                    1,
+                    20.00,
+                    0.00,
+                    "PENDING",
+                    "INVALID_MODE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    customerA,
+                    1,
+                    20.00,
+                    0.00,
+                    "PENDING",
+                    "EXTERNAL"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    UUID reservationA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO sales (id, company_id, customer_id, sale_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        saleA,
+        "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        reservationA,
         companyA,
         customerA,
         1,
         40.00,
         0.00,
-        "DRAFT");
+        "PENDING");
 
-    // Sale item subtotal math check constraint
+    // Reservation item non-positive quantity check constraint
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO sale_items (id, company_id, sale_id, product_id, product_name, quantity, unit_price, subtotal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservation_items (id, company_id, reservation_id, product_id, product_name, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyA,
-                    saleA,
+                    reservationA,
                     productA,
                     "Product A",
-                    2,
-                    20.00,
-                    39.00))
+                    0,
+                    20.00))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Cross-tenant stock_movement referencing Company A sale under Company B must fail
+    // Cross-tenant stock_movement referencing Company A reservation under Company B must fail
     UUID productB = UUID.randomUUID();
     jdbcTemplate.update(
         "INSERT INTO products (id, company_id, name, quantity, price) VALUES (?, ?, ?, ?, ?)",
@@ -456,45 +548,48 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO stock_movements (id, company_id, product_id, sale_id, movement_type, quantity_change, previous_quantity, new_quantity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO stock_movements (id, company_id, product_id, reservation_id, movement_type, quantity_change, previous_quantity, new_quantity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyB,
                     productB,
-                    saleA,
+                    reservationA,
                     "SALE",
                     -2,
                     10,
                     8))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Duplicate installment_number on same sale must fail
+    // Duplicate installment_number on same reservation must fail
     UUID installmentA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO installments (id, company_id, sale_id, installment_number, amount, due_date) VALUES (?, ?, ?, ?, ?, CURRENT_DATE)",
+        "INSERT INTO reservation_installments (id, company_id, reservation_id, installment_number, amount, original_amount, due_date) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE)",
         installmentA,
         companyA,
-        saleA,
+        reservationA,
         1,
+        20.00,
         20.00);
 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO installments (id, company_id, sale_id, installment_number, amount, due_date) VALUES (?, ?, ?, ?, ?, CURRENT_DATE)",
+                    "INSERT INTO reservation_installments (id, company_id, reservation_id, installment_number, amount, original_amount, due_date) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE)",
                     UUID.randomUUID(),
                     companyA,
-                    saleA,
+                    reservationA,
                     1,
+                    20.00,
                     20.00))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Cross-tenant payment referencing Company A installment under Company B must fail composite FK
+    // Cross-tenant payment referencing Company A reservation/installment under Company B must fail composite FK
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO payments (id, company_id, installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservation_payments (id, company_id, reservation_id, reservation_installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyB,
+                    reservationA,
                     installmentA,
                     10.00,
                     "PIX",
@@ -505,9 +600,10 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO payments (id, company_id, installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservation_payments (id, company_id, reservation_id, reservation_installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyA,
+                    reservationA,
                     installmentA,
                     0.00,
                     "PIX",
@@ -517,9 +613,10 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO payments (id, company_id, installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservation_payments (id, company_id, reservation_id, reservation_installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyA,
+                    reservationA,
                     installmentA,
                     10.00,
                     "CRYPTO",
@@ -529,9 +626,10 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO payments (id, company_id, installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reservation_payments (id, company_id, reservation_id, reservation_installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyA,
+                    reservationA,
                     installmentA,
                     10.00,
                     "PIX",
@@ -540,7 +638,25 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
   }
 
   @Test
-  void shouldEnforceCompanySettingsRemindersAttachmentsAndDeliveriesConstraints() {
+  void shouldVerifyV20DroppedLegacyReminderAndWhatsAppTablesAndEnforceCompanySettingsAndPdfConstraints() {
+    // V20 dropped reminders, reminder_attachments, reminder_deliveries, whatsapp_integrations, webhook_events
+    Integer droppedTablesCount =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM information_schema.tables
+            WHERE table_schema = current_schema()
+              AND table_name IN (
+                'reminders',
+                'reminder_attachments',
+                'reminder_deliveries',
+                'whatsapp_integrations',
+                'webhook_events'
+              )
+            """,
+            Integer.class);
+    assertThat(droppedTablesCount).isZero();
+
     UUID companyA = UUID.randomUUID();
     UUID companyB = UUID.randomUUID();
     jdbcTemplate.update(
@@ -557,14 +673,6 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
         "Company B",
         "b@example.com",
         "ACTIVE");
-
-    UUID customerA = UUID.randomUUID();
-    jdbcTemplate.update(
-        "INSERT INTO customers (id, company_id, cpf, name) VALUES (?, ?, ?, ?)",
-        customerA,
-        companyA,
-        "52998224725",
-        "Customer A");
 
     // 1:1 company_settings
     jdbcTemplate.update(
@@ -579,99 +687,71 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
                     companyA))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Cross-tenant reminder referencing Company A customer under Company B must fail
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO reminders (id, company_id, customer_id, channel, trigger_type, status, message) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyB,
-                    customerA,
-                    "WHATSAPP",
-                    "MANUAL",
-                    "PENDING",
-                    "Cross-tenant"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    UUID reminderA = UUID.randomUUID();
+    // V24: 1:1 company_pdf_settings and page_size / page_orientation check constraints
     jdbcTemplate.update(
-        "INSERT INTO reminders (id, company_id, customer_id, channel, trigger_type, status, message, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        reminderA,
-        companyA,
-        customerA,
-        "WHATSAPP",
-        "AUTOMATIC",
-        "PENDING",
-        "Hello",
-        "AUTO:test:2026-12-15");
-
-    // Duplicate idempotency key for same company must fail
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO reminders (id, company_id, customer_id, channel, trigger_type, status, message, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyA,
-                    customerA,
-                    "WHATSAPP",
-                    "AUTOMATIC",
-                    "PENDING",
-                    "Dup",
-                    "AUTO:test:2026-12-15"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    // Cross-tenant attachment or zero file_size must fail
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO reminder_attachments (id, company_id, reminder_id, file_name, file_url, file_type, file_size) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyB,
-                    reminderA,
-                    "invoice.pdf",
-                    "https://cdn.example.com/invoice.pdf",
-                    "application/pdf",
-                    1024))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO reminder_attachments (id, company_id, reminder_id, file_name, file_url, file_type, file_size) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyA,
-                    reminderA,
-                    "empty.pdf",
-                    "https://cdn.example.com/empty.pdf",
-                    "application/pdf",
-                    0))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    // Duplicate delivery attempt_number for same reminder must fail
-    jdbcTemplate.update(
-        "INSERT INTO reminder_deliveries (id, company_id, reminder_id, attempt_number, provider_name, status) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO company_pdf_settings (id, company_id, page_size, page_orientation) VALUES (?, ?, ?, ?)",
         UUID.randomUUID(),
         companyA,
-        reminderA,
-        1,
-        "MOCK",
-        "FAILED");
+        "A4",
+        "PORTRAIT");
 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO reminder_deliveries (id, company_id, reminder_id, attempt_number, provider_name, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO company_pdf_settings (id, company_id, page_size, page_orientation) VALUES (?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyA,
-                    reminderA,
-                    1,
-                    "MOCK",
-                    "SENT"))
+                    "LETTER",
+                    "LANDSCAPE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO company_pdf_settings (id, company_id, page_size, page_orientation) VALUES (?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyB,
+                    "TABLOID",
+                    "PORTRAIT"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // V25: company_pdf_assets unique storage_key and positive file_size check constraint
+    jdbcTemplate.update(
+        "INSERT INTO company_pdf_assets (id, company_id, file_name, storage_key, content_type, file_size) VALUES (?, ?, ?, ?, ?, ?)",
+        UUID.randomUUID(),
+        companyA,
+        "header.png",
+        "pdf-assets/company-a/header.png",
+        "image/png",
+        2048L);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO company_pdf_assets (id, company_id, file_name, storage_key, content_type, file_size) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyB,
+                    "dup.png",
+                    "pdf-assets/company-a/header.png",
+                    "image/png",
+                    1024L))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO company_pdf_assets (id, company_id, file_name, storage_key, content_type, file_size) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    "empty.png",
+                    "pdf-assets/company-a/empty.png",
+                    "image/png",
+                    0L))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 
   @Test
-  void shouldEnforceWhatsAppIntegrationAndWebhookEventConstraints() {
+  void shouldEnforceReconciliationCreditsDebitsAndStatusHistoryConstraints() {
     UUID companyA = UUID.randomUUID();
     UUID companyB = UUID.randomUUID();
     jdbcTemplate.update(
@@ -689,60 +769,118 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
         "b@example.com",
         "ACTIVE");
 
+    UUID customerA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO whatsapp_integrations (id, company_id, waba_id, phone_number_id, encrypted_access_token, status) VALUES (?, ?, ?, ?, ?, ?)",
-        UUID.randomUUID(),
+        "INSERT INTO customers (id, company_id, cpf, customer_type, document_number, name) VALUES (?, ?, ?, ?, ?, ?)",
+        customerA,
         companyA,
-        "waba-1",
-        "phone-1",
-        "enc-tok",
-        "CONNECTED");
+        "52998224725",
+        "INDIVIDUAL",
+        "52998224725",
+        "Customer A");
 
-    // 1:1 company_id and unique phone_number_id
+    UUID sourceReservationId = UUID.randomUUID();
+    jdbcTemplate.update(
+        "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status, salle_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",
+        sourceReservationId,
+        companyA,
+        customerA,
+        1,
+        100.00,
+        0.00,
+        "SALLE");
+
+    // V21: Cross-tenant customer_credits referencing Company A customer under Company B must fail composite FK
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO whatsapp_integrations (id, company_id, waba_id, phone_number_id, encrypted_access_token, status) VALUES (?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyA,
-                    "waba-2",
-                    "phone-2",
-                    "enc-tok",
-                    "CONNECTED"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO whatsapp_integrations (id, company_id, waba_id, phone_number_id, encrypted_access_token, status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO customer_credits (id, company_id, customer_id, source_type, source_id, original_amount, available_amount, consumed_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyB,
-                    "waba-2",
-                    "phone-1",
-                    "enc-tok",
-                    "CONNECTED"))
+                    customerA,
+                    "RESERVATION",
+                    sourceReservationId,
+                    50.00,
+                    50.00,
+                    0.00,
+                    "AVAILABLE"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Unique event_key on webhook_events
+    UUID creditA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO webhook_events (id, company_id, event_key, event_type, payload, processing_status) VALUES (?, ?, ?, ?, ?, ?)",
-        UUID.randomUUID(),
+        "INSERT INTO customer_credits (id, company_id, customer_id, source_type, source_id, original_amount, available_amount, consumed_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        creditA,
         companyA,
-        "WA:wamid.1:delivered:100",
-        "MESSAGE_STATUS_DELIVERED",
-        "{}",
-        "PROCESSED");
+        customerA,
+        "RESERVATION",
+        sourceReservationId,
+        50.00,
+        50.00,
+        0.00,
+        "AVAILABLE");
+
+    // Duplicate (company_id, source_type, source_id) on customer_credits must fail unique constraint
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO customer_credits (id, company_id, customer_id, source_type, source_id, original_amount, available_amount, consumed_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    customerA,
+                    "RESERVATION",
+                    sourceReservationId,
+                    25.00,
+                    25.00,
+                    0.00,
+                    "AVAILABLE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // Cross-tenant credit application or non-positive application amount must fail
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO customer_credit_applications (id, company_id, credit_id, target_type, target_id, amount) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyB,
+                    creditA,
+                    "RESERVATION",
+                    UUID.randomUUID(),
+                    10.00))
+        .isInstanceOf(DataIntegrityViolationException.class);
 
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO webhook_events (id, company_id, event_key, event_type, payload, processing_status) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO customer_credit_applications (id, company_id, credit_id, target_type, target_id, amount) VALUES (?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     companyA,
-                    "WA:wamid.1:delivered:100",
-                    "MESSAGE_STATUS_DELIVERED",
-                    "{}",
-                    "PROCESSED"))
+                    creditA,
+                    "RESERVATION",
+                    UUID.randomUUID(),
+                    0.00))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // V23 & V29: reservation_status_history composite tenant FK and status check constraints (COMPLETED disallowed)
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO reservation_status_history (id, company_id, reservation_id, from_status, to_status) VALUES (?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyB,
+                    sourceReservationId,
+                    "PENDING",
+                    "SALLE"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO reservation_status_history (id, company_id, reservation_id, from_status, to_status) VALUES (?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    companyA,
+                    sourceReservationId,
+                    "SALLE",
+                    "COMPLETED"))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 }
