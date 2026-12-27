@@ -1,0 +1,25 @@
+---
+name: Setup Java
+description: Set up Java and Maven dependency caching
+
+inputs:
+  java-version:
+    description: Java version
+    required: false
+    default: "25"
+
+  cache-dependency-path:
+    description: Maven dependency file
+    required: true
+
+runs:
+  using: composite
+
+  steps:
+    - name: Set up Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+        cache: maven
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}

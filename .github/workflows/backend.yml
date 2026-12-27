@@ -1,0 +1,38 @@
+---
+name: Backend CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (Java 25, Maven)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: ./.github/actions/setup-java
+        with:
+          java-version: '25'
+          cache-dependency-path: backend/pom.xml
+
+      - name: Normalize Maven wrapper
+        run: |
+          chmod +x ./mvnw
+          sed -i 's/\r$//' ./mvnw
+
+      - name: Build and test
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: ${{ env.ACT == 'true' && 'true' || 'false' }}
+          TESTCONTAINERS_HOST_OVERRIDE: ${{ env.ACT == 'true' && 'host.docker.internal' || '' }}
+        run: ./mvnw -B -ntp verify

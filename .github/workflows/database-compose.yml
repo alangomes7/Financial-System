@@ -1,0 +1,42 @@
+---
+name: Database - PostgreSQL Compose
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    name: Docker Compose (PostgreSQL health)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create environment file
+        run: cp .env.example .env
+
+      - name: Start PostgreSQL
+        run: docker compose up -d --wait --wait-timeout 90 postgres
+
+      - name: Verify PostgreSQL connection
+        run: |
+          docker compose exec -T postgres \
+            pg_isready -U finance_user -d finance_db
+
+      - name: Verify PostgreSQL timezone
+        run: |
+          docker compose exec -T postgres \
+            psql -U finance_user -d finance_db \
+            -c "SHOW timezone;"
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs postgres
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v

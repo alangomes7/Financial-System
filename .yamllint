@@ -1,0 +1,42 @@
+
+---
+extends: default
+
+rules:
+  line-length:
+    max: 100
+    level: error
+    allow-non-breakable-words: true
+    allow-non-breakable-inline-mappings: true
+
+  document-start:
+    present: true
+
+  truthy:
+    allowed-values:
+      - "true"
+      - "false"
+      - "on"
+      - "off"
+
+  new-lines:
+    type: unix
+
+  empty-lines:
+    max-start: 0
+    max-end: 1
+    max: 2
+
+  comments:
+    min-spaces-from-content: 1
+
+  indentation:
+    spaces: 2
+    indent-sequences: true
+
+  trailing-spaces: enable
+  key-duplicates: enable
+  brackets: enable
+  braces: enable
+  colons: enable
+  commas: enable

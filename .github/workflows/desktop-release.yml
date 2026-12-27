@@ -1,3 +1,4 @@
+---
 name: Desktop Release
 
 on:
@@ -121,12 +122,28 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist-artifacts
+
           BUNDLE_DIR="desktop/src-tauri/target/${{ matrix.rust_target }}/release/bundle"
-          find "$BUNDLE_DIR" -type f \( -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' \) -exec cp {} dist-artifacts/ \;
+
+          find "$BUNDLE_DIR" -type f \
+            \( -name '*.exe' -o -name '*.deb' \
+            -o -name '*.AppImage' -o -name '*.dmg' \) \
+            -exec cp {} dist-artifacts/ \;
+
           if [[ -d "$BUNDLE_DIR/macos" ]]; then
-            (cd "$BUNDLE_DIR/macos" && tar -czf "$GITHUB_WORKSPACE/dist-artifacts/Financial-System-${{ matrix.target_name }}.app.tar.gz" *.app) || true
+            ARCHIVE_NAME="Financial-System-${{ matrix.target_name }}.app.tar.gz"
+            ARCHIVE_PATH="$GITHUB_WORKSPACE/dist-artifacts/$ARCHIVE_NAME"
+
+            (
+              cd "$BUNDLE_DIR/macos" &&
+              tar -czf "$ARCHIVE_PATH" *.app
+            ) || true
           fi
-          (cd dist-artifacts && shasum -a 256 * > SHA256SUMS-${{ matrix.target_name }}.txt)
+
+          (
+            cd dist-artifacts &&
+            shasum -a 256 * > "SHA256SUMS-${{ matrix.target_name }}.txt"
+          )
 
       - uses: actions/upload-artifact@v4
         with:

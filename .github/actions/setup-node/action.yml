@@ -1,0 +1,23 @@
+---
+name: Setup Node.js
+description: Set up Node.js and npm dependency caching
+
+inputs:
+  node-version-file:
+    description: Path to the Node.js version file
+    required: true
+
+  cache-dependency-path:
+    description: Path to package-lock.json
+    required: true
+
+runs:
+  using: composite
+
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version-file: ${{ inputs.node-version-file }}
+        cache: npm
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}

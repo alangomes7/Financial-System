@@ -1,0 +1,60 @@
+---
+name: Desktop - Tauri Shell
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-shell:
+    name: Desktop Shell (Next.js static export + Tauri 2)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: ./.github/actions/setup-node
+        with:
+          node-version-file: frontend/.nvmrc
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            patchelf \
+            libssl-dev
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build static desktop bundle
+        working-directory: frontend
+        run: npm run build:desktop
+        env:
+          NEXT_DESKTOP_EXPORT: 'true'
+          NEXT_PUBLIC_API_URL: http://localhost:8080/api/v1
+
+      - name: Install desktop shell dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Run Rust tests
+        working-directory: desktop
+        run: cargo test --manifest-path src-tauri/Cargo.toml
