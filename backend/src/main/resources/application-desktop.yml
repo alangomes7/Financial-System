@@ -38,7 +38,7 @@ app:
     api-token: ${APP_DESKTOP_API_TOKEN:}
     allow-shutdown-endpoint: true
     exit-jvm-on-shutdown: true
-    app-version: ${APP_DESKTOP_VERSION:0.1.0}
+    app-version: ${APP_DESKTOP_VERSION:0.1.1}
     backups-dir: ${APP_DESKTOP_BACKUPS_DIR:${user.home}/.financial-system/backups}
   cors:
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:3000,http://127.0.0.1:3000}

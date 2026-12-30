@@ -234,6 +234,186 @@ class ReservationPdfServiceTest {
     assertThat(normalizedText).contains("R$ 500,00");
     assertThat(normalizedText).contains("R$ 1.200,00");
     assertThat(normalizedText).contains("34,00%");
+    assertThat(normalizedText)
+        .contains("Valor Unitário")
+        .contains("Valor Total")
+        .contains("Total R$ 5.000,00")
+        .doesNotContain("Valor de Referência")
+        .doesNotContain("5.500,00");
+  }
+
+  @Test
+  void shouldDisplayUnitFinalPriceAndTotalSumForSingleItemWithMultipleQuantity()
+      throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("Aviario Final");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.empty());
+
+    UUID reservationId = UUID.randomUUID();
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId,
+                5,
+                "Carlos Mendes",
+                null,
+                new BigDecimal("850.00"),
+                BigDecimal.ZERO,
+                new BigDecimal("850.00"),
+                BigDecimal.ZERO,
+                0,
+                ReservationStatus.SALLE,
+                ReservationFinancialStatus.UNPAID,
+                null,
+                null,
+                List.of(
+                    new ReservationItemResponse(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "Calopsita Cara Branca",
+                        2,
+                        new BigDecimal("500.00"),
+                        new BigDecimal("425.00"))),
+                List.of()));
+
+    String normalizedText = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
+    assertThat(normalizedText)
+        .contains("Valor Unitário")
+        .contains("Valor Total")
+        .contains("R$ 425,00")
+        .contains("R$ 850,00")
+        .contains("Total R$ 850,00")
+        .doesNotContain("Valor de Referência")
+        .doesNotContain("500,00")
+        .doesNotContain("1.000,00");
+  }
+
+  @Test
+  void shouldDisplayExplicitUnitFinalPricesAndTotalSumAcrossMultipleItemsWithoutLeakingReferenceValues()
+      throws Exception {
+    Company company = new Company();
+    company.setId(companyId);
+    company.setName("Aviario Multi");
+    when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+    when(customerRepository.findByIdAndCompanyId(customerId, companyId))
+        .thenReturn(Optional.empty());
+
+    UUID reservationId = UUID.randomUUID();
+    when(reservationService.getReservation(reservationId))
+        .thenReturn(
+            buildReservation(
+                reservationId,
+                12,
+                "Fernanda Alves",
+                null,
+                new BigDecimal("6100.00"),
+                BigDecimal.ZERO,
+                new BigDecimal("6100.00"),
+                BigDecimal.ZERO,
+                0,
+                ReservationStatus.SALLE,
+                ReservationFinancialStatus.UNPAID,
+                null,
+                null,
+                List.of(
+                    new ReservationItemResponse(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "Arara Azul",
+                        1,
+                        new BigDecimal("6000.00"),
+                        new BigDecimal("5200.00")),
+                    new ReservationItemResponse(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "Calopsita",
+                        2,
+                        new BigDecimal("500.00"),
+                        new BigDecimal("450.00"))),
+                List.of()));
+
+    String normalizedText = extractPdfText(pdfService.generateReservationPdf(reservationId).content());
+    assertThat(normalizedText)
+        .contains("Valor Unitário")
+        .contains("Valor Total")
+        .contains("R$ 5.200,00")
+        .contains("R$ 450,00")
+        .contains("R$ 900,00")
+        .contains("Total R$ 6.100,00")
+        .doesNotContain("Valor de Referência")
+        .doesNotContain("6.000,00")
+        .doesNotContain("500,00")
+        .doesNotContain("7.000,00");
+  }
+
+  @Test
+  void shouldResolveItemFinalPricesWithExactCentRoundingAndFallbacks() {
+    List<BigDecimal> threeWay =
+        ReservationPdfService.resolveItemFinalPrices(
+            List.of(
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "A", 1, new BigDecimal("100.00")),
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "B", 1, new BigDecimal("100.00")),
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "C", 1, new BigDecimal("100.00"))),
+            new BigDecimal("100.00"));
+    assertThat(threeWay)
+        .containsExactly(
+            new BigDecimal("33.34"), new BigDecimal("33.33"), new BigDecimal("33.33"));
+    assertThat(threeWay.stream().reduce(BigDecimal.ZERO, BigDecimal::add))
+        .isEqualByComparingTo("100.00");
+
+    List<BigDecimal> unequal =
+        ReservationPdfService.resolveItemFinalPrices(
+            List.of(
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "A", 1, new BigDecimal("200.00")),
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "B", 1, new BigDecimal("100.00"))),
+            new BigDecimal("100.00"));
+    assertThat(unequal).containsExactly(new BigDecimal("66.67"), new BigDecimal("33.33"));
+    assertThat(unequal.stream().reduce(BigDecimal.ZERO, BigDecimal::add))
+        .isEqualByComparingTo("100.00");
+
+    List<BigDecimal> surcharge =
+        ReservationPdfService.resolveItemFinalPrices(
+            List.of(
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "A", 1, new BigDecimal("1000.00")),
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "B", 1, new BigDecimal("1000.00"))),
+            new BigDecimal("2500.00"));
+    assertThat(surcharge).containsExactly(new BigDecimal("1250.00"), new BigDecimal("1250.00"));
+
+    List<BigDecimal> zeroRefFallback =
+        ReservationPdfService.resolveItemFinalPrices(
+            List.of(
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "A", 2, BigDecimal.ZERO),
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "B", 1, BigDecimal.ZERO)),
+            new BigDecimal("300.00"));
+    assertThat(zeroRefFallback)
+        .containsExactly(new BigDecimal("200.00"), new BigDecimal("100.00"));
+
+    List<BigDecimal> zeroTotal =
+        ReservationPdfService.resolveItemFinalPrices(
+            List.of(
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "A", 1, new BigDecimal("100.00")),
+                new ReservationItemResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "B", 1, new BigDecimal("200.00"))),
+            BigDecimal.ZERO);
+    assertThat(zeroTotal).containsExactly(new BigDecimal("0.00"), new BigDecimal("0.00"));
+
+    assertThat(ReservationPdfService.resolveItemFinalPrices(List.of(), new BigDecimal("100.00")))
+        .isEmpty();
+    assertThat(ReservationPdfService.resolveItemFinalPrices(null, new BigDecimal("100.00")))
+        .isEmpty();
   }
 
   @Test

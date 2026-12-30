@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 
 public record UpdateReservationRequest(
     LocalDate expectedDeliveryDate,
@@ -22,10 +23,34 @@ public record UpdateReservationRequest(
     Instant downPaymentDate,
     @Size(max = 150) String downPaymentTransactionReference,
     @Size(max = 1000) String downPaymentNotes,
-    @Valid UpdateReservationInstallmentScheduleRequest installmentSchedule) {
+    @Valid UpdateReservationInstallmentScheduleRequest installmentSchedule,
+    @Valid List<UpdateReservationItemPriceRequest> items) {
+
+  public UpdateReservationRequest(
+      LocalDate expectedDeliveryDate,
+      BigDecimal totalAmount,
+      String notes,
+      BigDecimal downPaymentAmount,
+      PaymentMethod downPaymentMethod,
+      Instant downPaymentDate,
+      String downPaymentTransactionReference,
+      String downPaymentNotes,
+      UpdateReservationInstallmentScheduleRequest installmentSchedule) {
+    this(
+        expectedDeliveryDate,
+        totalAmount,
+        notes,
+        downPaymentAmount,
+        downPaymentMethod,
+        downPaymentDate,
+        downPaymentTransactionReference,
+        downPaymentNotes,
+        installmentSchedule,
+        null);
+  }
 
   public UpdateReservationRequest(
       LocalDate expectedDeliveryDate, BigDecimal totalAmount, String notes) {
-    this(expectedDeliveryDate, totalAmount, notes, null, null, null, null, null, null);
+    this(expectedDeliveryDate, totalAmount, notes, null, null, null, null, null, null, null);
   }
 }

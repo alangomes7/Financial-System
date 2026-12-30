@@ -42,12 +42,15 @@ public class ReservationMapper {
   }
 
   public ReservationItemResponse toItemResponse(ReservationItem item) {
+    BigDecimal effectiveFinalUnitPrice =
+        item.getFinalUnitPrice() != null ? item.getFinalUnitPrice() : item.getUnitPrice();
     return new ReservationItemResponse(
         item.getId(),
         item.getProductId(),
         item.getProductName(),
         item.getQuantity(),
-        item.getUnitPrice());
+        item.getUnitPrice(),
+        effectiveFinalUnitPrice);
   }
 
   public ReservationStatusHistoryResponse toStatusHistoryResponse(

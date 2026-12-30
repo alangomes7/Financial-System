@@ -94,6 +94,7 @@ interface DraftItemRow {
   key: string;
   productId: string;
   quantity: number;
+  finalUnitPriceCents: number | null;
 }
 
 function todayDateInput(): string {
@@ -151,7 +152,6 @@ function ReservationsContent() {
   const [selectedCustomerOverride, setSelectedCustomerOverride] = useState<string | null>(null);
   const [reservationDate, setReservationDate] = useState(todayDateInput);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState("");
-  const [agreedTotalCents, setAgreedTotalCents] = useState<number | null>(null);
   const [downPaymentCents, setDownPaymentCents] = useState<number | null>(null);
   const [downPaymentDate, setDownPaymentDate] = useState(todayDateInput);
   const [downPaymentMethod, setDownPaymentMethod] = useState<PaymentMethod>("PIX");
@@ -167,7 +167,7 @@ function ReservationsContent() {
     resizeFlexibleInstallmentDrafts([], 2, "", 15)
   );
   const [items, setItems] = useState<DraftItemRow[]>([
-    { key: "row-1", productId: "", quantity: 1 },
+    { key: "row-1", productId: "", quantity: 1, finalUnitPriceCents: null },
   ]);
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
   const [quickProductTargetKey, setQuickProductTargetKey] = useState<string | null>(null);
@@ -256,7 +256,6 @@ function ReservationsContent() {
     setSelectedCustomerOverride(null);
     setReservationDate(todayDateInput());
     setExpectedDeliveryDate("");
-    setAgreedTotalCents(null);
     setDownPaymentCents(null);
     setDownPaymentDate(todayDateInput());
     setDownPaymentMethod("PIX");
@@ -268,7 +267,7 @@ function ReservationsContent() {
     setFirstDueDate("");
     setPaymentDay("15");
     setInstallmentDrafts(resizeFlexibleInstallmentDrafts([], 2, "", 15));
-    setItems([{ key: "row-1", productId: "", quantity: 1 }]);
+    setItems([{ key: "row-1", productId: "", quantity: 1, finalUnitPriceCents: null }]);
   };
 
   const openCreateModal = (
@@ -307,11 +306,16 @@ function ReservationsContent() {
     }, 0);
   }, [items, productMap]);
 
+  const agreedTotalCents = useMemo(() => {
+    return items.reduce((acc, row) => {
+      if (!row.productId || !row.quantity || row.quantity < 1) return acc;
+      if (row.finalUnitPriceCents === null || row.finalUnitPriceCents < 0) return acc;
+      return acc + row.finalUnitPriceCents * row.quantity;
+    }, 0);
+  }, [items]);
+
   const downPaymentSummary = useMemo(() => {
-    const totalNum =
-      agreedTotalCents !== null && agreedTotalCents > 0
-        ? centsToApiNumber(agreedTotalCents)
-        : 0;
+    const totalNum = agreedTotalCents > 0 ? centsToApiNumber(agreedTotalCents) : 0;
     const dpNum =
       downPaymentCents !== null ? centsToApiNumber(downPaymentCents) : 0;
     return calculateDownPaymentSummary({
@@ -380,7 +384,12 @@ function ReservationsContent() {
   const handleAddItem = () => {
     setItems((prev) => [
       ...prev,
-      { key: `row-${Date.now()}-${prev.length}`, productId: "", quantity: 1 },
+      {
+        key: `row-${Date.now()}-${prev.length}`,
+        productId: "",
+        quantity: 1,
+        finalUnitPriceCents: null,
+      },
     ]);
   };
 
@@ -409,29 +418,33 @@ function ReservationsContent() {
     const targetKey = quickProductTargetKey;
     setProducts((prev) => (prev.some((p) => p.id === created.id) ? prev : [...prev, created]));
 
-    const targetRow =
-      targetKey && targetKey !== "__new__"
-        ? items.find((r) => r.key === targetKey)
-        : items.find((r) => !r.productId);
-    const targetQty = targetRow?.quantity || 1;
-
+    const createdPriceCents = decimalToCents(created.price);
     setItems((prev) => {
       if (targetKey && targetKey !== "__new__" && prev.some((r) => r.key === targetKey)) {
-        return prev.map((r) => (r.key === targetKey ? { ...r, productId: created.id } : r));
+        return prev.map((r) =>
+          r.key === targetKey
+            ? { ...r, productId: created.id, finalUnitPriceCents: createdPriceCents }
+            : r
+        );
       }
       const emptyRow = prev.find((r) => !r.productId);
       if (emptyRow) {
-        return prev.map((r) => (r.key === emptyRow.key ? { ...r, productId: created.id } : r));
+        return prev.map((r) =>
+          r.key === emptyRow.key
+            ? { ...r, productId: created.id, finalUnitPriceCents: createdPriceCents }
+            : r
+        );
       }
       return [
         ...prev,
-        { key: `row-${Date.now()}-${prev.length}`, productId: created.id, quantity: 1 },
+        {
+          key: `row-${Date.now()}-${prev.length}`,
+          productId: created.id,
+          quantity: 1,
+          finalUnitPriceCents: createdPriceCents,
+        },
       ];
     });
-
-    if ((agreedTotalCents === null || agreedTotalCents <= 0) && Number(created.price) > 0) {
-      setAgreedTotalCents(decimalToCents(created.price) * targetQty);
-    }
 
     try {
       const refreshed = await productsApi.list();
@@ -459,8 +472,12 @@ function ReservationsContent() {
         toast.error(t.reservations.validationQuantityPositive);
         return;
       }
+      if (row.finalUnitPriceCents === null || row.finalUnitPriceCents < 0) {
+        toast.error(t.reservations.validationItemFinalPriceRequired);
+        return;
+      }
     }
-    if (agreedTotalCents === null || agreedTotalCents <= 0) {
+    if (agreedTotalCents <= 0) {
       toast.error(t.reservations.validationTotalPositive);
       return;
     }
@@ -524,6 +541,7 @@ function ReservationsContent() {
         items: validItems.map((row) => ({
           productId: row.productId,
           quantity: row.quantity,
+          finalUnitPrice: Number(centsToApiNumber(row.finalUnitPriceCents ?? 0).toFixed(2)),
         })),
         reservationDate: reservationDate
           ? new Date(`${reservationDate}T12:00:00`).toISOString()
@@ -546,7 +564,6 @@ function ReservationsContent() {
         createMode === "salle" ? t.reservations.salleCreatedToast : t.reservations.createdToast
       );
       closeCreateModal();
-      await loadData();
       router.push(`/reservations/detail?id=${created.id}`);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
@@ -1005,44 +1022,57 @@ function ReservationsContent() {
 
             {items.map((row) => {
               const prod = productMap.get(row.productId);
+              const rowFinalTotalCents =
+                row.finalUnitPriceCents !== null && row.finalUnitPriceCents >= 0
+                  ? row.finalUnitPriceCents * row.quantity
+                  : null;
               return (
                 <div
                   key={row.key}
-                  className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-12 sm:items-center"
+                  className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-12 sm:items-start"
                 >
-                  <div className="flex items-center gap-1.5 sm:col-span-7">
-                    <select
-                      value={row.productId}
-                      onChange={(e) => {
-                        const nextId = e.target.value;
-                        handleItemChange(row.key, { productId: nextId });
-                        if ((agreedTotalCents === null || agreedTotalCents <= 0) && nextId) {
+                  <div className="space-y-1 sm:col-span-5">
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={row.productId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
                           const p = productMap.get(nextId);
-                          if (p) {
-                            setAgreedTotalCents(decimalToCents(p.price) * row.quantity);
-                          }
-                        }
-                      }}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
-                    >
-                      <option value="">{t.reservations.selectProduct}</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id} disabled={p.quantity <= 0}>
-                          {p.name} ({formatCurrency(p.price)} · {p.quantity} un.)
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setQuickProductTargetKey(row.key)}
-                      title={t.quickAdd.addProductTooltip}
-                      aria-label={t.quickAdd.addProduct}
-                      className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 transition hover:bg-indigo-100"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
+                          handleItemChange(row.key, {
+                            productId: nextId,
+                            finalUnitPriceCents: p ? decimalToCents(p.price) : null,
+                          });
+                        }}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                      >
+                        <option value="">{t.reservations.selectProduct}</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id} disabled={p.quantity <= 0}>
+                            {p.name} ({formatCurrency(p.price)} · {p.quantity} un.)
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setQuickProductTargetKey(row.key)}
+                        title={t.quickAdd.addProductTooltip}
+                        aria-label={t.quickAdd.addProduct}
+                        className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 transition hover:bg-indigo-100"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {prod && (
+                      <p className="text-[11px] text-slate-500">
+                        {t.reservations.referenceUnitPrice}:{" "}
+                        <span className="tabular-nums font-medium">{formatCurrency(prod.price)}</span>
+                      </p>
+                    )}
                   </div>
                   <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:hidden">
+                      {t.reservations.quantity}
+                    </label>
                     <input
                       type="number"
                       min={1}
@@ -1053,12 +1083,29 @@ function ReservationsContent() {
                           quantity: Math.max(1, Number.parseInt(e.target.value || "1", 10)),
                         })
                       }
+                      aria-label={t.reservations.quantity}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2 sm:col-span-3 sm:justify-end">
-                    <span className="tabular-nums text-xs font-medium text-slate-600">
-                      {prod ? formatCurrency(Number(prod.price) * row.quantity) : "—"}
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:hidden">
+                      {t.reservations.finalUnitPrice}
+                    </label>
+                    <CurrencyInput
+                      valueCents={row.finalUnitPriceCents}
+                      onChangeCents={(cents) =>
+                        handleItemChange(row.key, { finalUnitPriceCents: cents })
+                      }
+                      placeholder={t.reservations.finalUnitPrice}
+                      required={Boolean(row.productId)}
+                      disabled={!row.productId}
+                      aria-label={t.reservations.finalUnitPrice}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5 pt-2 sm:col-span-2 sm:justify-end">
+                    <span className="tabular-nums text-xs font-bold text-slate-900">
+                      {rowFinalTotalCents !== null ? formatBrlFromCents(rowFinalTotalCents) : "—"}
                     </span>
                     {items.length > 1 && (
                       <button
@@ -1107,32 +1154,20 @@ function ReservationsContent() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                {t.reservations.agreedTotal} *
+                {t.reservations.agreedTotal}
               </label>
-              <CurrencyInput
-                valueCents={agreedTotalCents}
-                onChangeCents={setAgreedTotalCents}
-                placeholder={
-                  catalogSum > 0
-                    ? formatBrlFromCents(decimalToCents(catalogSum))
-                    : "R$ 0,00"
-                }
-                required
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
-              />
+              <div className="flex h-[42px] w-full items-center rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-sm font-bold text-slate-900 tabular-nums">
+                {formatBrlFromCents(agreedTotalCents)}
+              </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
-            <span>{t.reservations.agreedTotalHint}</span>
+            <span>{t.reservations.referencePriceHint}</span>
             {catalogSum > 0 && (
-              <button
-                type="button"
-                onClick={() => setAgreedTotalCents(decimalToCents(catalogSum))}
-                className="font-semibold text-indigo-600 hover:underline"
-              >
+              <span className="font-medium text-slate-500 tabular-nums">
                 {t.reservations.catalogTotal}: {formatCurrency(catalogSum)}
-              </button>
+              </span>
             )}
           </div>
 

@@ -19,6 +19,13 @@ No host Node.js, Java, PostgreSQL, or Docker installation is required on user ma
 .\scripts\package-desktop.ps1
 ```
 Output: `desktop/src-tauri/target/release/bundle/nsis/Financial System_<version>_x64-setup.exe`.
+The installer does not check whether Financial System is running and does not
+block installation based on its process. Updates and reinstallations replace
+application files only. The database, settings, configuration, backups, and
+user-generated files remain at `%LOCALAPPDATA%\br.com.financial.desktop` and are
+never removed by the installer or uninstaller. Reinstalling for the same Windows
+user reuses the existing database, and any pending backward-compatible Flyway
+migrations run at startup.
 
 ### Linux (`x86_64`)
 ```bash
@@ -85,7 +92,7 @@ Use the repository version script to keep `desktop/package.json`, `desktop/src-t
 - **Manual Backup**: Open **Settings -> Backup & Restore** and click **Back up to folder...** to export a timestamped `.zip` containing `financial.db` and `manifest.json` (with SHA-256 checksum, app version, schema version, and record counts).
 - **Guided Restore**: Click **Restore from File...** (or **Restore** on a local backup). The app verifies the SHA-256 checksum, runs `PRAGMA integrity_check`, creates `safety-pre-restore-<timestamp>.zip`, swaps `financial.db` atomically, cleans stale `-wal`/`-shm` files, and restarts the local backend.
 - **Emergency Recovery (if app cannot start)**:
-  1. Ensure no `financial-system-desktop` or `java` process is running.
+  1. Exit Financial System from its system tray menu.
   2. Copy the current `database/financial.db` aside.
   3. Extract `financial.db` from a known-good `.zip` in `backups/` (such as `safety-pre-migration-*.zip` or `safety-pre-restore-*.zip`) into `database/financial.db`, removing any stale `financial.db-wal` / `financial.db-shm` files.
   4. Relaunch Financial System.
@@ -94,7 +101,7 @@ Use the repository version script to keep `desktop/package.json`, `desktop/src-t
 
 ## 7. Troubleshooting Guide
 
-- **"Financial System is already open"**: Another instance holds `desktop.lock`. Switch to the open window, or if a previous crash left a stale lock after rebooting, close all `financial-system-desktop` / `java` processes and retry.
+- **"Financial System is already open"**: Another instance holds `desktop.lock`. Switch to the open window, or if a previous crash left a stale lock after rebooting, restart Windows and retry.
 - **Linux launch fails with `libwebkit2gtk` error**: Install `libwebkit2gtk-4.1-0` and `libgtk-3-0` using your distribution package manager.
 - **macOS Gatekeeper warning on unsigned pilot builds**: Right-click `Financial System.app` -> **Open** (or use signed/notarized release artifacts).
 - **Startup diagnostics**: Expand **View Diagnostic Details** on the startup error screen or inspect `logs/backend.log` inside the application data directory (sensitive tokens and passwords are automatically redacted).

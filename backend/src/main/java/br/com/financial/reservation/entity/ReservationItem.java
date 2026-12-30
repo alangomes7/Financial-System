@@ -40,10 +40,16 @@ public class ReservationItem {
   @Column(name = "unit_price", nullable = false, updatable = false, precision = 12, scale = 2)
   private BigDecimal unitPrice;
 
+  @Column(name = "final_unit_price", nullable = false, precision = 12, scale = 2)
+  private BigDecimal finalUnitPrice;
+
   @PrePersist
   void prePersist() {
     if (this.id == null) {
       this.id = UUID.randomUUID();
+    }
+    if (this.finalUnitPrice == null && this.unitPrice != null) {
+      this.finalUnitPrice = this.unitPrice;
     }
   }
 }

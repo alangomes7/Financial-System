@@ -24,8 +24,7 @@ public record CreateReservationRequest(
         List<CreateReservationItemRequest> items,
     Instant reservationDate,
     LocalDate expectedDeliveryDate,
-    @NotNull(message = "Agreed total amount is required")
-        @DecimalMin(value = "0.00", message = "Total amount cannot be negative")
+    @DecimalMin(value = "0.00", message = "Total amount cannot be negative")
         @Digits(integer = 10, fraction = 2)
         BigDecimal totalAmount,
     @DecimalMin(value = "0.00", message = "Discount amount cannot be negative")

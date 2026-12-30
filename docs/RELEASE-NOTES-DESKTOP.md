@@ -1,4 +1,14 @@
-# Financial System Desktop v0.1.0 --- Release Notes
+# Financial System Desktop --- Release Notes
+
+## v0.1.1
+
+- Persist final unit prices per reservation item and use the persisted values in reservation details and PDFs.
+- Automatically migrate existing SQLite databases with Flyway SQLite V22; PostgreSQL deployments use Flyway PostgreSQL V35.
+- Avoid delaying navigation after creating a sale or reservation while unrelated lists are reloaded.
+- Detect the bundled Java database process during Windows installation and explain how to fully exit before updating.
+- Let users uninstall while keeping local business data for reuse after reinstall.
+
+## v0.1.0 --- Initial Release
 
 ## Highlights
 - **Offline-first desktop edition**: Runs the full Next.js + Spring Boot financial management suite locally using an embedded SQLite database and bundled Java 25 runtime (no Node.js, Java, PostgreSQL, or Docker required).

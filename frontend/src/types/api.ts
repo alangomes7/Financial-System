@@ -605,6 +605,7 @@ export interface ReservationItemResponse {
   productName: string;
   quantity: number;
   unitPrice: number;
+  finalUnitPrice?: number;
 }
 
 export type InstallmentConfigurationMode = "EQUAL" | "CUSTOM";
@@ -721,6 +722,7 @@ export interface ReservationSummaryResponse {
 export interface CreateReservationItemRequest {
   productId: string;
   quantity: number;
+  finalUnitPrice?: number;
 }
 
 export interface ReservationInstallmentInputRequest {
@@ -773,6 +775,11 @@ export interface UpdateReservationInstallmentScheduleRequest {
   downPaymentNotes?: string | null;
 }
 
+export interface UpdateReservationItemPriceRequest {
+  id: string;
+  finalUnitPrice: number;
+}
+
 export interface UpdateReservationRequest {
   expectedDeliveryDate?: string | null;
   totalAmount?: number | null;
@@ -783,6 +790,7 @@ export interface UpdateReservationRequest {
   downPaymentTransactionReference?: string | null;
   downPaymentNotes?: string | null;
   installmentSchedule?: UpdateReservationInstallmentScheduleRequest | null;
+  items?: UpdateReservationItemPriceRequest[] | null;
 }
 
 export interface CreateReservationPaymentRequest {

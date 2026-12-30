@@ -38,11 +38,15 @@ import com.lowagie.text.pdf.PdfWriter;
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -118,7 +122,8 @@ public class ReservationPdfService {
               addCustomerSection(document, theme, customer, reservation, tokenCtx);
               addReservationOverview(
                   document, theme, reservation, zoneId, isSalle, isDirectSalle, tokenCtx);
-              addItemsTable(document, theme, reservation.items(), isSalle, tokenCtx);
+              addItemsTable(
+                  document, theme, reservation.items(), reservation.totalAmount(), isSalle, tokenCtx);
               if (reservation.installments() != null && !reservation.installments().isEmpty()) {
                 addInstallmentsTable(document, theme, reservation, isSalle, tokenCtx);
               }
@@ -308,43 +313,193 @@ public class ReservationPdfService {
     }
   }
 
+  public record ItemFinalPricing(BigDecimal unitFinalPrice, BigDecimal lineTotalPrice) {}
+
   private void addItemsTable(
       Document document,
       PdfBrandingTheme theme,
       List<ReservationItemResponse> items,
+      BigDecimal totalAmount,
       boolean isSalle,
       Map<String, String> tokenCtx)
       throws DocumentException {
     addSectionTitle(
         document, theme, isSalle ? "Aves / Produtos" : "Aves / Produtos Reservados");
 
-    PdfPTable table = new PdfPTable(new float[] {60f, 15f, 25f});
+    PdfPTable table = new PdfPTable(new float[] {46f, 12f, 21f, 21f});
     table.setWidthPercentage(100);
     table.setHeaderRows(1);
     table.setSpacingAfter(12f);
 
     table.addCell(createHeaderCell(theme, "Ave / Produto", Element.ALIGN_LEFT));
     table.addCell(createHeaderCell(theme, "Qtd.", Element.ALIGN_RIGHT));
-    table.addCell(createHeaderCell(theme, "Valor de Referência", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Valor Unitário", Element.ALIGN_RIGHT));
+    table.addCell(createHeaderCell(theme, "Valor Total", Element.ALIGN_RIGHT));
 
-    if (items.isEmpty()) {
+    if (items == null || items.isEmpty()) {
       PdfPCell empty = createDataCell("Nenhum item registrado.", Element.ALIGN_LEFT, false);
-      empty.setColspan(3);
+      empty.setColspan(4);
       table.addCell(empty);
     } else {
+      List<ItemFinalPricing> pricings = resolveItemFinalPricings(items, totalAmount);
+      BigDecimal totalSum = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
       for (int i = 0; i < items.size(); i++) {
         ReservationItemResponse item = items.get(i);
+        ItemFinalPricing pricing = pricings.get(i);
         boolean shaded = i % 2 == 1;
         String resolvedProductName = PdfTokenResolver.resolve(item.productName(), tokenCtx);
         table.addCell(createDataCell(resolvedProductName, Element.ALIGN_LEFT, shaded));
         table.addCell(createDataCell(String.valueOf(item.quantity()), Element.ALIGN_RIGHT, shaded));
         table.addCell(
             createDataCell(
-                BrazilianFormatters.formatCurrency(item.unitPrice()), Element.ALIGN_RIGHT, shaded));
+                BrazilianFormatters.formatCurrency(pricing.unitFinalPrice()),
+                Element.ALIGN_RIGHT,
+                shaded));
+        table.addCell(
+            createDataCell(
+                BrazilianFormatters.formatCurrency(pricing.lineTotalPrice()),
+                Element.ALIGN_RIGHT,
+                shaded,
+                FONT_TD_BOLD));
+        totalSum = totalSum.add(pricing.lineTotalPrice());
       }
+
+      PdfPCell totalLabelCell = new PdfPCell(new Phrase("Total", FONT_TD_BOLD));
+      totalLabelCell.setColspan(3);
+      totalLabelCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+      totalLabelCell.setBackgroundColor(theme.softTint());
+      totalLabelCell.setBorderColor(theme.borderAccent());
+      totalLabelCell.setPadding(6f);
+      table.addCell(totalLabelCell);
+
+      PdfPCell totalValueCell =
+          new PdfPCell(new Phrase(BrazilianFormatters.formatCurrency(totalSum), FONT_TD_BOLD));
+      totalValueCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+      totalValueCell.setBackgroundColor(theme.softTint());
+      totalValueCell.setBorderColor(theme.borderAccent());
+      totalValueCell.setPadding(6f);
+      table.addCell(totalValueCell);
     }
 
     document.add(table);
+  }
+
+  public static List<ItemFinalPricing> resolveItemFinalPricings(
+      List<ReservationItemResponse> items, BigDecimal totalAmount) {
+    if (items == null || items.isEmpty()) {
+      return List.of();
+    }
+    BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    boolean anyExplicitFinalUnit = items.stream().anyMatch(i -> i.finalUnitPrice() != null);
+    List<ItemFinalPricing> result = new ArrayList<>(items.size());
+    if (anyExplicitFinalUnit) {
+      for (ReservationItemResponse item : items) {
+        int qty = item.quantity() != null && item.quantity() > 0 ? item.quantity() : 0;
+        BigDecimal unitFinal =
+            item.finalUnitPrice() != null && item.finalUnitPrice().compareTo(BigDecimal.ZERO) > 0
+                ? item.finalUnitPrice().setScale(2, RoundingMode.HALF_UP)
+                : zero;
+        BigDecimal lineTotal =
+            unitFinal.multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.HALF_UP);
+        result.add(new ItemFinalPricing(unitFinal, lineTotal));
+      }
+      return List.copyOf(result);
+    }
+
+    List<BigDecimal> lineTotals = resolveItemFinalPrices(items, totalAmount);
+    for (int i = 0; i < items.size(); i++) {
+      ReservationItemResponse item = items.get(i);
+      int qty = item.quantity() != null && item.quantity() > 0 ? item.quantity() : 0;
+      BigDecimal lineTotal = lineTotals.get(i);
+      BigDecimal unitFinal =
+          qty > 0 ? lineTotal.divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP) : lineTotal;
+      result.add(new ItemFinalPricing(unitFinal, lineTotal));
+    }
+    return List.copyOf(result);
+  }
+
+  public static List<BigDecimal> resolveItemFinalPrices(
+      List<ReservationItemResponse> items, BigDecimal totalAmount) {
+    if (items == null || items.isEmpty()) {
+      return List.of();
+    }
+    BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    BigDecimal totalFinal =
+        totalAmount != null && totalAmount.compareTo(BigDecimal.ZERO) > 0
+            ? totalAmount.setScale(2, RoundingMode.HALF_UP)
+            : zero;
+    int n = items.size();
+    if (n == 1) {
+      return List.of(totalFinal);
+    }
+    if (totalFinal.compareTo(BigDecimal.ZERO) == 0) {
+      List<BigDecimal> zeros = new ArrayList<>(n);
+      for (int i = 0; i < n; i++) {
+        zeros.add(zero);
+      }
+      return List.copyOf(zeros);
+    }
+
+    BigInteger[] weights = new BigInteger[n];
+    BigInteger sumWeights = BigInteger.ZERO;
+    int[] quantities = new int[n];
+    for (int i = 0; i < n; i++) {
+      ReservationItemResponse item = items.get(i);
+      int qty = item.quantity() != null && item.quantity() > 0 ? item.quantity() : 0;
+      quantities[i] = qty;
+      BigDecimal refUnit =
+          item.unitPrice() != null && item.unitPrice().compareTo(BigDecimal.ZERO) > 0
+              ? item.unitPrice().setScale(2, RoundingMode.HALF_UP)
+              : zero;
+      BigInteger refLineCents =
+          refUnit.movePointRight(2).toBigIntegerExact().multiply(BigInteger.valueOf(qty));
+      weights[i] = refLineCents;
+      sumWeights = sumWeights.add(refLineCents);
+    }
+
+    if (sumWeights.compareTo(BigInteger.ZERO) == 0) {
+      for (int i = 0; i < n; i++) {
+        weights[i] = BigInteger.valueOf(quantities[i]);
+        sumWeights = sumWeights.add(weights[i]);
+      }
+    }
+    if (sumWeights.compareTo(BigInteger.ZERO) == 0) {
+      Arrays.fill(weights, BigInteger.ONE);
+      sumWeights = BigInteger.valueOf(n);
+    }
+
+    BigInteger totalCents = totalFinal.movePointRight(2).toBigIntegerExact();
+    BigInteger[] cents = new BigInteger[n];
+    BigInteger[] remainders = new BigInteger[n];
+    BigInteger allocated = BigInteger.ZERO;
+    for (int i = 0; i < n; i++) {
+      BigInteger[] qr = totalCents.multiply(weights[i]).divideAndRemainder(sumWeights);
+      cents[i] = qr[0];
+      remainders[i] = qr[1];
+      allocated = allocated.add(qr[0]);
+    }
+
+    int leftover = totalCents.subtract(allocated).intValueExact();
+    if (leftover > 0) {
+      Integer[] order = new Integer[n];
+      for (int i = 0; i < n; i++) {
+        order[i] = i;
+      }
+      Arrays.sort(
+          order,
+          Comparator.<Integer, BigInteger>comparing(idx -> remainders[idx], Comparator.reverseOrder())
+              .thenComparing(idx -> weights[idx], Comparator.reverseOrder())
+              .thenComparingInt(idx -> idx));
+      for (int i = 0; i < leftover; i++) {
+        cents[order[i]] = cents[order[i]].add(BigInteger.ONE);
+      }
+    }
+
+    List<BigDecimal> result = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) {
+      result.add(new BigDecimal(cents[i], 2));
+    }
+    return List.copyOf(result);
   }
 
   private void addFinancialSummaryBlock(

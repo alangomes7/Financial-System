@@ -29,10 +29,12 @@ import br.com.financial.reservation.dto.CreateReservationItemRequest;
 import br.com.financial.reservation.dto.CreateReservationPaymentRequest;
 import br.com.financial.reservation.dto.CreateReservationRequest;
 import br.com.financial.reservation.dto.ReservationInstallmentInputRequest;
+import br.com.financial.reservation.dto.ReservationItemResponse;
 import br.com.financial.reservation.dto.ReservationPaymentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
 import br.com.financial.reservation.dto.ReservationSummaryResponse;
 import br.com.financial.reservation.dto.UpdateReservationInstallmentScheduleRequest;
+import br.com.financial.reservation.dto.UpdateReservationItemPriceRequest;
 import br.com.financial.reservation.dto.UpdateReservationPaymentRequest;
 import br.com.financial.reservation.dto.UpdateReservationNameRequest;
 import br.com.financial.reservation.dto.UpdateReservationRequest;
@@ -143,9 +145,89 @@ public class ReservationService {
       throw new ResourceNotFoundException("Product not found");
     }
 
-    BigDecimal agreedTotal = request.totalAmount().setScale(2, RoundingMode.HALF_UP);
-    if (agreedTotal.compareTo(ZERO) < 0) {
-      throw new BadRequestException("Agreed total amount cannot be negative");
+    List<BigDecimal> resolvedRefUnitPrices = new ArrayList<>(request.items().size());
+    for (CreateReservationItemRequest itemReq : request.items()) {
+      Product product = productsById.get(itemReq.productId());
+      BigDecimal refUnit =
+          itemReq.unitPrice() != null
+              ? itemReq.unitPrice().setScale(2, RoundingMode.HALF_UP)
+              : product.getPrice().setScale(2, RoundingMode.HALF_UP);
+      resolvedRefUnitPrices.add(refUnit);
+    }
+
+    boolean anyExplicitFinalPrice =
+        request.items().stream().anyMatch(i -> i.finalUnitPrice() != null);
+    List<BigDecimal> resolvedFinalUnitPrices = new ArrayList<>(request.items().size());
+    BigDecimal agreedTotal;
+    if (anyExplicitFinalPrice) {
+      BigDecimal itemsFinalSum = ZERO;
+      for (int i = 0; i < request.items().size(); i++) {
+        CreateReservationItemRequest itemReq = request.items().get(i);
+        BigDecimal finalUnit =
+            itemReq.finalUnitPrice() != null
+                ? itemReq.finalUnitPrice().setScale(2, RoundingMode.HALF_UP)
+                : resolvedRefUnitPrices.get(i);
+        if (finalUnit.compareTo(ZERO) < 0) {
+          throw new BadRequestException("Final unit price cannot be negative");
+        }
+        resolvedFinalUnitPrices.add(finalUnit);
+        itemsFinalSum =
+            itemsFinalSum.add(
+                finalUnit
+                    .multiply(BigDecimal.valueOf(itemReq.quantity()))
+                    .setScale(2, RoundingMode.HALF_UP));
+      }
+      itemsFinalSum = itemsFinalSum.setScale(2, RoundingMode.HALF_UP);
+      if (request.totalAmount() != null) {
+        BigDecimal reqTotal = request.totalAmount().setScale(2, RoundingMode.HALF_UP);
+        if (reqTotal.compareTo(itemsFinalSum) != 0) {
+          throw new BadRequestException(
+              "Agreed total amount ("
+                  + reqTotal
+                  + ") must equal the sum of item final prices ("
+                  + itemsFinalSum
+                  + ")");
+        }
+      }
+      agreedTotal = itemsFinalSum;
+    } else {
+      if (request.totalAmount() == null) {
+        throw new BadRequestException("Agreed total amount is required");
+      }
+      agreedTotal = request.totalAmount().setScale(2, RoundingMode.HALF_UP);
+      if (agreedTotal.compareTo(ZERO) < 0) {
+        throw new BadRequestException("Agreed total amount cannot be negative");
+      }
+      BigDecimal catalogSum = ZERO;
+      List<ReservationItemResponse> syntheticItems = new ArrayList<>(request.items().size());
+      for (int i = 0; i < request.items().size(); i++) {
+        CreateReservationItemRequest itemReq = request.items().get(i);
+        BigDecimal refUnit = resolvedRefUnitPrices.get(i);
+        catalogSum =
+            catalogSum.add(
+                refUnit
+                    .multiply(BigDecimal.valueOf(itemReq.quantity()))
+                    .setScale(2, RoundingMode.HALF_UP));
+        syntheticItems.add(
+            new ReservationItemResponse(
+                null, itemReq.productId(), "", itemReq.quantity(), refUnit));
+      }
+      if (catalogSum.compareTo(agreedTotal) == 0) {
+        resolvedFinalUnitPrices.addAll(resolvedRefUnitPrices);
+      } else {
+        List<BigDecimal> allocatedLines =
+            ReservationPdfService.resolveItemFinalPrices(syntheticItems, agreedTotal);
+        for (int i = 0; i < request.items().size(); i++) {
+          int qty = request.items().get(i).quantity();
+          BigDecimal unitFinal =
+              qty > 0
+                  ? allocatedLines
+                      .get(i)
+                      .divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP)
+                  : allocatedLines.get(i);
+          resolvedFinalUnitPrices.add(unitFinal);
+        }
+      }
     }
 
     BigDecimal discountAmount =
@@ -243,7 +325,8 @@ public class ReservationService {
     reservation = reservationRepository.saveAndFlush(reservation);
 
     List<ReservationItem> items = new ArrayList<>(request.items().size());
-    for (CreateReservationItemRequest itemReq : request.items()) {
+    for (int i = 0; i < request.items().size(); i++) {
+      CreateReservationItemRequest itemReq = request.items().get(i);
       Product product = productsById.get(itemReq.productId());
       ReservationItem item = new ReservationItem();
       item.setCompanyId(companyId);
@@ -251,11 +334,8 @@ public class ReservationService {
       item.setProductId(product.getId());
       item.setProductName(product.getName());
       item.setQuantity(itemReq.quantity());
-      BigDecimal effectivePrice =
-          itemReq.unitPrice() != null
-              ? itemReq.unitPrice().setScale(2, RoundingMode.HALF_UP)
-              : product.getPrice().setScale(2, RoundingMode.HALF_UP);
-      item.setUnitPrice(effectivePrice);
+      item.setUnitPrice(resolvedRefUnitPrices.get(i));
+      item.setFinalUnitPrice(resolvedFinalUnitPrices.get(i));
       items.add(item);
     }
     items = reservationItemRepository.saveAll(items);
@@ -527,8 +607,69 @@ public class ReservationService {
             .sumConfirmedAmountByCompanyIdAndReservationId(companyId, reservationId)
             .setScale(2, RoundingMode.HALF_UP);
 
+    List<ReservationItem> currentItems =
+        reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
+            companyId, reservationId);
+
     boolean totalChanged = false;
-    if (request.totalAmount() != null) {
+    if (request.items() != null && !request.items().isEmpty()) {
+      Map<UUID, ReservationItem> itemsById =
+          currentItems.stream()
+              .collect(Collectors.toMap(ReservationItem::getId, Function.identity()));
+      Map<UUID, BigDecimal> requestedPrices = new LinkedHashMap<>();
+      for (UpdateReservationItemPriceRequest itemReq : request.items()) {
+        if (!itemsById.containsKey(itemReq.id())) {
+          throw new BadRequestException("Reservation item not found: " + itemReq.id());
+        }
+        if (requestedPrices.containsKey(itemReq.id())) {
+          throw new BadRequestException("Duplicate reservation item ID: " + itemReq.id());
+        }
+        requestedPrices.put(
+            itemReq.id(), itemReq.finalUnitPrice().setScale(2, RoundingMode.HALF_UP));
+      }
+
+      BigDecimal itemsFinalSum = ZERO;
+      for (ReservationItem item : currentItems) {
+        BigDecimal effectiveFinalUnit =
+            requestedPrices.getOrDefault(
+                item.getId(),
+                item.getFinalUnitPrice() != null ? item.getFinalUnitPrice() : item.getUnitPrice());
+        itemsFinalSum =
+            itemsFinalSum.add(
+                effectiveFinalUnit
+                    .multiply(BigDecimal.valueOf(item.getQuantity()))
+                    .setScale(2, RoundingMode.HALF_UP));
+      }
+      itemsFinalSum = itemsFinalSum.setScale(2, RoundingMode.HALF_UP);
+
+      if (itemsFinalSum.compareTo(new BigDecimal("0.01")) < 0) {
+        throw new BadRequestException("Total amount must be greater than zero");
+      }
+      if (request.totalAmount() != null
+          && request.totalAmount().setScale(2, RoundingMode.HALF_UP).compareTo(itemsFinalSum)
+              != 0) {
+        throw new BadRequestException(
+            "Agreed total amount must equal the sum of item final prices");
+      }
+      if (itemsFinalSum.compareTo(confirmedPaid) < 0) {
+        throw new ConflictException(
+            "Agreed total amount cannot be lower than already confirmed payments ("
+                + confirmedPaid
+                + ")");
+      }
+      for (ReservationItem item : currentItems) {
+        BigDecimal updatedPrice = requestedPrices.get(item.getId());
+        if (updatedPrice != null) {
+          item.setFinalUnitPrice(updatedPrice);
+        }
+      }
+      reservationItemRepository.saveAllAndFlush(currentItems);
+      if (itemsFinalSum.compareTo(reservation.getTotalAmount().setScale(2, RoundingMode.HALF_UP))
+          != 0) {
+        reservation.setTotalAmount(itemsFinalSum);
+        totalChanged = true;
+      }
+    } else if (request.totalAmount() != null) {
       BigDecimal nextTotal = request.totalAmount().setScale(2, RoundingMode.HALF_UP);
       if (nextTotal.compareTo(confirmedPaid) < 0) {
         throw new ConflictException(
@@ -540,6 +681,33 @@ public class ReservationService {
           != 0) {
         reservation.setTotalAmount(nextTotal);
         totalChanged = true;
+        if (!currentItems.isEmpty()) {
+          List<ReservationItemResponse> syntheticItems =
+              currentItems.stream()
+                  .map(
+                      it ->
+                          new ReservationItemResponse(
+                              it.getId(),
+                              it.getProductId(),
+                              it.getProductName(),
+                              it.getQuantity(),
+                              it.getUnitPrice()))
+                  .toList();
+          List<BigDecimal> allocatedLines =
+              ReservationPdfService.resolveItemFinalPrices(syntheticItems, nextTotal);
+          for (int i = 0; i < currentItems.size(); i++) {
+            ReservationItem it = currentItems.get(i);
+            int qty = it.getQuantity() != null && it.getQuantity() > 0 ? it.getQuantity() : 0;
+            BigDecimal unitFinal =
+                qty > 0
+                    ? allocatedLines
+                        .get(i)
+                        .divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP)
+                    : allocatedLines.get(i);
+            it.setFinalUnitPrice(unitFinal);
+          }
+          reservationItemRepository.saveAllAndFlush(currentItems);
+        }
       }
     }
 
@@ -599,9 +767,6 @@ public class ReservationService {
           customerRepository
               .findByIdAndCompanyIdAndDeletedAtIsNull(reservation.getCustomerId(), companyId)
               .orElse(null);
-      List<ReservationItem> currentItems =
-          reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByIdAsc(
-              companyId, reservationId);
       reservation.setSaleName(
           buildDefaultSaleName(
               customer != null ? customer.getName() : "",

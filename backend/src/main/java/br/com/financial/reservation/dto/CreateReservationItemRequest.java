@@ -13,9 +13,16 @@ public record CreateReservationItemRequest(
         Integer quantity,
     @DecimalMin(value = "0.00", message = "Unit price cannot be negative")
         @Digits(integer = 10, fraction = 2)
-        BigDecimal unitPrice) {
+        BigDecimal unitPrice,
+    @DecimalMin(value = "0.00", message = "Final unit price cannot be negative")
+        @Digits(integer = 10, fraction = 2)
+        BigDecimal finalUnitPrice) {
+
+  public CreateReservationItemRequest(UUID productId, Integer quantity, BigDecimal unitPrice) {
+    this(productId, quantity, unitPrice, null);
+  }
 
   public CreateReservationItemRequest(UUID productId, Integer quantity) {
-    this(productId, quantity, null);
+    this(productId, quantity, null, null);
   }
 }
