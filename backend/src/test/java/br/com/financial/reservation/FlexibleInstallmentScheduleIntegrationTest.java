@@ -290,9 +290,9 @@ class FlexibleInstallmentScheduleIntegrationTest extends AbstractSqliteIntegrati
                             inst1Id))))
         .andExpect(status().isCreated());
 
-    // 4. Attempting to remove an installment with payments or reduce its scheduled amount below
-    //    confirmed paid amount (1000.00 on inst #10) must be rejected with 409 Conflict
-    UpdateReservationInstallmentScheduleRequest reduceBelowPaid =
+    // 4. Attempting to pass or modify fully paid / partially paid installments during schedule
+    //    reconfiguration must be rejected with 409 Conflict
+    UpdateReservationInstallmentScheduleRequest modifyPaidAttempt =
         new UpdateReservationInstallmentScheduleRequest(
             InstallmentConfigurationMode.CUSTOM,
             4,
@@ -315,33 +315,31 @@ class FlexibleInstallmentScheduleIntegrationTest extends AbstractSqliteIntegrati
             put("/api/reservations/{id}/installments/schedule", created.id())
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(reduceBelowPaid)))
+                .content(objectMapper.writeValueAsString(modifyPaidAttempt)))
         .andExpect(status().isConflict());
 
-    // 5. Reconfigure schedule cleanly to 5 installments keeping inst1 (500 manual) and inst10
-    //    (2000 manual), returning middle 3 to automatic (7500 / 3 = 2500 each)
+    // 5. Reconfigure ONLY the remaining outstanding balance (R$ 10,000.00 - R$ 1,500.00 = R$ 8,500.00)
+    //    into 3 new installments (R$ 2,500.00 manual + 2 automatic of R$ 3,000.00 each).
+    //    Preserved installments #1 (PAID R$ 500.00) and #10 (settled R$ 1,000.00, original R$ 2,000.00)
+    //    must remain preserved automatically at positions 1 and 2 with all 3 payments intact.
     UpdateReservationInstallmentScheduleRequest validReconfig =
         new UpdateReservationInstallmentScheduleRequest(
             InstallmentConfigurationMode.CUSTOM,
-            5,
-            LocalDate.of(2027, 1, 15),
+            3,
+            LocalDate.of(2027, 2, 15),
             null,
             15,
             List.of(
                 new ReservationInstallmentInputRequest(
-                    inst1Id, new BigDecimal("500.00"), true, LocalDate.of(2027, 1, 15), "Sinal 1"),
-                new ReservationInstallmentInputRequest(
-                    null, null, false, LocalDate.of(2027, 2, 15), null),
+                    null,
+                    new BigDecimal("2500.00"),
+                    true,
+                    LocalDate.of(2027, 2, 15),
+                    "Reforço"),
                 new ReservationInstallmentInputRequest(
                     null, null, false, LocalDate.of(2027, 3, 15), null),
                 new ReservationInstallmentInputRequest(
-                    null, null, false, LocalDate.of(2027, 4, 15), null),
-                new ReservationInstallmentInputRequest(
-                    inst10Id,
-                    new BigDecimal("2000.00"),
-                    true,
-                    LocalDate.of(2027, 5, 15),
-                    "Quitação Final")));
+                    null, null, false, LocalDate.of(2027, 4, 15), null)));
 
     ReservationResponse reconfigured =
         objectMapper.readValue(
@@ -362,19 +360,25 @@ class FlexibleInstallmentScheduleIntegrationTest extends AbstractSqliteIntegrati
         .extracting(ReservationInstallmentResponse::amount)
         .containsExactly(
             new BigDecimal("500.00"),
+            new BigDecimal("1000.00"),
             new BigDecimal("2500.00"),
-            new BigDecimal("2500.00"),
-            new BigDecimal("2500.00"),
-            new BigDecimal("2000.00"));
+            new BigDecimal("3000.00"),
+            new BigDecimal("3000.00"));
+    assertThat(reconfigured.installments().get(0).id()).isEqualTo(inst1Id);
     assertThat(reconfigured.installments().get(0).status().name()).isEqualTo("PAID");
-    assertThat(reconfigured.installments().get(4).paidAmount()).isEqualByComparingTo("1000.00");
-    assertThat(reconfigured.installments().get(4).outstandingBalance())
-        .isEqualByComparingTo("1000.00");
-    assertThat(reconfigured.installments().get(4).status().name()).isEqualTo("PARTIALLY_PAID");
+    assertThat(reconfigured.installments().get(1).id()).isEqualTo(inst10Id);
+    assertThat(reconfigured.installments().get(1).originalAmount()).isEqualByComparingTo("2000.00");
+    assertThat(reconfigured.installments().get(1).paidAmount()).isEqualByComparingTo("1000.00");
+    assertThat(reconfigured.installments().get(1).outstandingBalance())
+        .isEqualByComparingTo("0.00");
+    assertThat(reconfigured.installments().get(1).status().name()).isEqualTo("PAID");
+    assertThat(reconfigured.payments()).hasSize(3);
+    assertThat(reconfigured.paidAmount()).isEqualByComparingTo("1500.00");
+    assertThat(reconfigured.outstandingBalance()).isEqualByComparingTo("8500.00");
 
-    // 6. Updating agreed sale total automatically recalculates only automatic installments and
-    //    NEVER overwrites manual ones (500 and 2000 stay intact; new total 11,500 -> remaining
-    //    9,000 / 3 = 3,000 each)
+    // 6. Updating agreed sale total automatically recalculates only open automatic installments and
+    //    NEVER overwrites paid (#1=500, #2=1000) or manual (#3=2500) installments.
+    //    New total 11,500 - 1,500 paid - 2,500 manual = 7,500 / 2 = 3,750 each.
     ReservationResponse afterTotalChange =
         objectMapper.readValue(
             mockMvc
@@ -396,10 +400,10 @@ class FlexibleInstallmentScheduleIntegrationTest extends AbstractSqliteIntegrati
         .extracting(ReservationInstallmentResponse::amount)
         .containsExactly(
             new BigDecimal("500.00"),
-            new BigDecimal("3000.00"),
-            new BigDecimal("3000.00"),
-            new BigDecimal("3000.00"),
-            new BigDecimal("2000.00"));
+            new BigDecimal("1000.00"),
+            new BigDecimal("2500.00"),
+            new BigDecimal("3750.00"),
+            new BigDecimal("3750.00"));
 
     // 7. PDF compatibility: verify PDF displays individual custom & auto installment amounts,
     //    descriptions, paid amounts, outstanding balances, and statuses
@@ -417,12 +421,11 @@ class FlexibleInstallmentScheduleIntegrationTest extends AbstractSqliteIntegrati
         .contains("Sinal 1")
         .contains("Quitação Final")
         .contains("R$ 500,00")
-        .contains("R$ 3.000,00")
-        .contains("R$ 2.000,00")
         .contains("R$ 1.000,00")
+        .contains("R$ 2.500,00")
+        .contains("R$ 3.750,00")
         .contains("R$ 11.500,00")
         .contains("Pago")
-        .contains("Parcialmente Pago")
         .contains("Pendente");
 
     // 8. Backward compatibility: classic equal-installment creation without custom fields still

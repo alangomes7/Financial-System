@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  Info,
   Lock,
   Plus,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
   wasDueDateAdjustedForShortMonth,
   type FlexibleInstallmentDraft,
   type FlexibleScheduleCalculationResult,
+  type HistoricalInstallmentItem,
   type InstallmentConfigurationMode,
 } from "@/lib/installment-schedule";
 import { useLocale } from "@/lib/i18n";
@@ -42,6 +44,10 @@ export interface InstallmentScheduleConfiguratorProps {
   drafts: FlexibleInstallmentDraft[];
   onDraftsChange: (nextDrafts: FlexibleInstallmentDraft[]) => void;
   calculation?: FlexibleScheduleCalculationResult;
+  isReconfiguration?: boolean;
+  totalSaleAmount?: number;
+  totalRecordedPayments?: number;
+  preservedInstallments?: HistoricalInstallmentItem[];
 }
 
 export function InstallmentScheduleConfigurator({
@@ -57,8 +63,19 @@ export function InstallmentScheduleConfigurator({
   drafts,
   onDraftsChange,
   calculation: providedCalculation,
+  isReconfiguration = false,
+  totalSaleAmount,
+  totalRecordedPayments = 0,
+  preservedInstallments = [],
 }: InstallmentScheduleConfiguratorProps) {
   const { locale, t } = useLocale();
+
+  const preservedCount = preservedInstallments.length;
+  const paidRecorded = Math.max(0, Number(totalRecordedPayments || 0));
+  const saleTotalDisplay =
+    totalSaleAmount != null ? Number(totalSaleAmount) : Number(totalAmount || 0) + paidRecorded;
+  const showReconfigMode =
+    isReconfiguration || preservedCount > 0 || paidRecorded > 0;
 
   const numericCount = Math.max(
     1,
@@ -232,6 +249,130 @@ export function InstallmentScheduleConfigurator({
 
   return (
     <div className="space-y-4">
+      {showReconfigMode && (
+        <div className="space-y-3">
+          <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+            <p className="leading-relaxed">{t.reservations.reconfigPreservationNotice}</p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <p className="text-[11px] text-slate-500">{t.reservations.summarySaleTotal}</p>
+              <p className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
+                {formatCurrency(saleTotalDisplay)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5">
+              <p className="text-[11px] text-emerald-800">
+                {t.reservations.reconfigPreservedPaidTotal}
+              </p>
+              <p className="tabular-nums mt-0.5 text-sm font-bold text-emerald-900">
+                {formatCurrency(paidRecorded)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2.5">
+              <p className="text-[11px] text-indigo-800">
+                {t.reservations.reconfigOutstandingAvailableLabel}
+              </p>
+              <p className="tabular-nums mt-0.5 text-sm font-bold text-indigo-900">
+                {formatCurrency(totalAmount)}
+              </p>
+            </div>
+          </div>
+
+          {preservedCount > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-slate-600" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {t.reservations.reconfigPreservedSectionTitle} ({preservedCount})
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                  {t.reservations.reconfigReadOnlyBadge}
+                </span>
+              </div>
+              <div className="max-h-52 overflow-auto">
+                <table className="w-full min-w-[560px] text-left text-xs">
+                  <thead className="border-b border-slate-100 bg-slate-50/60 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2">#</th>
+                      <th className="px-3 py-2">{t.common.status}</th>
+                      <th className="px-3 py-2">{t.installments.dueDate}</th>
+                      <th className="px-3 py-2 text-right">
+                        {t.reservations.reconfigOriginalAmountLabel}
+                      </th>
+                      <th className="px-3 py-2 text-right">
+                        {t.reservations.reconfigPaidPreservedLabel}
+                      </th>
+                      <th className="px-3 py-2 text-right">
+                        {t.reservations.reconfigRedistributedBalance}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {preservedInstallments.map((item, idx) => {
+                      const isFull = item.kind === "FULLY_PAID";
+                      return (
+                        <tr
+                          key={item.id}
+                          className={isFull ? "bg-emerald-50/30" : "bg-amber-50/30"}
+                        >
+                          <td className="tabular-nums px-3 py-2 font-bold text-slate-800">
+                            {idx + 1}
+                          </td>
+                          <td className="px-3 py-2">
+                            {isFull ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                <Lock className="h-3 w-3" />
+                                <span>{t.reservations.reconfigFullyPaidLockedBadge}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                <Lock className="h-3 w-3" />
+                                <span>{t.reservations.reconfigPartiallyPaidBadge}</span>
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-slate-700">
+                            {item.dueDate ? formatDate(item.dueDate, locale) : "—"}
+                          </td>
+                          <td className="tabular-nums px-3 py-2 text-right text-slate-700">
+                            {formatCurrency(item.originalAmount)}
+                          </td>
+                          <td className="tabular-nums px-3 py-2 text-right font-semibold text-emerald-700">
+                            {formatCurrency(item.paidAmount)}
+                          </td>
+                          <td
+                            className={`tabular-nums px-3 py-2 text-right font-semibold ${
+                              isFull ? "text-slate-400" : "text-amber-700"
+                            }`}
+                          >
+                            {formatCurrency(isFull ? 0 : item.outstandingBalance)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              {t.reservations.reconfigNewScheduleSectionTitle}
+            </span>
+            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+              {t.reservations.reconfigOutstandingAvailableLabel}:{" "}
+              {formatCurrency(totalAmount)}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Mode Switcher */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <button
@@ -273,7 +414,10 @@ export function InstallmentScheduleConfigurator({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
           <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-            {t.reservations.installmentCount} *
+            {showReconfigMode
+              ? t.reservations.reconfigNewInstallmentCount
+              : t.reservations.installmentCount}{" "}
+            *
           </label>
           <input
             type="number"
@@ -430,8 +574,15 @@ export function InstallmentScheduleConfigurator({
                   }
                 >
                   <td className="tabular-nums px-3 py-2 font-bold text-slate-800">
-                    {row.installmentNumber}/{calc.installments.length}
-                    {hasPaid && (
+                    {showReconfigMode
+                      ? `${preservedCount + row.installmentNumber}/${preservedCount + calc.installments.length}`
+                      : `${row.installmentNumber}/${calc.installments.length}`}
+                    {showReconfigMode && (
+                      <span className="ml-1.5 inline-block rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        {t.reservations.reconfigNewInstallmentBadge}
+                      </span>
+                    )}
+                    {!showReconfigMode && hasPaid && (
                       <span className="ml-1.5 inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
                         {formatCurrency(row.paidAmount)}
                       </span>
@@ -560,70 +711,146 @@ export function InstallmentScheduleConfigurator({
       <div className="rounded-xl border border-slate-200 bg-white p-3.5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-            {t.nav.financialSummary}
+            {showReconfigMode ? t.reservations.reconfigPreviewTitle : t.nav.financialSummary}
           </span>
           {statusBadge}
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <p className="text-[11px] text-slate-500">{t.reservations.summarySaleTotal}</p>
-            <p className="tabular-nums mt-0.5 font-bold text-slate-900">
-              {formatCurrency(calc.totalSaleAmount)}
-            </p>
+        {showReconfigMode ? (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
+              <div className="rounded-lg bg-slate-50 p-2.5">
+                <p className="text-[11px] text-slate-500">{t.reservations.summarySaleTotal}</p>
+                <p className="tabular-nums mt-0.5 font-bold text-slate-900">
+                  {formatCurrency(saleTotalDisplay)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-emerald-50/70 p-2.5">
+                <p className="text-[11px] text-emerald-800">
+                  {t.reservations.reconfigPreservedPaidTotal}
+                </p>
+                <p className="tabular-nums mt-0.5 font-bold text-emerald-900">
+                  {formatCurrency(paidRecorded)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-indigo-50/60 p-2.5">
+                <p className="text-[11px] text-indigo-800">
+                  {t.reservations.reconfigOutstandingAvailableLabel}
+                </p>
+                <p className="tabular-nums mt-0.5 font-bold text-indigo-900">
+                  {formatCurrency(calc.totalSaleAmount)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2.5">
+                <p className="text-[11px] text-slate-500">
+                  {t.reservations.reconfigNewInstallmentsTotal}
+                </p>
+                <p className="tabular-nums mt-0.5 font-bold text-slate-900">
+                  {formatCurrency(calc.totalScheduledAmount)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2.5">
+                <p className="text-[11px] text-slate-500">
+                  {t.reservations.reconfigCombinedTotal}
+                </p>
+                <p className="tabular-nums mt-0.5 font-bold text-slate-900">
+                  {formatCurrency(paidRecorded + calc.totalScheduledAmount)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-2.5">
+                <p className="text-[11px] text-slate-500">{t.reservations.summaryDifference}</p>
+                <p
+                  className={`tabular-nums mt-0.5 font-bold ${
+                    calc.differenceFromTotal === 0
+                      ? "text-emerald-700"
+                      : calc.differenceFromTotal > 0
+                        ? "text-rose-700"
+                        : "text-amber-700"
+                  }`}
+                >
+                  {calc.differenceFromTotal > 0 ? "+" : ""}
+                  {formatCurrency(calc.differenceFromTotal)}
+                </p>
+              </div>
+            </div>
+            {mode === "CUSTOM" && (
+              <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                <span>
+                  {t.reservations.summaryManualTotal}:{" "}
+                  <strong className="tabular-nums text-amber-800">
+                    {formatCurrency(calc.totalManualAmount)} ({calc.manualCount})
+                  </strong>
+                </span>
+                <span>
+                  {t.reservations.summaryAutoTotal}:{" "}
+                  <strong className="tabular-nums text-indigo-800">
+                    {formatCurrency(calc.totalAutomaticAmount)} ({calc.automaticCount})
+                  </strong>
+                </span>
+              </div>
+            )}
           </div>
-          <div className="rounded-lg bg-amber-50/60 p-2.5">
-            <p className="text-[11px] text-amber-800">{t.reservations.summaryManualTotal}</p>
-            <p className="tabular-nums mt-0.5 font-bold text-amber-900">
-              {formatCurrency(calc.totalManualAmount)} ({calc.manualCount})
-            </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
+            <div className="rounded-lg bg-slate-50 p-2.5">
+              <p className="text-[11px] text-slate-500">{t.reservations.summarySaleTotal}</p>
+              <p className="tabular-nums mt-0.5 font-bold text-slate-900">
+                {formatCurrency(calc.totalSaleAmount)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-amber-50/60 p-2.5">
+              <p className="text-[11px] text-amber-800">{t.reservations.summaryManualTotal}</p>
+              <p className="tabular-nums mt-0.5 font-bold text-amber-900">
+                {formatCurrency(calc.totalManualAmount)} ({calc.manualCount})
+              </p>
+            </div>
+            <div className="rounded-lg bg-indigo-50/60 p-2.5">
+              <p className="text-[11px] text-indigo-800">{t.reservations.summaryAutoTotal}</p>
+              <p className="tabular-nums mt-0.5 font-bold text-indigo-900">
+                {formatCurrency(calc.totalAutomaticAmount)} ({calc.automaticCount})
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2.5">
+              <p className="text-[11px] text-slate-500">
+                {t.reservations.summaryScheduledTotal}
+              </p>
+              <p className="tabular-nums mt-0.5 font-bold text-slate-900">
+                {formatCurrency(calc.totalScheduledAmount)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2.5">
+              <p className="text-[11px] text-slate-500">
+                {t.reservations.summaryRemainingBalance}
+              </p>
+              <p
+                className={`tabular-nums mt-0.5 font-bold ${
+                  calc.remainingUnscheduledBalance > 0
+                    ? "text-amber-700"
+                    : calc.remainingUnscheduledBalance < 0
+                      ? "text-rose-700"
+                      : "text-emerald-700"
+                }`}
+              >
+                {formatCurrency(Math.max(0, calc.remainingUnscheduledBalance))}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2.5">
+              <p className="text-[11px] text-slate-500">{t.reservations.summaryDifference}</p>
+              <p
+                className={`tabular-nums mt-0.5 font-bold ${
+                  calc.differenceFromTotal === 0
+                    ? "text-emerald-700"
+                    : calc.differenceFromTotal > 0
+                      ? "text-rose-700"
+                      : "text-amber-700"
+                }`}
+              >
+                {calc.differenceFromTotal > 0 ? "+" : ""}
+                {formatCurrency(calc.differenceFromTotal)}
+              </p>
+            </div>
           </div>
-          <div className="rounded-lg bg-indigo-50/60 p-2.5">
-            <p className="text-[11px] text-indigo-800">{t.reservations.summaryAutoTotal}</p>
-            <p className="tabular-nums mt-0.5 font-bold text-indigo-900">
-              {formatCurrency(calc.totalAutomaticAmount)} ({calc.automaticCount})
-            </p>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <p className="text-[11px] text-slate-500">
-              {t.reservations.summaryScheduledTotal}
-            </p>
-            <p className="tabular-nums mt-0.5 font-bold text-slate-900">
-              {formatCurrency(calc.totalScheduledAmount)}
-            </p>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <p className="text-[11px] text-slate-500">
-              {t.reservations.summaryRemainingBalance}
-            </p>
-            <p
-              className={`tabular-nums mt-0.5 font-bold ${
-                calc.remainingUnscheduledBalance > 0
-                  ? "text-amber-700"
-                  : calc.remainingUnscheduledBalance < 0
-                    ? "text-rose-700"
-                    : "text-emerald-700"
-              }`}
-            >
-              {formatCurrency(Math.max(0, calc.remainingUnscheduledBalance))}
-            </p>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <p className="text-[11px] text-slate-500">{t.reservations.summaryDifference}</p>
-            <p
-              className={`tabular-nums mt-0.5 font-bold ${
-                calc.differenceFromTotal === 0
-                  ? "text-emerald-700"
-                  : calc.differenceFromTotal > 0
-                    ? "text-rose-700"
-                    : "text-amber-700"
-              }`}
-            >
-              {calc.differenceFromTotal > 0 ? "+" : ""}
-              {formatCurrency(calc.differenceFromTotal)}
-            </p>
-          </div>
-        </div>
+        )}
 
         {/* Validation Messages */}
         {calc.status === "EXCEEDING" && (

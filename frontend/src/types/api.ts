@@ -615,6 +615,7 @@ export interface ReservationInstallmentResponse {
   installmentNumber: number;
   totalInstallments?: number | null;
   amount: number;
+  originalAmount?: number;
   paidAmount: number;
   outstandingBalance: number;
   status: InstallmentStatus;

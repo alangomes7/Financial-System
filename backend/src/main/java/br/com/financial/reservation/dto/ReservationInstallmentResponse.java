@@ -13,6 +13,7 @@ public record ReservationInstallmentResponse(
     Integer installmentNumber,
     Integer totalInstallments,
     BigDecimal amount,
+    BigDecimal originalAmount,
     BigDecimal paidAmount,
     BigDecimal outstandingBalance,
     InstallmentStatus status,
@@ -33,6 +34,8 @@ public record ReservationInstallmentResponse(
       BigDecimal outstandingBalance,
       InstallmentStatus status,
       LocalDate dueDate,
+      boolean manualAmount,
+      String description,
       Instant createdAt,
       Instant updatedAt) {
     this(
@@ -41,6 +44,38 @@ public record ReservationInstallmentResponse(
         reservationNumber,
         installmentNumber,
         totalInstallments,
+        amount,
+        amount,
+        paidAmount,
+        outstandingBalance,
+        status,
+        dueDate,
+        manualAmount,
+        description,
+        createdAt,
+        updatedAt);
+  }
+
+  public ReservationInstallmentResponse(
+      UUID id,
+      UUID reservationId,
+      Integer reservationNumber,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      BigDecimal amount,
+      BigDecimal paidAmount,
+      BigDecimal outstandingBalance,
+      InstallmentStatus status,
+      LocalDate dueDate,
+      Instant createdAt,
+      Instant updatedAt) {
+    this(
+        id,
+        reservationId,
+        reservationNumber,
+        installmentNumber,
+        totalInstallments,
+        amount,
         amount,
         paidAmount,
         outstandingBalance,

@@ -6,12 +6,15 @@ import { ptBR } from "../src/lib/translations/pt-BR.ts";
 import {
   applyPaymentDayToDateString,
   buildInstallmentSubmissionPayload,
+  buildReconfigurationSchedulePreview,
+  buildReconfigurationSubmissionPayload,
   calculateFlexibleInstallmentSchedule,
   calculateMonthlyDueDate,
   extractDayOfMonth,
   generateInstallmentSchedulePreview,
   getDaysInMonth,
   isValidPaymentDay,
+  partitionInstallmentsForReconfiguration,
   resizeFlexibleInstallmentDrafts,
   resolveDueDateForYearMonth,
   wasDueDateAdjustedForShortMonth,
@@ -410,4 +413,204 @@ test("middle manual configuration, return to automatic, and validation errors", 
   });
   assert.equal(belowPaid.valid, false);
   assert.equal(belowPaid.hasBelowPaidInstallment, true);
+});
+
+test("Reconfiguration partitions fully paid as read-only and partially paid with outstanding balance", () => {
+  const partition = partitionInstallmentsForReconfiguration({
+    totalSaleAmount: 900,
+    totalRecordedPayments: 400,
+    installments: [
+      {
+        id: "inst-paid",
+        installmentNumber: 1,
+        amount: 300,
+        originalAmount: 300,
+        paidAmount: 300,
+        outstandingBalance: 0,
+        dueDate: "2027-01-15",
+        description: "Quitada",
+        manualAmount: false,
+      },
+      {
+        id: "inst-partial",
+        installmentNumber: 2,
+        amount: 300,
+        originalAmount: 300,
+        paidAmount: 100,
+        outstandingBalance: 200,
+        dueDate: "2027-02-15",
+        description: "Parcial",
+        manualAmount: false,
+      },
+      {
+        id: "inst-unpaid",
+        installmentNumber: 3,
+        amount: 300,
+        originalAmount: 300,
+        paidAmount: 0,
+        outstandingBalance: 300,
+        dueDate: "2027-03-15",
+        description: "",
+        manualAmount: false,
+      },
+    ],
+  });
+
+  assert.equal(partition.totalSaleAmount, 900);
+  assert.equal(partition.totalRecordedPayments, 400);
+  assert.equal(partition.totalOutstandingBalance, 500);
+  assert.equal(partition.fullyPaidInstallments.length, 1);
+  assert.equal(partition.fullyPaidInstallments[0].id, "inst-paid");
+  assert.equal(partition.fullyPaidInstallments[0].kind, "FULLY_PAID");
+  assert.equal(partition.partiallyPaidInstallments.length, 1);
+  assert.equal(partition.partiallyPaidInstallments[0].id, "inst-partial");
+  assert.equal(partition.partiallyPaidInstallments[0].paidAmount, 100);
+  assert.equal(partition.partiallyPaidInstallments[0].outstandingBalance, 200);
+  assert.equal(partition.unpaidDrafts.length, 1);
+  assert.equal(partition.unpaidDrafts[0].id, "inst-unpaid");
+  assert.equal(partition.hasPreservedPayments, true);
+});
+
+test("Reconfiguration preview redistributes ONLY outstanding balance (300 original / 100 paid / 200 redistributed)", () => {
+  const partition = partitionInstallmentsForReconfiguration({
+    totalSaleAmount: 300,
+    totalRecordedPayments: 100,
+    installments: [
+      {
+        id: "p1",
+        installmentNumber: 1,
+        amount: 300,
+        originalAmount: 300,
+        paidAmount: 100,
+        outstandingBalance: 200,
+        dueDate: "2027-01-15",
+        description: "Parcela única",
+        manualAmount: false,
+      },
+    ],
+  });
+
+  // Creates 1 default draft row when all installments were partially paid
+  assert.equal(partition.unpaidDrafts.length, 1);
+
+  const previewEqual = buildReconfigurationSchedulePreview({
+    totalSaleAmount: partition.totalSaleAmount,
+    totalRecordedPayments: partition.totalRecordedPayments,
+    preservedInstallments: partition.preservedHistoricalInstallments,
+    mode: "EQUAL",
+    installmentCount: 3,
+    drafts: partition.unpaidDrafts,
+    firstDueDate: "2027-02-15",
+    paymentDay: 15,
+  });
+
+  assert.equal(previewEqual.valid, true);
+  assert.equal(previewEqual.outstandingBalance, 200);
+  assert.equal(previewEqual.preservedRows.length, 1);
+  assert.equal(previewEqual.preservedRows[0].readOnly, true);
+  assert.equal(previewEqual.preservedRows[0].finalAmount, 100);
+  assert.equal(previewEqual.preservedRows[0].redistributedBalance, 200);
+  assert.deepEqual(
+    previewEqual.newOutstandingCalculation.installments.map((i) => i.amount),
+    [66.67, 66.67, 66.66]
+  );
+  assert.equal(previewEqual.totalInstallmentsAfter, 4);
+
+  const previewCustom = buildReconfigurationSchedulePreview({
+    totalSaleAmount: partition.totalSaleAmount,
+    totalRecordedPayments: partition.totalRecordedPayments,
+    preservedInstallments: partition.preservedHistoricalInstallments,
+    mode: "CUSTOM",
+    installmentCount: 2,
+    drafts: [
+      {
+        id: null,
+        key: "n1",
+        manualAmount: true,
+        amountInput: "50.00",
+        dueDate: "2027-02-15",
+        description: "Entrada saldo",
+        paidAmount: 0,
+      },
+      {
+        id: null,
+        key: "n2",
+        manualAmount: false,
+        amountInput: "",
+        dueDate: "2027-03-15",
+        description: "",
+        paidAmount: 0,
+      },
+    ],
+    firstDueDate: "2027-02-15",
+    paymentDay: 15,
+  });
+
+  assert.equal(previewCustom.valid, true);
+  assert.deepEqual(
+    previewCustom.newOutstandingCalculation.installments.map((i) => i.amount),
+    [50, 150]
+  );
+
+  // Submission payload MUST exclude preserved paid installment IDs
+  const payload = buildReconfigurationSubmissionPayload({
+    mode: "CUSTOM",
+    firstDueDate: "2027-02-15",
+    paymentDay: 15,
+    preservedInstallmentIds: ["p1"],
+    newOutstandingInstallments: [
+      {
+        id: "p1",
+        key: "leaked-paid",
+        installmentNumber: 1,
+        amount: 999,
+        manualAmount: true,
+        dueDate: "2027-02-15",
+        description: "should be stripped",
+        paidAmount: 100,
+      },
+      ...previewCustom.newOutstandingCalculation.installments,
+    ],
+  });
+
+  assert.equal(payload.installmentCount, 2);
+  assert.equal(payload.installments.length, 2);
+  assert.equal(
+    payload.installments.some((i) => i.id === "p1"),
+    false
+  );
+  assert.deepEqual(
+    payload.installments.map((i) => i.amount),
+    [50, null]
+  );
+});
+
+test("Reconfiguration UI displays pt-BR preservation notice, read-only history, and outstanding balance", () => {
+  assert.equal(
+    ptBR.reservations.reconfigPreservationNotice,
+    "Parcelas já pagas e valores recebidos serão preservados. Somente os valores pendentes serão redistribuídos conforme a nova configuração."
+  );
+
+  const configuratorSrc = fs.readFileSync(
+    path.resolve("src/components/installments/InstallmentScheduleConfigurator.tsx"),
+    "utf8"
+  );
+  const detailPageSrc = fs.readFileSync(
+    path.resolve("src/app/reservations/detail/page.tsx"),
+    "utf8"
+  );
+
+  assert.equal(configuratorSrc.includes("reconfigPreservationNotice"), true);
+  assert.equal(configuratorSrc.includes("reconfigPreservedSectionTitle"), true);
+  assert.equal(configuratorSrc.includes("reconfigFullyPaidLockedBadge"), true);
+  assert.equal(configuratorSrc.includes("reconfigPartiallyPaidBadge"), true);
+  assert.equal(configuratorSrc.includes("reconfigReadOnlyBadge"), true);
+  assert.equal(configuratorSrc.includes("reconfigNewScheduleSectionTitle"), true);
+  assert.equal(configuratorSrc.includes("reconfigCombinedTotal"), true);
+
+  assert.equal(detailPageSrc.includes("partitionInstallmentsForReconfiguration"), true);
+  assert.equal(detailPageSrc.includes("buildReconfigurationSchedulePreview"), true);
+  assert.equal(detailPageSrc.includes("buildReconfigurationSubmissionPayload"), true);
+  assert.equal(detailPageSrc.includes("isReconfiguration"), true);
+  assert.equal(detailPageSrc.includes("reconfigOriginalAmountLabel"), true);
 });

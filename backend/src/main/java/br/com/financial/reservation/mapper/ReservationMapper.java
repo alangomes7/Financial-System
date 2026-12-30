@@ -71,6 +71,10 @@ public class ReservationMapper {
         financialStatusService.calculateInstallmentStatus(
             installment.getAmount(), paidAmount, installment.getDueDate(), today);
     BigDecimal total = installment.getAmount().setScale(2, RoundingMode.HALF_UP);
+    BigDecimal originalAmount =
+        installment.getOriginalAmount() != null
+            ? installment.getOriginalAmount().setScale(2, RoundingMode.HALF_UP)
+            : total;
     return new ReservationInstallmentResponse(
         installment.getId(),
         installment.getReservationId(),
@@ -78,6 +82,7 @@ public class ReservationMapper {
         installment.getInstallmentNumber(),
         totalInstallments > 0 ? totalInstallments : null,
         total,
+        originalAmount,
         statusSummary.paidAmount(),
         statusSummary.outstandingBalance(),
         statusSummary.status(),

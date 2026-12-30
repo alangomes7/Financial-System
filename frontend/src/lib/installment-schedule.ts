@@ -574,3 +574,247 @@ export function buildInstallmentSubmissionPayload(params: {
         : null,
   };
 }
+
+export interface HistoricalInstallmentItem {
+  id: string;
+  installmentNumber: number;
+  originalAmount: number;
+  currentAmount: number;
+  paidAmount: number;
+  outstandingBalance: number;
+  dueDate: string | null;
+  description: string;
+  manualAmount: boolean;
+  kind: "FULLY_PAID" | "PARTIALLY_PAID";
+}
+
+export interface ReconfigurationPartition {
+  totalSaleAmount: number;
+  totalRecordedPayments: number;
+  totalOutstandingBalance: number;
+  fullyPaidInstallments: HistoricalInstallmentItem[];
+  partiallyPaidInstallments: HistoricalInstallmentItem[];
+  preservedHistoricalInstallments: HistoricalInstallmentItem[];
+  unpaidDrafts: FlexibleInstallmentDraft[];
+  hasPreservedPayments: boolean;
+}
+
+export interface ReconfigurationPreviewResult {
+  totalSaleAmount: number;
+  totalRecordedPayments: number;
+  outstandingBalance: number;
+  preservedRows: Array<
+    HistoricalInstallmentItem & {
+      finalInstallmentNumber: number;
+      finalAmount: number;
+      redistributedBalance: number;
+      readOnly: true;
+    }
+  >;
+  newOutstandingCalculation: FlexibleScheduleCalculationResult;
+  totalInstallmentsAfter: number;
+  valid: boolean;
+}
+
+export function partitionInstallmentsForReconfiguration(params: {
+  totalSaleAmount: number;
+  totalRecordedPayments: number;
+  installments: Array<{
+    id: string;
+    installmentNumber: number;
+    amount: number;
+    originalAmount?: number | null;
+    paidAmount?: number | null;
+    outstandingBalance?: number | null;
+    dueDate?: string | null;
+    description?: string | null;
+    manualAmount?: boolean;
+  }>;
+  fallbackFirstDueDate?: string;
+  paymentDay?: number;
+}): ReconfigurationPartition {
+  const saleCents = Math.max(0, toCents(Number(params.totalSaleAmount) || 0));
+  const paidTotalCents = Math.max(0, toCents(Number(params.totalRecordedPayments) || 0));
+  const outstandingTotalCents = Math.max(0, saleCents - paidTotalCents);
+
+  const sorted = [...(params.installments ?? [])].sort(
+    (a, b) => a.installmentNumber - b.installmentNumber
+  );
+
+  const fullyPaidInstallments: HistoricalInstallmentItem[] = [];
+  const partiallyPaidInstallments: HistoricalInstallmentItem[] = [];
+  const preservedHistoricalInstallments: HistoricalInstallmentItem[] = [];
+  const unpaidDrafts: FlexibleInstallmentDraft[] = [];
+
+  for (const inst of sorted) {
+    const currentCents = Math.max(0, toCents(Number(inst.amount) || 0));
+    const originalCents =
+      inst.originalAmount != null
+        ? Math.max(0, toCents(Number(inst.originalAmount) || 0))
+        : currentCents;
+    const paidCents = Math.max(0, toCents(Number(inst.paidAmount ?? 0) || 0));
+    const remainingCents = Math.max(0, currentCents - paidCents);
+
+    if (paidCents > 0) {
+      const kind: "FULLY_PAID" | "PARTIALLY_PAID" =
+        remainingCents === 0 ? "FULLY_PAID" : "PARTIALLY_PAID";
+      const item: HistoricalInstallmentItem = {
+        id: inst.id,
+        installmentNumber: inst.installmentNumber,
+        originalAmount: centsToMoney(originalCents),
+        currentAmount: centsToMoney(currentCents),
+        paidAmount: centsToMoney(paidCents),
+        outstandingBalance: centsToMoney(remainingCents),
+        dueDate: inst.dueDate ?? null,
+        description: inst.description ?? "",
+        manualAmount: Boolean(inst.manualAmount),
+        kind,
+      };
+      preservedHistoricalInstallments.push(item);
+      if (kind === "FULLY_PAID") {
+        fullyPaidInstallments.push(item);
+      } else {
+        partiallyPaidInstallments.push(item);
+      }
+    } else {
+      unpaidDrafts.push({
+        id: inst.id,
+        key: inst.id,
+        manualAmount: Boolean(inst.manualAmount),
+        amountInput: inst.manualAmount ? centsToMoney(currentCents).toFixed(2) : "",
+        dueDate: inst.dueDate ?? "",
+        description: inst.description ?? "",
+        paidAmount: 0,
+      });
+    }
+  }
+
+  if (unpaidDrafts.length === 0 && outstandingTotalCents > 0) {
+    unpaidDrafts.push({
+      id: null,
+      key: `new-outstanding-1`,
+      manualAmount: false,
+      amountInput: "",
+      dueDate: params.fallbackFirstDueDate ?? "",
+      description: "",
+      paidAmount: 0,
+    });
+  }
+
+  return {
+    totalSaleAmount: centsToMoney(saleCents),
+    totalRecordedPayments: centsToMoney(paidTotalCents),
+    totalOutstandingBalance: centsToMoney(outstandingTotalCents),
+    fullyPaidInstallments,
+    partiallyPaidInstallments,
+    preservedHistoricalInstallments,
+    unpaidDrafts,
+    hasPreservedPayments:
+      preservedHistoricalInstallments.length > 0 || paidTotalCents > 0,
+  };
+}
+
+export function buildReconfigurationSchedulePreview(params: {
+  totalSaleAmount: number;
+  totalRecordedPayments: number;
+  preservedInstallments: HistoricalInstallmentItem[];
+  mode: InstallmentConfigurationMode;
+  installmentCount: number;
+  drafts: FlexibleInstallmentDraft[];
+  firstDueDate?: string;
+  paymentDay?: number;
+}): ReconfigurationPreviewResult {
+  const saleCents = Math.max(0, toCents(Number(params.totalSaleAmount) || 0));
+  const paidTotalCents = Math.max(0, toCents(Number(params.totalRecordedPayments) || 0));
+  const outstandingCents = Math.max(0, saleCents - paidTotalCents);
+  const outstandingBalance = centsToMoney(outstandingCents);
+
+  const preservedRows = params.preservedInstallments.map((item, idx) => ({
+    ...item,
+    finalInstallmentNumber: idx + 1,
+    finalAmount:
+      item.kind === "FULLY_PAID" ? item.currentAmount : item.paidAmount,
+    redistributedBalance:
+      item.kind === "FULLY_PAID" ? 0 : item.outstandingBalance,
+    readOnly: true as const,
+  }));
+
+  // Guarantee drafts passed to calculation never carry historical paid amounts
+  const cleanUnpaidDrafts = params.drafts.map((d) => ({
+    ...d,
+    paidAmount: 0,
+  }));
+
+  const newOutstandingCalculation = calculateFlexibleInstallmentSchedule({
+    mode: params.mode,
+    totalAmount: outstandingBalance,
+    installmentCount:
+      params.mode === "EQUAL"
+        ? params.installmentCount
+        : cleanUnpaidDrafts.length || params.installmentCount,
+    drafts: cleanUnpaidDrafts,
+    firstDueDate: params.firstDueDate,
+    paymentDay: params.paymentDay,
+  });
+
+  return {
+    totalSaleAmount: centsToMoney(saleCents),
+    totalRecordedPayments: centsToMoney(paidTotalCents),
+    outstandingBalance,
+    preservedRows,
+    newOutstandingCalculation,
+    totalInstallmentsAfter:
+      preservedRows.length + newOutstandingCalculation.installments.length,
+    valid: outstandingCents > 0 && newOutstandingCalculation.valid,
+  };
+}
+
+export interface ReconfigurationSubmissionPayload {
+  mode: InstallmentConfigurationMode;
+  installmentCount: number;
+  firstDueDate: string | null;
+  paymentDay: number | null;
+  installments: Array<{
+    id: string | null;
+    amount: number | null;
+    manualAmount: boolean;
+    dueDate: string | null;
+    description: string | null;
+  }>;
+}
+
+export function buildReconfigurationSubmissionPayload(params: {
+  mode: InstallmentConfigurationMode;
+  firstDueDate: string;
+  paymentDay: number;
+  preservedInstallmentIds: string[];
+  newOutstandingInstallments: CalculatedFlexibleInstallment[];
+}): ReconfigurationSubmissionPayload {
+  const preservedSet = new Set(params.preservedInstallmentIds);
+  const filteredNew = params.newOutstandingInstallments.filter(
+    (inst) => !inst.id || !preservedSet.has(inst.id)
+  );
+  const validDay = isValidPaymentDay(params.paymentDay)
+    ? params.paymentDay
+    : null;
+
+  return {
+    mode: params.mode,
+    installmentCount: filteredNew.length,
+    firstDueDate: params.firstDueDate ? params.firstDueDate : null,
+    paymentDay: validDay,
+    installments: filteredNew.map((inst) => ({
+      id: inst.id ?? null,
+      amount:
+        params.mode === "CUSTOM" && inst.manualAmount
+          ? Number(inst.amount.toFixed(2))
+          : null,
+      manualAmount: params.mode === "CUSTOM" ? inst.manualAmount : false,
+      dueDate:
+        params.mode === "EQUAL" && params.firstDueDate
+          ? null
+          : inst.dueDate || null,
+      description: inst.description.trim() || null,
+    })),
+  };
+}

@@ -39,11 +39,12 @@ import { centsToApiNumber, decimalToCents } from "@/lib/currency";
 import { customersApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
-  calculateFlexibleInstallmentSchedule,
+  buildReconfigurationSchedulePreview,
+  buildReconfigurationSubmissionPayload,
   clampPaymentDay,
-  isValidPaymentDay,
-  resizeFlexibleInstallmentDrafts,
+  partitionInstallmentsForReconfiguration,
   type FlexibleInstallmentDraft,
+  type HistoricalInstallmentItem,
   type InstallmentConfigurationMode,
 } from "@/lib/installment-schedule";
 import {
@@ -113,6 +114,7 @@ function ReservationDetailContent() {
   const [schedFirstDueDate, setSchedFirstDueDate] = useState("");
   const [schedPaymentDay, setSchedPaymentDay] = useState("15");
   const [schedDrafts, setSchedDrafts] = useState<FlexibleInstallmentDraft[]>([]);
+  const [schedPreserved, setSchedPreserved] = useState<HistoricalInstallmentItem[]>([]);
   const [schedSubmitting, setSchedSubmitting] = useState(false);
 
   // Edit modal state
@@ -241,51 +243,50 @@ function ReservationDetailContent() {
 
   const openScheduleModal = () => {
     if (!reservation) return;
-    const existing = reservation.installments ?? [];
-    const anyManual = existing.some((i) => Boolean(i.manualAmount));
-    const initialMode: InstallmentConfigurationMode =
-      reservation.installmentConfigurationMode === "CUSTOM" || anyManual
-        ? "CUSTOM"
-        : "EQUAL";
-    const initialFirstDate = existing[0]?.dueDate ?? "";
+    const partition = partitionInstallmentsForReconfiguration({
+      totalSaleAmount: Number(reservation.totalAmount),
+      totalRecordedPayments: Number(reservation.paidAmount ?? 0),
+      installments: (reservation.installments ?? []).map((inst) => ({
+        id: inst.id,
+        installmentNumber: inst.installmentNumber,
+        amount: Number(inst.amount),
+        originalAmount:
+          inst.originalAmount != null
+            ? Number(inst.originalAmount)
+            : Number(inst.amount),
+        paidAmount: Number(inst.paidAmount ?? 0),
+        outstandingBalance: Number(inst.outstandingBalance ?? 0),
+        dueDate: inst.dueDate ?? null,
+        description: inst.description ?? null,
+        manualAmount: Boolean(inst.manualAmount),
+      })),
+      paymentDay: clampPaymentDay(Number(reservation.paymentDay ?? 15)),
+    });
+    const anyUnpaidManual = partition.unpaidDrafts.some((d) => d.manualAmount);
+    const initialMode: InstallmentConfigurationMode = anyUnpaidManual
+      ? "CUSTOM"
+      : "EQUAL";
+    const firstUnpaidDueDate =
+      partition.unpaidDrafts.find((d) => Boolean(d.dueDate))?.dueDate ?? "";
     const initialDay = String(reservation.paymentDay ?? 15);
+    setSchedPreserved(partition.preservedHistoricalInstallments);
     setSchedMode(initialMode);
-    setSchedFirstDueDate(initialFirstDate);
+    setSchedFirstDueDate(firstUnpaidDueDate);
     setSchedPaymentDay(initialDay);
-
-    if (existing.length > 0) {
-      setSchedCount(String(existing.length));
-      setSchedDrafts(
-        existing.map((inst) => ({
-          id: inst.id,
-          key: inst.id,
-          manualAmount: Boolean(inst.manualAmount),
-          amountInput: inst.manualAmount ? Number(inst.amount).toFixed(2) : "",
-          dueDate: inst.dueDate ?? "",
-          description: inst.description ?? "",
-          paidAmount: Number(inst.paidAmount ?? 0),
-        }))
-      );
-    } else {
-      setSchedCount("2");
-      setSchedDrafts(
-        resizeFlexibleInstallmentDrafts(
-          [],
-          2,
-          initialFirstDate,
-          clampPaymentDay(Number(initialDay) || 15)
-        )
-      );
-    }
+    setSchedDrafts(partition.unpaidDrafts);
+    setSchedCount(String(Math.max(1, partition.unpaidDrafts.length)));
     setScheduleOpen(true);
   };
 
-  const scheduleModalCalc = useMemo(() => {
+  const scheduleModalPreview = useMemo(() => {
     const totalNum = reservation ? Number(reservation.totalAmount) : 0;
+    const paidNum = reservation ? Number(reservation.paidAmount ?? 0) : 0;
     const cnt = Math.max(1, Math.min(120, Number.parseInt(schedCount || "1", 10) || 1));
-    return calculateFlexibleInstallmentSchedule({
+    return buildReconfigurationSchedulePreview({
+      totalSaleAmount: totalNum,
+      totalRecordedPayments: paidNum,
+      preservedInstallments: schedPreserved,
       mode: schedMode,
-      totalAmount: totalNum,
       installmentCount: schedMode === "EQUAL" ? cnt : schedDrafts.length || cnt,
       drafts: schedDrafts,
       firstDueDate: schedFirstDueDate,
@@ -293,41 +294,36 @@ function ReservationDetailContent() {
     });
   }, [
     reservation,
+    schedPreserved,
     schedMode,
     schedCount,
     schedDrafts,
     schedFirstDueDate,
     schedPaymentDay,
   ]);
+  const scheduleModalCalc = scheduleModalPreview.newOutstandingCalculation;
 
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reservation) return;
-    if (!scheduleModalCalc.valid) {
+    if (!scheduleModalPreview.valid) {
       toast.error(t.reservations.scheduleValidationBlockedToast);
       return;
     }
-    const dayNum = Number(schedPaymentDay);
-    const effectiveDay = isValidPaymentDay(dayNum) ? dayNum : null;
 
     setSchedSubmitting(true);
     try {
-      const updated = await reservationsApi.updateInstallmentSchedule(reservation.id, {
+      const payload = buildReconfigurationSubmissionPayload({
         mode: schedMode,
-        installmentCount: scheduleModalCalc.installments.length,
-        firstDueDate: schedFirstDueDate || null,
-        paymentDay: effectiveDay,
-        installments: scheduleModalCalc.installments.map((inst) => ({
-          id: inst.id ?? null,
-          amount: inst.manualAmount ? Number(inst.amount.toFixed(2)) : null,
-          manualAmount: inst.manualAmount,
-          dueDate:
-            schedMode === "EQUAL" && schedFirstDueDate
-              ? null
-              : (inst.dueDate || null),
-          description: inst.description.trim() || null,
-        })),
+        firstDueDate: schedFirstDueDate,
+        paymentDay: Number(schedPaymentDay),
+        preservedInstallmentIds: schedPreserved.map((p) => p.id),
+        newOutstandingInstallments: scheduleModalCalc.installments,
       });
+      const updated = await reservationsApi.updateInstallmentSchedule(
+        reservation.id,
+        payload
+      );
       setReservation(updated);
       toast.success(t.reservations.scheduleSavedToast);
       setScheduleOpen(false);
@@ -1052,7 +1048,13 @@ function ReservationDetailContent() {
                   <button
                     type="button"
                     onClick={openScheduleModal}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    disabled={Number(reservation.outstandingBalance) <= 0}
+                    title={
+                      Number(reservation.outstandingBalance) <= 0
+                        ? t.reservations.reconfigNoOutstandingBalance
+                        : undefined
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     <span>{t.reservations.configureSchedule}</span>
@@ -1119,7 +1121,14 @@ function ReservationDetailContent() {
                           <EnumBadge category="installmentStatus" value={inst.status} />
                         </td>
                         <td className="tabular-nums px-3 py-3 text-right text-slate-700">
-                          {formatCurrency(inst.amount)}
+                          <div>{formatCurrency(inst.amount)}</div>
+                          {inst.originalAmount != null &&
+                            Math.abs(Number(inst.originalAmount) - Number(inst.amount)) > 0.001 && (
+                              <div className="text-[11px] text-slate-400">
+                                {t.reservations.reconfigOriginalAmountLabel}:{" "}
+                                {formatCurrency(inst.originalAmount)}
+                              </div>
+                            )}
                         </td>
                         <td className="tabular-nums px-3 py-3 text-right text-emerald-700">
                           {formatCurrency(inst.paidAmount)}
@@ -1353,7 +1362,7 @@ function ReservationDetailContent() {
             <button
               type="submit"
               form="configure-installment-schedule-form"
-              disabled={schedSubmitting || !scheduleModalCalc.valid}
+              disabled={schedSubmitting || !scheduleModalPreview.valid}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               {schedSubmitting ? t.common.saving : t.common.save}
@@ -1366,7 +1375,11 @@ function ReservationDetailContent() {
           onSubmit={(e) => void handleSaveSchedule(e)}
         >
           <InstallmentScheduleConfigurator
-            totalAmount={reservation ? Number(reservation.totalAmount) : 0}
+            totalAmount={reservation ? Number(reservation.outstandingBalance) : 0}
+            isReconfiguration
+            totalSaleAmount={reservation ? Number(reservation.totalAmount) : 0}
+            totalRecordedPayments={reservation ? Number(reservation.paidAmount ?? 0) : 0}
+            preservedInstallments={schedPreserved}
             mode={schedMode}
             onModeChange={setSchedMode}
             installmentCount={schedCount}

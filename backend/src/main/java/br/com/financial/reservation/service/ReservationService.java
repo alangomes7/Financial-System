@@ -673,6 +673,8 @@ public class ReservationService {
   public ReservationResponse updateInstallmentSchedule(
       UUID reservationId, UpdateReservationInstallmentScheduleRequest request) {
     UUID companyId = tenantAccessGuard.requireTenantId();
+    // Always lock Reservation FIRST to prevent deadlocks and serialize concurrent payments and
+    // schedule reconfigurations.
     Reservation reservation =
         reservationRepository
             .findByIdAndCompanyIdForUpdate(reservationId, companyId)
@@ -704,6 +706,50 @@ public class ReservationService {
             : paymentAllocationRepository.findConfirmedPaidTotalsByInstallmentMap(
                 companyId, existingIds);
 
+    BigDecimal totalRecordedPayments =
+        reservationPaymentRepository
+            .sumConfirmedAmountByCompanyIdAndReservationId(companyId, reservationId)
+            .setScale(2, RoundingMode.HALF_UP);
+    BigDecimal agreedTotal = reservation.getTotalAmount().setScale(2, RoundingMode.HALF_UP);
+    BigDecimal totalOutstandingBalance =
+        agreedTotal.subtract(totalRecordedPayments).setScale(2, RoundingMode.HALF_UP);
+
+    if (totalOutstandingBalance.compareTo(ZERO) <= 0) {
+      throw new ConflictException(
+          "Cannot reconfigure installments when there is no outstanding balance remaining");
+    }
+
+    // Partition installments into fully paid (immutable), partially paid (paid amount preserved,
+    // remaining balance redistributed), and unpaid (replaced by the new outstanding schedule).
+    List<ReservationInstallment> fullyPaid = new ArrayList<>();
+    List<ReservationInstallment> partiallyPaid = new ArrayList<>();
+    List<ReservationInstallment> preserved = new ArrayList<>();
+    List<ReservationInstallment> unpaid = new ArrayList<>();
+    Set<UUID> fullyPaidIds = new java.util.HashSet<>();
+    Set<UUID> partiallyPaidIds = new java.util.HashSet<>();
+    Set<UUID> preservedIds = new java.util.HashSet<>();
+
+    for (ReservationInstallment inst : existing) {
+      BigDecimal confirmedPaid =
+          paidByInstallmentId.getOrDefault(inst.getId(), ZERO).setScale(2, RoundingMode.HALF_UP);
+      BigDecimal instAmount = inst.getAmount().setScale(2, RoundingMode.HALF_UP);
+      if (confirmedPaid.compareTo(ZERO) > 0) {
+        if (instAmount.subtract(confirmedPaid).compareTo(ZERO) <= 0) {
+          fullyPaid.add(inst);
+          fullyPaidIds.add(inst.getId());
+        } else {
+          partiallyPaid.add(inst);
+          partiallyPaidIds.add(inst.getId());
+        }
+        preserved.add(inst);
+        preservedIds.add(inst.getId());
+      } else {
+        unpaid.add(inst);
+      }
+    }
+
+    // Identify unpaid installments that still hold historical (cancelled/refunded) payment records
+    // or allocations so they are reused rather than deleted.
     Set<UUID> installmentsWithAnyPaymentRecord = new java.util.HashSet<>();
     for (ReservationPayment p :
         reservationPaymentRepository
@@ -717,9 +763,34 @@ public class ReservationService {
         paymentAllocationRepository.findAllByCompanyIdAndReservationId(companyId, reservationId)) {
       installmentsWithAnyPaymentRecord.add(pa.getInstallmentId());
     }
+    List<ReservationInstallment> unpaidWithPaymentRecords =
+        unpaid.stream()
+            .filter(u -> installmentsWithAnyPaymentRecord.contains(u.getId()))
+            .toList();
 
-    BigDecimal agreedTotal = reservation.getTotalAmount().setScale(2, RoundingMode.HALF_UP);
-    List<GeneratedInstallment> resolvedSchedule;
+    // Validate any explicitly provided installment IDs up front before recalculation.
+    if (request.installments() != null && !request.installments().isEmpty()) {
+      Set<UUID> seenIds = new java.util.HashSet<>();
+      for (ReservationInstallmentInputRequest in : request.installments()) {
+        if (in.id() != null) {
+          if (!existingById.containsKey(in.id())) {
+            throw new ResourceNotFoundException(
+                "Installment not found in this reservation: " + in.id());
+          }
+          if (!seenIds.add(in.id())) {
+            throw new BadRequestException("Duplicate installment ID in schedule: " + in.id());
+          }
+          if (preservedIds.contains(in.id())) {
+            throw new ConflictException(
+                "Paid and partially paid installments are preserved automatically and cannot be modified during reconfiguration");
+          }
+        }
+      }
+    }
+
+    Integer effectivePaymentDay =
+        request.paymentDay() != null ? request.paymentDay() : reservation.getPaymentDay();
+    List<GeneratedInstallment> newOutstandingSchedule;
 
     if (targetMode == InstallmentConfigurationMode.EQUAL) {
       int count =
@@ -727,32 +798,33 @@ public class ReservationService {
               ? request.installmentCount()
               : (request.installments() != null && !request.installments().isEmpty()
                   ? request.installments().size()
-                  : existing.size());
-      if (count < 1) {
-        throw new BadRequestException("Installment count must be at least 1");
+                  : Math.max(1, unpaid.size()));
+      if (count < 1 || count > 120) {
+        throw new BadRequestException("Installment count must be between 1 and 120");
       }
+      LocalDate firstUnpaidDueDate =
+          unpaid.stream()
+              .map(ReservationInstallment::getDueDate)
+              .filter(java.util.Objects::nonNull)
+              .findFirst()
+              .orElse(null);
       LocalDate anchorDate =
           request.firstDueDate() != null
               ? request.firstDueDate()
-              : (!existing.isEmpty() && existing.getFirst().getDueDate() != null
-                  ? existing.getFirst().getDueDate()
-                  : LocalDate.now(clock));
-      boolean applyDates =
-          request.firstDueDate() != null
-              || (!existing.isEmpty() && existing.getFirst().getDueDate() != null);
-      Integer effectivePaymentDay =
-          request.paymentDay() != null ? request.paymentDay() : reservation.getPaymentDay();
+              : (firstUnpaidDueDate != null ? firstUnpaidDueDate : LocalDate.now(clock));
+      boolean applyDates = request.firstDueDate() != null || firstUnpaidDueDate != null;
+
       List<GeneratedInstallment> equalGen =
           installmentCalculationService.generateSchedule(
-              agreedTotal,
+              totalOutstandingBalance,
               count,
               anchorDate,
               request.installmentIntervalDays(),
               effectivePaymentDay);
-      resolvedSchedule = new ArrayList<>(equalGen.size());
+      newOutstandingSchedule = new ArrayList<>(equalGen.size());
       for (int i = 0; i < equalGen.size(); i++) {
         GeneratedInstallment g = equalGen.get(i);
-        UUID matchedId = i < existing.size() ? existing.get(i).getId() : null;
+        UUID matchedId = null;
         String desc = null;
         LocalDate dueDate = applyDates ? g.dueDate() : null;
         if (request.installments() != null && i < request.installments().size()) {
@@ -764,32 +836,17 @@ public class ReservationService {
             dueDate = in.dueDate();
           }
           desc = trimDescription(in.description());
-        } else if (matchedId != null) {
-          desc = existingById.get(matchedId).getDescription();
         }
-        resolvedSchedule.add(
-            new GeneratedInstallment(g.installmentNumber(), g.amount(), dueDate, false, desc, matchedId));
-      }
-      if (request.paymentDay() != null) {
-        reservation.setPaymentDay(request.paymentDay());
+        newOutstandingSchedule.add(
+            new GeneratedInstallment(
+                g.installmentNumber(), g.amount(), dueDate, false, desc, matchedId));
       }
     } else {
       if (request.installments() == null || request.installments().isEmpty()) {
         throw new BadRequestException("Custom installment schedule requires at least one installment");
       }
-      java.util.Set<UUID> seenIds = new java.util.HashSet<>();
       List<CustomInstallmentSpec> specs = new ArrayList<>(request.installments().size());
-      for (int i = 0; i < request.installments().size(); i++) {
-        ReservationInstallmentInputRequest in = request.installments().get(i);
-        if (in.id() != null) {
-          if (!existingById.containsKey(in.id())) {
-            throw new ResourceNotFoundException(
-                "Installment not found in this reservation: " + in.id());
-          }
-          if (!seenIds.add(in.id())) {
-            throw new BadRequestException("Duplicate installment ID in schedule: " + in.id());
-          }
-        }
+      for (ReservationInstallmentInputRequest in : request.installments()) {
         specs.add(
             new CustomInstallmentSpec(
                 in.id(),
@@ -800,35 +857,76 @@ public class ReservationService {
       }
       ScheduleCalculationSummary calc =
           installmentCalculationService.generateCustomSchedule(
-              agreedTotal,
+              totalOutstandingBalance,
               specs,
               request.firstDueDate(),
               request.installmentIntervalDays(),
-              request.paymentDay() != null ? request.paymentDay() : reservation.getPaymentDay());
-      resolvedSchedule = calc.installments();
-      if (request.paymentDay() != null) {
-        reservation.setPaymentDay(request.paymentDay());
-      }
+              effectivePaymentDay);
+      newOutstandingSchedule = calc.installments();
     }
 
-    // Map unselected existing IDs positionally when possible so existing payments remain linked
-    java.util.Set<UUID> claimedExistingIds = new java.util.HashSet<>();
-    for (GeneratedInstallment g : resolvedSchedule) {
+    // Verify financial integrity invariants BEFORE any persistence mutation:
+    BigDecimal newOutstandingSum = ZERO;
+    for (GeneratedInstallment g : newOutstandingSchedule) {
+      if (g.amount() == null || g.amount().compareTo(ZERO) <= 0) {
+        throw new BadRequestException("Each new installment amount must be greater than zero");
+      }
+      newOutstandingSum = newOutstandingSum.add(g.amount()).setScale(2, RoundingMode.HALF_UP);
+    }
+    if (newOutstandingSum.compareTo(totalOutstandingBalance) != 0) {
+      throw new IllegalStateException(
+          "New outstanding schedule total ("
+              + newOutstandingSum
+              + ") does not match expected outstanding balance ("
+              + totalOutstandingBalance
+              + ")");
+    }
+    if (totalRecordedPayments.add(newOutstandingSum).compareTo(agreedTotal) != 0) {
+      throw new IllegalStateException(
+          "Financial integrity invariant violated: payments ("
+              + totalRecordedPayments
+              + ") + outstanding ("
+              + newOutstandingSum
+              + ") != total sale amount ("
+              + agreedTotal
+              + ")");
+    }
+
+    // Reuse existing unpaid installments (prioritizing ones with historical cancelled/refunded
+    // payment records so historical payment rows are never deleted or orphaned).
+    Set<UUID> claimedUnpaidIds = new java.util.HashSet<>();
+    for (GeneratedInstallment g : newOutstandingSchedule) {
       if (g.existingId() != null) {
-        claimedExistingIds.add(g.existingId());
+        claimedUnpaidIds.add(g.existingId());
       }
     }
-    List<ReservationInstallment> unclaimedExisting =
-        existing.stream().filter(e -> !claimedExistingIds.contains(e.getId())).toList();
-    int unclaimedCursor = 0;
-    List<GeneratedInstallment> alignedSchedule = new ArrayList<>(resolvedSchedule.size());
-    for (GeneratedInstallment g : resolvedSchedule) {
+    List<ReservationInstallment> unclaimedUnpaidWithPayments =
+        unpaidWithPaymentRecords.stream()
+            .filter(u -> !claimedUnpaidIds.contains(u.getId()))
+            .toList();
+    List<ReservationInstallment> unclaimedFreeUnpaid =
+        unpaid.stream()
+            .filter(
+                u ->
+                    !claimedUnpaidIds.contains(u.getId())
+                        && !installmentsWithAnyPaymentRecord.contains(u.getId()))
+            .toList();
+
+    int withPaymentsCursor = 0;
+    int freeUnpaidCursor = 0;
+    List<GeneratedInstallment> alignedNewSchedule = new ArrayList<>(newOutstandingSchedule.size());
+    for (GeneratedInstallment g : newOutstandingSchedule) {
       UUID targetId = g.existingId();
-      if (targetId == null && unclaimedCursor < unclaimedExisting.size()) {
-        targetId = unclaimedExisting.get(unclaimedCursor++).getId();
-        claimedExistingIds.add(targetId);
+      if (targetId == null) {
+        if (withPaymentsCursor < unclaimedUnpaidWithPayments.size()) {
+          targetId = unclaimedUnpaidWithPayments.get(withPaymentsCursor++).getId();
+          claimedUnpaidIds.add(targetId);
+        } else if (freeUnpaidCursor < unclaimedFreeUnpaid.size()) {
+          targetId = unclaimedFreeUnpaid.get(freeUnpaidCursor++).getId();
+          claimedUnpaidIds.add(targetId);
+        }
       }
-      alignedSchedule.add(
+      alignedNewSchedule.add(
           new GeneratedInstallment(
               g.installmentNumber(),
               g.amount(),
@@ -838,65 +936,108 @@ public class ReservationService {
               targetId));
     }
 
-    // Validate payment compatibility:
-    // 1. Any existing installment being removed must not have payment history records
-    for (ReservationInstallment oldInst : existing) {
-      if (!claimedExistingIds.contains(oldInst.getId())
-          && installmentsWithAnyPaymentRecord.contains(oldInst.getId())) {
-        throw new ConflictException(
-            "Cannot remove installment #"
-                + oldInst.getInstallmentNumber()
-                + " because it already has associated payment records");
-      }
+    if (withPaymentsCursor < unclaimedUnpaidWithPayments.size()) {
+      throw new ConflictException(
+          "Cannot reduce unpaid installments below the number of installments with historical payment records ("
+              + unpaidWithPaymentRecords.size()
+              + ")");
     }
 
-    // 2. Any retained installment with confirmed payments cannot have its scheduled amount set below
-    //    the already paid amount
-    for (GeneratedInstallment g : alignedSchedule) {
-      if (g.existingId() != null) {
-        BigDecimal confirmedPaidForInst =
-            paidByInstallmentId
-                .getOrDefault(g.existingId(), ZERO)
-                .setScale(2, RoundingMode.HALF_UP);
-        if (confirmedPaidForInst.compareTo(g.amount()) > 0) {
-          throw new ConflictException(
-              "Installment #"
-                  + g.installmentNumber()
-                  + " scheduled amount ("
-                  + g.amount()
-                  + ") cannot be lower than already confirmed payments ("
-                  + confirmedPaidForInst
-                  + ")");
+    // Delete unclaimed free unpaid installments. Clean up only obsolete balance adjustment rows
+    // referencing deleted free unpaid rows; NEVER delete payments or payment_allocations.
+    List<ReservationInstallment> toDeleteUnpaid =
+        unpaid.stream().filter(u -> !claimedUnpaidIds.contains(u.getId())).toList();
+    if (!toDeleteUnpaid.isEmpty()) {
+      Set<UUID> toDeleteUnpaidIds =
+          toDeleteUnpaid.stream().map(ReservationInstallment::getId).collect(Collectors.toSet());
+      List<br.com.financial.payment.entity.InstallmentBalanceAdjustment> obsoleteAdjustments =
+          balanceAdjustmentRepository
+              .findAllByCompanyIdAndReservationIdOrderByCreatedAtAsc(companyId, reservationId)
+              .stream()
+              .filter(
+                  adj ->
+                      toDeleteUnpaidIds.contains(adj.getSourceInstallmentId())
+                          || toDeleteUnpaidIds.contains(adj.getTargetInstallmentId()))
+              .toList();
+      if (!obsoleteAdjustments.isEmpty()) {
+        balanceAdjustmentRepository.deleteAll(obsoleteAdjustments);
+        balanceAdjustmentRepository.flush();
+      }
+      reservationInstallmentRepository.deleteAll(toDeleteUnpaid);
+      reservationInstallmentRepository.flush();
+    }
+
+    // Assign final sequential installment numbers:
+    //   1 .. K       -> preserved historical installments (fully paid & partially paid)
+    //   K+1 .. K+M   -> newly configured outstanding installments
+    int tempOffset =
+        Math.max(
+            10000,
+            existing.stream().mapToInt(ReservationInstallment::getInstallmentNumber).max().orElse(0)
+                + 1000);
+    List<ReservationInstallment> toTempOffset = new ArrayList<>();
+    List<ReservationInstallment> toSave = new ArrayList<>();
+
+    int nextNumber = 1;
+    for (ReservationInstallment inst : preserved) {
+      int targetNumber = nextNumber++;
+      boolean numberChanged = inst.getInstallmentNumber() != targetNumber;
+      if (fullyPaidIds.contains(inst.getId())) {
+        // Fully paid installments must remain 100% untouched unless re-indexing is strictly needed.
+        if (numberChanged) {
+          inst.setInstallmentNumber(tempOffset + targetNumber);
+          toTempOffset.add(inst);
+        }
+      } else if (partiallyPaidIds.contains(inst.getId())) {
+        // Partially paid installment: preserve originalAmount, dueDate, manualAmount, description,
+        // and all historical payment records; settle current amount to confirmedPaidAmount so its
+        // unpaid balance moves into the new schedule without duplicating debt.
+        if (numberChanged) {
+          inst.setInstallmentNumber(tempOffset + targetNumber);
+          toTempOffset.add(inst);
         }
       }
     }
 
-    // Persist changes safely avoiding unique (reservation_id, installment_number) collisions:
-    // 1. Delete removed installments first
-    List<ReservationInstallment> toDelete =
-        existing.stream().filter(e -> !claimedExistingIds.contains(e.getId())).toList();
-    if (!toDelete.isEmpty()) {
-      reservationInstallmentRepository.deleteAll(toDelete);
-      reservationInstallmentRepository.flush();
-    }
-
-    // 2. Temporarily offset retained installment numbers if reordering could collide
-    List<ReservationInstallment> retainedEntities = new ArrayList<>();
-    int tempOffset = 10000;
-    for (GeneratedInstallment g : alignedSchedule) {
+    for (GeneratedInstallment g : alignedNewSchedule) {
+      int targetNumber = nextNumber++;
       if (g.existingId() != null) {
         ReservationInstallment entity = existingById.get(g.existingId());
-        entity.setInstallmentNumber(tempOffset + g.installmentNumber());
-        retainedEntities.add(entity);
+        if (entity.getInstallmentNumber() != targetNumber) {
+          entity.setInstallmentNumber(tempOffset + targetNumber);
+          toTempOffset.add(entity);
+        }
       }
     }
-    if (!retainedEntities.isEmpty()) {
-      reservationInstallmentRepository.saveAllAndFlush(retainedEntities);
+
+    if (!toTempOffset.isEmpty()) {
+      reservationInstallmentRepository.saveAllAndFlush(toTempOffset);
     }
 
-    // 3. Apply final numbers, amounts, due dates, manual indicators, and descriptions
-    List<ReservationInstallment> finalEntities = new ArrayList<>(alignedSchedule.size());
-    for (GeneratedInstallment g : alignedSchedule) {
+    // Apply final state for preserved rows (skipping untouched fully paid rows entirely) and new rows
+    nextNumber = 1;
+    for (ReservationInstallment inst : preserved) {
+      int targetNumber = nextNumber++;
+      boolean numberChanged = inst.getInstallmentNumber() != targetNumber;
+      if (fullyPaidIds.contains(inst.getId())) {
+        if (numberChanged) {
+          inst.setInstallmentNumber(targetNumber);
+          toSave.add(inst);
+        }
+      } else if (partiallyPaidIds.contains(inst.getId())) {
+        BigDecimal confirmedPaid =
+            paidByInstallmentId.getOrDefault(inst.getId(), ZERO).setScale(2, RoundingMode.HALF_UP);
+        boolean amountChanged = inst.getAmount().setScale(2, RoundingMode.HALF_UP).compareTo(confirmedPaid) != 0;
+        if (numberChanged || amountChanged) {
+          inst.setInstallmentNumber(targetNumber);
+          inst.setAmount(confirmedPaid);
+          toSave.add(inst);
+        }
+      }
+    }
+
+    for (GeneratedInstallment g : alignedNewSchedule) {
+      int targetNumber = nextNumber++;
       ReservationInstallment entity;
       if (g.existingId() != null) {
         entity = existingById.get(g.existingId());
@@ -905,17 +1046,24 @@ public class ReservationService {
         entity.setCompanyId(companyId);
         entity.setReservationId(reservationId);
       }
-      entity.setInstallmentNumber(g.installmentNumber());
+      entity.setInstallmentNumber(targetNumber);
       entity.setAmount(g.amount());
       entity.setOriginalAmount(g.amount());
       entity.setDueDate(g.dueDate());
       entity.setManualAmount(g.manualAmount());
       entity.setDescription(g.description());
-      finalEntities.add(entity);
+      toSave.add(entity);
     }
-    reservationInstallmentRepository.saveAllAndFlush(finalEntities);
 
+    if (!toSave.isEmpty()) {
+      reservationInstallmentRepository.saveAllAndFlush(toSave);
+    }
+
+    if (request.paymentDay() != null) {
+      reservation.setPaymentDay(request.paymentDay());
+    }
     reservation.setInstallmentConfigurationMode(targetMode);
+    reservation.setUpdatedAt(Instant.now(clock));
     reservation = reservationRepository.saveAndFlush(reservation);
 
     return loadEnrichedResponse(companyId, reservation);
@@ -1441,8 +1589,73 @@ public class ReservationService {
     Map<UUID, BigDecimal> paidByInst =
         paymentAllocationRepository.findConfirmedPaidTotalsByInstallmentMap(
             companyId, existingIds);
+    BigDecimal totalConfirmedPaid =
+        reservationPaymentRepository
+            .sumConfirmedAmountByCompanyIdAndReservationId(companyId, reservation.getId())
+            .setScale(2, RoundingMode.HALF_UP);
 
-    boolean anyManual = existing.stream().anyMatch(ReservationInstallment::isManualAmount);
+    // Exclude fully paid installments from any modification when the agreed sale total changes.
+    List<ReservationInstallment> open = new ArrayList<>();
+    BigDecimal fullyPaidSum = ZERO;
+    BigDecimal allocatedConfirmedSum = ZERO;
+    for (ReservationInstallment cur : existing) {
+      BigDecimal paid =
+          paidByInst.getOrDefault(cur.getId(), ZERO).setScale(2, RoundingMode.HALF_UP);
+      BigDecimal amt = cur.getAmount().setScale(2, RoundingMode.HALF_UP);
+      allocatedConfirmedSum = allocatedConfirmedSum.add(paid);
+      if (paid.compareTo(ZERO) > 0 && amt.subtract(paid).compareTo(ZERO) <= 0) {
+        fullyPaidSum = fullyPaidSum.add(amt);
+      } else {
+        open.add(cur);
+      }
+    }
+
+    BigDecimal unassignedConfirmedPaid =
+        totalConfirmedPaid.subtract(allocatedConfirmedSum).max(ZERO).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal openTargetTotal =
+        nextTotal.subtract(fullyPaidSum).subtract(unassignedConfirmedPaid).setScale(2, RoundingMode.HALF_UP);
+    if (openTargetTotal.compareTo(ZERO) < 0) {
+      throw new ConflictException(
+          "Cannot update total amount below the sum of fully paid installments and recorded payments");
+    }
+
+    if (open.isEmpty()) {
+      if (openTargetTotal.compareTo(ZERO) > 0) {
+        int nextNumber =
+            existing.stream().mapToInt(ReservationInstallment::getInstallmentNumber).max().orElse(0)
+                + 1;
+        ReservationInstallment additional = new ReservationInstallment();
+        additional.setCompanyId(companyId);
+        additional.setReservationId(reservation.getId());
+        additional.setInstallmentNumber(nextNumber);
+        additional.setAmount(openTargetTotal);
+        additional.setOriginalAmount(openTargetTotal);
+        additional.setDueDate(null);
+        additional.setManualAmount(false);
+        reservationInstallmentRepository.saveAndFlush(additional);
+      }
+      return;
+    }
+
+    if (openTargetTotal.compareTo(ZERO) == 0) {
+      for (ReservationInstallment cur : open) {
+        BigDecimal paidForInst =
+            paidByInst.getOrDefault(cur.getId(), ZERO).setScale(2, RoundingMode.HALF_UP);
+        if (paidForInst.compareTo(ZERO) > 0) {
+          throw new ConflictException(
+              "Cannot update total amount because installment #"
+                  + cur.getInstallmentNumber()
+                  + " already has confirmed payments ("
+                  + paidForInst
+                  + ")");
+        }
+      }
+      reservationInstallmentRepository.deleteAll(open);
+      reservationInstallmentRepository.flush();
+      return;
+    }
+
+    boolean anyManual = open.stream().anyMatch(ReservationInstallment::isManualAmount);
     InstallmentConfigurationMode mode =
         reservation.getInstallmentConfigurationMode() != null
             ? reservation.getInstallmentConfigurationMode()
@@ -1451,15 +1664,15 @@ public class ReservationService {
     List<GeneratedInstallment> recalculated;
     if (mode == InstallmentConfigurationMode.EQUAL && !anyManual) {
       LocalDate anchor =
-          existing.getFirst().getDueDate() != null
-              ? existing.getFirst().getDueDate()
+          open.getFirst().getDueDate() != null
+              ? open.getFirst().getDueDate()
               : LocalDate.now(clock);
       List<GeneratedInstallment> equal =
           installmentCalculationService.generateSchedule(
-              nextTotal, existing.size(), anchor, null, reservation.getPaymentDay());
+              openTargetTotal, open.size(), anchor, null, reservation.getPaymentDay());
       recalculated = new ArrayList<>(equal.size());
       for (int i = 0; i < equal.size(); i++) {
-        ReservationInstallment cur = existing.get(i);
+        ReservationInstallment cur = open.get(i);
         recalculated.add(
             new GeneratedInstallment(
                 cur.getInstallmentNumber(),
@@ -1471,7 +1684,7 @@ public class ReservationService {
       }
     } else {
       List<CustomInstallmentSpec> specs =
-          existing.stream()
+          open.stream()
               .map(
                   cur ->
                       new CustomInstallmentSpec(
@@ -1484,12 +1697,12 @@ public class ReservationService {
       recalculated =
           installmentCalculationService
               .generateCustomSchedule(
-                  nextTotal, specs, null, null, reservation.getPaymentDay())
+                  openTargetTotal, specs, null, null, reservation.getPaymentDay())
               .installments();
     }
 
-    for (int i = 0; i < existing.size(); i++) {
-      ReservationInstallment cur = existing.get(i);
+    for (int i = 0; i < open.size(); i++) {
+      ReservationInstallment cur = open.get(i);
       BigDecimal newAmt = recalculated.get(i).amount();
       BigDecimal paidForInst =
           paidByInst.getOrDefault(cur.getId(), ZERO).setScale(2, RoundingMode.HALF_UP);
@@ -1504,9 +1717,11 @@ public class ReservationService {
                 + ")");
       }
       cur.setAmount(newAmt);
-      cur.setOriginalAmount(newAmt);
+      if (paidForInst.compareTo(ZERO) == 0) {
+        cur.setOriginalAmount(newAmt);
+      }
     }
-    reservationInstallmentRepository.saveAll(existing);
+    reservationInstallmentRepository.saveAll(open);
   }
 
   private static String trimDescription(String value) {
