@@ -8,6 +8,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import br.com.financial.company.entity.Company;
 import br.com.financial.company.repository.CompanyRepository;
 import br.com.financial.inventory.config.InventoryRetentionProperties;
@@ -22,11 +26,20 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 
 class StockMovementRetentionCleanupServiceTest {
 
@@ -35,6 +48,7 @@ class StockMovementRetentionCleanupServiceTest {
   private CompanySettingsService companySettingsService;
   private InventoryRetentionProperties retentionProperties;
   private Clock fixedClock;
+  private ObjectProvider<StockMovementRetentionCleanupService> selfProvider;
   private StockMovementRetentionCleanupService cleanupService;
 
   private static final Instant FIXED_NOW = Instant.parse("2026-12-25T16:45:00Z");
@@ -51,7 +65,7 @@ class StockMovementRetentionCleanupServiceTest {
     retentionProperties.setReportRetentionMonths(24);
     fixedClock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
 
-    ObjectProvider<StockMovementRetentionCleanupService> selfProvider = mock(ObjectProvider.class);
+    selfProvider = mock(ObjectProvider.class);
     cleanupService =
         new StockMovementRetentionCleanupService(
             stockMovementRepository,
@@ -121,12 +135,90 @@ class StockMovementRetentionCleanupServiceTest {
 
     when(stockMovementRepository.deleteEligiblePaidTransactionMovementsOlderThan(
             eq(companyA.getId()), any(), any(), any()))
-        .thenThrow(new RuntimeException("Simulated DB failure on tenant A"));
+        .thenThrow(new DataAccessResourceFailureException("Simulated DB failure on tenant A"));
     when(stockMovementRepository.deleteEligiblePaidTransactionMovementsOlderThan(
             eq(companyB.getId()), any(), any(), any()))
         .thenReturn(3);
 
-    int totalDeleted = cleanupService.cleanupAllCompanies();
-    assertThat(totalDeleted).isEqualTo(3);
+    RecordingTransactionManager transactionManager = new RecordingTransactionManager();
+    ProxyFactory proxyFactory = new ProxyFactory(cleanupService);
+    proxyFactory.setProxyTargetClass(true);
+    proxyFactory.addAdvice(
+        new TransactionInterceptor(
+            transactionManager, new AnnotationTransactionAttributeSource()));
+    StockMovementRetentionCleanupService transactionalCleanupService =
+        (StockMovementRetentionCleanupService) proxyFactory.getProxy();
+    when(selfProvider.getObject()).thenReturn(transactionalCleanupService);
+
+    Logger logger =
+        (Logger) LoggerFactory.getLogger(StockMovementRetentionCleanupService.class);
+    ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    logAppender.start();
+    logger.addAppender(logAppender);
+
+    try {
+      int totalDeleted = transactionalCleanupService.cleanupAllCompanies();
+
+      assertThat(totalDeleted).isEqualTo(3);
+      assertThat(transactionManager.propagationBehaviors)
+          .containsExactly(
+              TransactionDefinition.PROPAGATION_REQUIRES_NEW,
+              TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+      assertThat(transactionManager.transactionOutcomes)
+          .containsExactly("rollback", "commit");
+      verify(stockMovementRepository)
+          .deleteEligiblePaidTransactionMovementsOlderThan(
+              eq(companyA.getId()), any(), any(), any());
+      verify(stockMovementRepository)
+          .deleteEligiblePaidTransactionMovementsOlderThan(
+              eq(companyB.getId()), any(), any(), any());
+      verify(selfProvider).getObject();
+
+      assertThat(logAppender.list)
+          .filteredOn(event -> event.getLevel() == Level.ERROR)
+          .singleElement()
+          .satisfies(
+              event ->
+                  assertThat(event.getFormattedMessage())
+                      .contains(
+                          "Stock movement retention cleanup failed for company "
+                              + companyA.getId(),
+                          "Simulated DB failure on tenant A"));
+      assertThat(logAppender.list)
+          .filteredOn(event -> event.getLevel() == Level.WARN)
+          .singleElement()
+          .satisfies(
+              event ->
+                  assertThat(event.getFormattedMessage())
+                      .contains("completed with 1 failure(s); deleted 3 eligible record(s)"));
+    } finally {
+      logger.detachAppender(logAppender);
+      logAppender.stop();
+    }
+  }
+
+  private static class RecordingTransactionManager extends AbstractPlatformTransactionManager {
+    private final List<Integer> propagationBehaviors = new ArrayList<>();
+    private final List<String> transactionOutcomes = new ArrayList<>();
+
+    @Override
+    protected Object doGetTransaction() {
+      return new Object();
+    }
+
+    @Override
+    protected void doBegin(Object transaction, TransactionDefinition definition) {
+      propagationBehaviors.add(definition.getPropagationBehavior());
+    }
+
+    @Override
+    protected void doCommit(DefaultTransactionStatus status) {
+      transactionOutcomes.add("commit");
+    }
+
+    @Override
+    protected void doRollback(DefaultTransactionStatus status) {
+      transactionOutcomes.add("rollback");
+    }
   }
 }
