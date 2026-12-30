@@ -1,5 +1,5 @@
 export const MIN_PAYMENT_DAY = 1;
-export const MAX_PAYMENT_DAY = 28;
+export const MAX_PAYMENT_DAY = 31;
 
 export type InstallmentConfigurationMode = "EQUAL" | "CUSTOM";
 
@@ -91,9 +91,36 @@ function parseIsoDateParts(
   return { year, month, day };
 }
 
+export function getDaysInMonth(year: number, month1Based: number): number {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+}
+
+export function resolveDueDateForYearMonth(
+  year: number,
+  month1Based: number,
+  paymentDay: number
+): string {
+  const safeDay = clampPaymentDay(paymentDay);
+  const effectiveDay = Math.min(safeDay, getDaysInMonth(year, month1Based));
+  return `${year}-${pad2(month1Based)}-${pad2(effectiveDay)}`;
+}
+
+export function wasDueDateAdjustedForShortMonth(
+  dueDate: string,
+  selectedPaymentDay: number
+): boolean {
+  if (!isValidPaymentDay(selectedPaymentDay)) return false;
+  const parts = parseIsoDateParts(dueDate);
+  if (!parts) return false;
+  return (
+    parts.day < selectedPaymentDay &&
+    parts.day === getDaysInMonth(parts.year, parts.month)
+  );
+}
+
 export function getDefaultFirstDueDate(now: Date = new Date()): string {
   const day = clampPaymentDay(now.getDate());
-  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(day)}`;
+  return resolveDueDateForYearMonth(now.getFullYear(), now.getMonth() + 1, day);
 }
 
 export function extractDayOfMonth(dateStr: string): number | null {
@@ -104,14 +131,14 @@ export function extractDayOfMonth(dateStr: string): number | null {
 export function applyPaymentDayToDateString(dateStr: string, paymentDay: number): string {
   const parts = parseIsoDateParts(dateStr);
   if (!parts) return getDefaultFirstDueDate();
-  const safeDay = clampPaymentDay(paymentDay);
-  return `${parts.year}-${pad2(parts.month)}-${pad2(safeDay)}`;
+  return resolveDueDateForYearMonth(parts.year, parts.month, paymentDay);
 }
 
 /**
- * Computes monthly due date matching backend Java LocalDate rules:
+ * Computes monthly due date matching backend Java LocalDate/YearMonth rules:
  * - offsetMonths === 0 returns firstDueDate directly
- * - offsetMonths >= 1 advances month-by-month using the fixed paymentDay (1..28)
+ * - offsetMonths >= 1 advances month-by-month using the selected paymentDay (1..31),
+ *   clamped to the last valid calendar day of the target month.
  */
 export function calculateMonthlyDueDate(
   firstDueDate: string,
@@ -126,7 +153,7 @@ export function calculateMonthlyDueDate(
   const zeroBasedMonth = parts.month - 1 + offsetMonths;
   const targetYear = parts.year + Math.floor(zeroBasedMonth / 12);
   const targetMonth = (((zeroBasedMonth % 12) + 12) % 12) + 1;
-  return `${targetYear}-${pad2(targetMonth)}-${pad2(safeDay)}`;
+  return resolveDueDateForYearMonth(targetYear, targetMonth, safeDay);
 }
 
 export function generateInstallmentSchedulePreview(
@@ -287,8 +314,9 @@ export function calculateFlexibleInstallmentSchedule(params: {
         const existing = drafts[idx];
         const paidCents = toCents(existing?.paidAmount ?? 0);
         const dueDate =
-          existing?.dueDate ||
-          (firstDueDate ? calculateMonthlyDueDate(firstDueDate, idx, safeDay) : "");
+          firstDueDate
+            ? calculateMonthlyDueDate(firstDueDate, idx, safeDay)
+            : (existing?.dueDate || "");
         let invalidReason: CalculatedFlexibleInstallment["invalidReason"];
         if (totalCents > 0 && cents <= 0) {
           hasZeroInstallment = true;
@@ -487,5 +515,62 @@ export function calculateFlexibleInstallmentSchedule(params: {
     hasNegativeAutomaticDistribution,
     hasBelowPaidInstallment,
     allManualMismatch,
+  };
+}
+
+export interface InstallmentSubmissionPayload {
+  installmentCount: number | null;
+  firstDueDate: string | null;
+  paymentDay: number | null;
+  installmentConfigurationMode: InstallmentConfigurationMode | null;
+  installments: Array<{
+    amount: number | null;
+    manualAmount: boolean;
+    dueDate: string | null;
+    description: string | null;
+  }> | null;
+}
+
+export function buildInstallmentSubmissionPayload(params: {
+  splitInstallments: boolean;
+  mode: InstallmentConfigurationMode;
+  installmentCount: number;
+  firstDueDate: string;
+  paymentDay: number;
+  calculatedInstallments: CalculatedFlexibleInstallment[];
+}): InstallmentSubmissionPayload {
+  if (!params.splitInstallments) {
+    return {
+      installmentCount: null,
+      firstDueDate: null,
+      paymentDay: null,
+      installmentConfigurationMode: null,
+      installments: null,
+    };
+  }
+
+  const count =
+    params.mode === "EQUAL"
+      ? params.installmentCount
+      : params.calculatedInstallments.length;
+
+  const validDay = isValidPaymentDay(params.paymentDay)
+    ? params.paymentDay
+    : null;
+
+  return {
+    installmentCount: count,
+    firstDueDate: params.firstDueDate ? params.firstDueDate : null,
+    paymentDay: validDay,
+    installmentConfigurationMode: params.mode,
+    installments:
+      params.mode === "CUSTOM"
+        ? params.calculatedInstallments.map((inst) => ({
+            amount: inst.manualAmount ? Number(inst.amount.toFixed(2)) : null,
+            manualAmount: inst.manualAmount,
+            dueDate: inst.dueDate || null,
+            description: inst.description.trim() || null,
+          }))
+        : null,
   };
 }

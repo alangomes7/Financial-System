@@ -24,10 +24,6 @@ import { Modal } from "@/components/ui/Modal";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
 import { PdfShareActions } from "@/components/pdf/PdfShareActions";
-import {
-  buildWhatsAppDocumentMessage,
-  formatProductNamesForMessage,
-} from "@/lib/whatsapp-share";
 import { QuickAddCustomerModal } from "@/components/quick-add/QuickAddCustomerModal";
 import { QuickAddProductModal } from "@/components/quick-add/QuickAddProductModal";
 import { InstallmentScheduleConfigurator } from "@/components/installments/InstallmentScheduleConfigurator";
@@ -47,10 +43,11 @@ import {
   isSalleRecord,
 } from "@/lib/format";
 import {
+  buildInstallmentSubmissionPayload,
   calculateFlexibleInstallmentSchedule,
   clampPaymentDay,
-  MAX_PAYMENT_DAY,
-  MIN_PAYMENT_DAY,
+  extractDayOfMonth,
+  getDefaultFirstDueDate,
   resizeFlexibleInstallmentDrafts,
   type FlexibleInstallmentDraft,
   type InstallmentConfigurationMode,
@@ -431,8 +428,14 @@ function ReservationsContent() {
     }
     const parsedTotal = centsToApiNumber(agreedTotalCents);
 
-    let parsedCount: number | null = null;
-    let parsedDay: number | null = null;
+    let installmentPayload = buildInstallmentSubmissionPayload({
+      splitInstallments: false,
+      mode: installmentMode,
+      installmentCount: 1,
+      firstDueDate,
+      paymentDay: Number(paymentDay),
+      calculatedInstallments: schedulePreviewCalc.installments,
+    });
     if (splitInstallments) {
       if (!schedulePreviewCalc.valid) {
         toast.error(t.reservations.scheduleValidationBlockedToast);
@@ -446,11 +449,14 @@ function ReservationsContent() {
         toast.error(t.common.unexpectedError);
         return;
       }
-      parsedCount = cnt;
-      const dayNum = Number(paymentDay);
-      if (firstDueDate && Number.isInteger(dayNum) && dayNum >= MIN_PAYMENT_DAY && dayNum <= MAX_PAYMENT_DAY) {
-        parsedDay = dayNum;
-      }
+      installmentPayload = buildInstallmentSubmissionPayload({
+        splitInstallments: true,
+        mode: installmentMode,
+        installmentCount: cnt,
+        firstDueDate,
+        paymentDay: Number(paymentDay),
+        calculatedInstallments: schedulePreviewCalc.installments,
+      });
     }
 
     setSubmitting(true);
@@ -467,20 +473,12 @@ function ReservationsContent() {
         expectedDeliveryDate: expectedDeliveryDate || null,
         totalAmount: Number(parsedTotal.toFixed(2)),
         notes: notes.trim() || null,
-        installmentCount: parsedCount,
-        firstDueDate: splitInstallments && firstDueDate ? firstDueDate : null,
-        paymentDay: parsedDay,
+        installmentCount: installmentPayload.installmentCount,
+        firstDueDate: installmentPayload.firstDueDate,
+        paymentDay: installmentPayload.paymentDay,
         initialStatus: createMode === "salle" ? "SALLE" : "PENDING",
-        installmentConfigurationMode: splitInstallments ? installmentMode : null,
-        installments:
-          splitInstallments && installmentMode === "CUSTOM"
-            ? schedulePreviewCalc.installments.map((inst) => ({
-                amount: inst.manualAmount ? Number(inst.amount.toFixed(2)) : null,
-                manualAmount: inst.manualAmount,
-                dueDate: inst.dueDate || null,
-                description: inst.description.trim() || null,
-              }))
-            : null,
+        installmentConfigurationMode: installmentPayload.installmentConfigurationMode,
+        installments: installmentPayload.installments,
       });
       toast.success(
         createMode === "salle" ? t.reservations.salleCreatedToast : t.reservations.createdToast
@@ -771,23 +769,6 @@ function ReservationsContent() {
                                 : `${res.customerName || "Cliente"} - ${(res.items ?? []).map((i) => i.productName).filter(Boolean).join(", ") || "Produto"} - ${new Date().toLocaleDateString("pt-BR").replace(/\//g, "-")}.pdf`
                             }
                             fetchPdf={() => reservationsApi.downloadPdf(res.id)}
-                            buildMessage={(file) =>
-                              buildWhatsAppDocumentMessage({
-                                templateWithProducts: rowIsSalle
-                                  ? t.whatsappShare.saleMessage
-                                  : t.whatsappShare.reservationMessage,
-                                templateWithoutProducts: rowIsSalle
-                                  ? t.whatsappShare.saleMessageFallback
-                                  : t.whatsappShare.reservationMessageFallback,
-                                customerName: res.customerName,
-                                products: formatProductNamesForMessage(
-                                  res.items,
-                                  t.whatsappShare.productConjunction
-                                ),
-                                ref: formatReferenceNumber(res.reservationNumber, res.id),
-                                fileName: file,
-                              })
-                            }
                             onSavedToast={
                               rowIsSalle
                                 ? t.reservations.sallePdfDownloaded
@@ -1094,16 +1075,26 @@ function ReservationsContent() {
                 onChange={(e) => {
                   const checked = e.target.checked;
                   setSplitInstallments(checked);
-                  if (checked && installmentDrafts.length === 0) {
-                    const cnt = Math.max(1, Number.parseInt(installmentCount || "2", 10) || 2);
-                    setInstallmentDrafts(
-                      resizeFlexibleInstallmentDrafts(
-                        [],
-                        cnt,
-                        firstDueDate,
-                        clampPaymentDay(Number(paymentDay) || 15)
-                      )
-                    );
+                  if (checked) {
+                    const effectiveFirstDate = firstDueDate || getDefaultFirstDueDate();
+                    const effectiveDay = firstDueDate
+                      ? clampPaymentDay(Number(paymentDay) || 15)
+                      : (extractDayOfMonth(effectiveFirstDate) ?? 15);
+                    if (!firstDueDate) {
+                      setFirstDueDate(effectiveFirstDate);
+                      setPaymentDay(String(effectiveDay));
+                    }
+                    if (installmentDrafts.length === 0) {
+                      const cnt = Math.max(1, Number.parseInt(installmentCount || "2", 10) || 2);
+                      setInstallmentDrafts(
+                        resizeFlexibleInstallmentDrafts(
+                          [],
+                          cnt,
+                          effectiveFirstDate,
+                          effectiveDay
+                        )
+                      );
+                    }
                   }
                 }}
                 className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"

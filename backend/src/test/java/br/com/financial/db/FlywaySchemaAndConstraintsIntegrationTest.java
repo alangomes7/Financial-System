@@ -11,12 +11,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest {
 
   @Test
-  void shouldHaveAppliedFlywayMigrationsV1ThroughV32() {
+  void shouldHaveAppliedFlywayMigrationsV1ThroughV33() {
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(32);
+    assertThat(appliedCount).isEqualTo(33);
   }
 
   @Test
@@ -512,14 +512,35 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
 
     UUID reservationA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, payment_day, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         reservationA,
         companyA,
         customerA,
         1,
         40.00,
         0.00,
+        31,
         "PENDING");
+
+    // V33: payment_day 29 and 30 allowed; 0 and 32 rejected
+    jdbcTemplate.update(
+        "UPDATE reservations SET payment_day = ? WHERE id = ?", 29, reservationA);
+    jdbcTemplate.update(
+        "UPDATE reservations SET payment_day = ? WHERE id = ?", 30, reservationA);
+    jdbcTemplate.update(
+        "UPDATE reservations SET payment_day = ? WHERE id = ?", 31, reservationA);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "UPDATE reservations SET payment_day = ? WHERE id = ?", 0, reservationA))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "UPDATE reservations SET payment_day = ? WHERE id = ?", 32, reservationA))
+        .isInstanceOf(DataIntegrityViolationException.class);
 
     // Reservation item non-positive quantity check constraint
     assertThatThrownBy(

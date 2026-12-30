@@ -1,8 +1,10 @@
 package br.com.financial.installment.controller;
 
 import br.com.financial.installment.dto.InstallmentResponse;
+import br.com.financial.installment.dto.UpcomingPaymentsPageResponse;
 import br.com.financial.installment.dto.UpdateInstallmentDueDateRequest;
 import br.com.financial.installment.entity.InstallmentStatus;
+import br.com.financial.installment.entity.UpcomingPaymentStatus;
 import br.com.financial.installment.service.InstallmentService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -32,6 +34,18 @@ public class InstallmentController {
       @RequestParam(required = false) InstallmentStatus status,
       @RequestParam(required = false) Boolean overdueOnly) {
     return ResponseEntity.ok(installmentService.listInstallments(saleId, status, overdueOnly));
+  }
+
+  @GetMapping("/upcoming")
+  public ResponseEntity<UpcomingPaymentsPageResponse> listUpcomingPayments(
+      @RequestParam(required = false) UUID customerId,
+      @RequestParam(required = false) UpcomingPaymentStatus status,
+      @RequestParam(required = false) String search,
+      @RequestParam(defaultValue = "asc") String sortDir,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "10") int size) {
+    return ResponseEntity.ok(
+        installmentService.listUpcomingPayments(customerId, status, search, sortDir, page, size));
   }
 
   @GetMapping("/{id}")

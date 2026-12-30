@@ -73,6 +73,7 @@ export function getStatusTone(status: string): BadgeTone {
     case "UNPAID":
     case "LOW_STOCK":
     case "ADJUSTMENT":
+    case "DUE_TODAY":
       return "warning";
     case "OVERDUE":
     case "FAILED":
@@ -84,6 +85,7 @@ export function getStatusTone(status: string): BadgeTone {
     case "INACTIVE":
     case "DISCONNECTED":
     case "CANCELLATION":
+    case "UPCOMING":
       return "neutral";
     case "SALE":
     case "SALLE":
@@ -105,6 +107,7 @@ export function EnumBadge({
     | "reservationStatus"
     | "reservationFinancialStatus"
     | "installmentStatus"
+    | "upcomingPaymentStatus"
     | "paymentMethod"
     | "paymentStatus"
     | "stockMovementType";

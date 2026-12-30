@@ -22,6 +22,7 @@ import {
   RegisterPaymentModal,
   type PayableInstallmentTarget,
 } from "@/components/payments/RegisterPaymentModal";
+import { UpcomingPaymentsTable } from "@/components/payments/UpcomingPaymentsTable";
 import { dashboardApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -61,6 +62,7 @@ export default function DashboardPage() {
   const [reloading, setReloading] = useState(false);
   const loading = reloading || loadedKey !== requestKey;
   const [payTarget, setPayTarget] = useState<PayableInstallmentTarget | null>(null);
+  const [upcomingRefreshKey, setUpcomingRefreshKey] = useState(0);
 
   const fetchAll = useCallback(
     async (isActive: () => boolean = () => true) => {
@@ -124,6 +126,7 @@ export default function DashboardPage() {
 
   const loadAll = useCallback(async () => {
     setReloading(true);
+    setUpcomingRefreshKey((k) => k + 1);
     try {
       await fetchAll();
     } finally {
@@ -224,6 +227,14 @@ export default function DashboardPage() {
               </Link>
             </section>
           )}
+
+          {/* Upcoming Payments Table */}
+          <section id="upcoming-payments">
+            <UpcomingPaymentsTable
+              refreshTrigger={upcomingRefreshKey}
+              onPaymentRegistered={() => fetchAll()}
+            />
+          </section>
 
           {/* Monthly Financial Report */}
           <section

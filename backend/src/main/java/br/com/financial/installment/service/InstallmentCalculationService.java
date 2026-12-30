@@ -4,6 +4,7 @@ import br.com.financial.common.exception.BadRequestException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -14,7 +15,7 @@ import org.springframework.util.StringUtils;
 public class InstallmentCalculationService {
 
   public static final int MIN_PAYMENT_DAY = 1;
-  public static final int MAX_PAYMENT_DAY = 28;
+  public static final int MAX_PAYMENT_DAY = 31;
   private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
 
   public record GeneratedInstallment(
@@ -78,9 +79,8 @@ public class InstallmentCalculationService {
     if (intervalDays != null && intervalDays < 1) {
       throw new BadRequestException("Installment interval days must be at least 1");
     }
-    if (paymentDay != null && (paymentDay < MIN_PAYMENT_DAY || paymentDay > MAX_PAYMENT_DAY)) {
-      throw new BadRequestException(
-          "Payment day must be between " + MIN_PAYMENT_DAY + " and " + MAX_PAYMENT_DAY);
+    if (paymentDay != null) {
+      validatePaymentDay(paymentDay);
     }
 
     BigDecimal normalizedTotal = normalizeMoneyExactOrHalfUp(totalAmount);
@@ -145,9 +145,8 @@ public class InstallmentCalculationService {
     if (intervalDays != null && intervalDays < 1) {
       throw new BadRequestException("Installment interval days must be at least 1");
     }
-    if (paymentDay != null && (paymentDay < MIN_PAYMENT_DAY || paymentDay > MAX_PAYMENT_DAY)) {
-      throw new BadRequestException(
-          "Payment day must be between " + MIN_PAYMENT_DAY + " and " + MAX_PAYMENT_DAY);
+    if (paymentDay != null) {
+      validatePaymentDay(paymentDay);
     }
 
     BigDecimal normalizedTotal = normalizeMoneyExactOrHalfUp(totalAmount);
@@ -306,10 +305,7 @@ public class InstallmentCalculationService {
     if (firstDueDate == null) {
       throw new BadRequestException("First due date is required");
     }
-    if (paymentDay < MIN_PAYMENT_DAY || paymentDay > MAX_PAYMENT_DAY) {
-      throw new BadRequestException(
-          "Payment day must be between " + MIN_PAYMENT_DAY + " and " + MAX_PAYMENT_DAY);
-    }
+    validatePaymentDay(paymentDay);
     List<LocalDate> dueDates = new ArrayList<>(count);
     for (int i = 0; i < count; i++) {
       dueDates.add(calculateMonthlyDueDate(firstDueDate, i, paymentDay));
@@ -317,7 +313,39 @@ public class InstallmentCalculationService {
     return dueDates;
   }
 
-  private static LocalDate resolveAutoDueDate(
+  public void validatePaymentDay(int paymentDay) {
+    if (paymentDay < MIN_PAYMENT_DAY || paymentDay > MAX_PAYMENT_DAY) {
+      throw new BadRequestException(
+          "Payment day must be between " + MIN_PAYMENT_DAY + " and " + MAX_PAYMENT_DAY);
+    }
+  }
+
+  public LocalDate resolveDueDateForMonth(YearMonth targetMonth, int paymentDay) {
+    if (targetMonth == null) {
+      throw new BadRequestException("Target month is required");
+    }
+    validatePaymentDay(paymentDay);
+    int effectiveDay = Math.min(paymentDay, targetMonth.lengthOfMonth());
+    return targetMonth.atDay(effectiveDay);
+  }
+
+  public LocalDate calculateMonthlyDueDate(
+      LocalDate firstDueDate, int monthOffset, int paymentDay) {
+    if (firstDueDate == null) {
+      throw new BadRequestException("First due date is required");
+    }
+    if (monthOffset < 0) {
+      throw new BadRequestException("Month offset must be non-negative");
+    }
+    validatePaymentDay(paymentDay);
+    if (monthOffset == 0) {
+      return firstDueDate;
+    }
+    YearMonth targetMonth = YearMonth.from(firstDueDate).plusMonths(monthOffset);
+    return resolveDueDateForMonth(targetMonth, paymentDay);
+  }
+
+  private LocalDate resolveAutoDueDate(
       LocalDate firstDueDate, Integer intervalDays, Integer paymentDay, int zeroBasedIndex) {
     if (firstDueDate == null) {
       return null;
@@ -329,14 +357,6 @@ public class InstallmentCalculationService {
       return firstDueDate.plusMonths(zeroBasedIndex);
     }
     return firstDueDate.plusDays((long) zeroBasedIndex * intervalDays);
-  }
-
-  private static LocalDate calculateMonthlyDueDate(
-      LocalDate firstDueDate, int monthOffset, int paymentDay) {
-    if (monthOffset == 0) {
-      return firstDueDate;
-    }
-    return firstDueDate.plusMonths(monthOffset).withDayOfMonth(paymentDay);
   }
 
   private static BigDecimal normalizeMoneyExactOrHalfUp(BigDecimal value) {

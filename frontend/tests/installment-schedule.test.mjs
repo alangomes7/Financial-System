@@ -1,23 +1,166 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { ptBR } from "../src/lib/translations/pt-BR.ts";
 import {
   applyPaymentDayToDateString,
+  buildInstallmentSubmissionPayload,
   calculateFlexibleInstallmentSchedule,
   calculateMonthlyDueDate,
   extractDayOfMonth,
   generateInstallmentSchedulePreview,
+  getDaysInMonth,
   isValidPaymentDay,
   resizeFlexibleInstallmentDrafts,
+  resolveDueDateForYearMonth,
+  wasDueDateAdjustedForShortMonth,
 } from "../src/lib/installment-schedule.ts";
 
-test("payment day validation accepts 1..28 and rejects 0, 29, 30, 31", () => {
+test("payment day validation accepts 1..31 and rejects invalid values", () => {
   assert.equal(isValidPaymentDay(1), true);
   assert.equal(isValidPaymentDay(15), true);
   assert.equal(isValidPaymentDay(28), true);
+  assert.equal(isValidPaymentDay(29), true);
+  assert.equal(isValidPaymentDay(30), true);
+  assert.equal(isValidPaymentDay(31), true);
   assert.equal(isValidPaymentDay(0), false);
-  assert.equal(isValidPaymentDay(29), false);
-  assert.equal(isValidPaymentDay(30), false);
-  assert.equal(isValidPaymentDay(31), false);
+  assert.equal(isValidPaymentDay(-1), false);
+  assert.equal(isValidPaymentDay(32), false);
+  assert.equal(isValidPaymentDay(15.5), false);
+  assert.equal(isValidPaymentDay(Number.NaN), false);
+});
+
+test("month length clamping handles February, leap years, 30-day months, and year boundaries", () => {
+  assert.equal(getDaysInMonth(2027, 1), 31);
+  assert.equal(getDaysInMonth(2027, 2), 28);
+  assert.equal(getDaysInMonth(2028, 2), 29);
+  assert.equal(getDaysInMonth(2027, 4), 30);
+
+  assert.equal(resolveDueDateForYearMonth(2027, 1, 31), "2027-01-31");
+  assert.equal(resolveDueDateForYearMonth(2027, 2, 31), "2027-02-28");
+  assert.equal(resolveDueDateForYearMonth(2028, 2, 31), "2028-02-29");
+  assert.equal(resolveDueDateForYearMonth(2027, 4, 31), "2027-04-30");
+  assert.equal(resolveDueDateForYearMonth(2027, 2, 30), "2027-02-28");
+  assert.equal(resolveDueDateForYearMonth(2028, 2, 29), "2028-02-29");
+  assert.equal(resolveDueDateForYearMonth(2027, 2, 29), "2027-02-28");
+  assert.equal(resolveDueDateForYearMonth(2027, 2, 15), "2027-02-15");
+
+  assert.equal(applyPaymentDayToDateString("2027-02-10", 31), "2027-02-28");
+  assert.equal(applyPaymentDayToDateString("2028-02-10", 31), "2028-02-29");
+
+  assert.equal(wasDueDateAdjustedForShortMonth("2027-02-28", 31), true);
+  assert.equal(wasDueDateAdjustedForShortMonth("2028-02-29", 31), true);
+  assert.equal(wasDueDateAdjustedForShortMonth("2027-04-30", 31), true);
+  assert.equal(wasDueDateAdjustedForShortMonth("2027-01-31", 31), false);
+  assert.equal(wasDueDateAdjustedForShortMonth("2027-02-15", 15), false);
+
+  const day31AcrossYearAndLeap = Array.from({ length: 15 }, (_, idx) =>
+    calculateMonthlyDueDate("2026-12-31", idx, 31)
+  );
+  assert.deepEqual(day31AcrossYearAndLeap, [
+    "2026-12-31",
+    "2027-01-31",
+    "2027-02-28",
+    "2027-03-31",
+    "2027-04-30",
+    "2027-05-31",
+    "2027-06-30",
+    "2027-07-31",
+    "2027-08-31",
+    "2027-09-30",
+    "2027-10-31",
+    "2027-11-30",
+    "2027-12-31",
+    "2028-01-31",
+    "2028-02-29",
+  ]);
+});
+
+test("preview updates immediately when due day changes even with stale draft dates", () => {
+  const staleDrafts = [
+    { id: null, key: "d1", manualAmount: false, amountInput: "", dueDate: "2027-01-15", description: "" },
+    { id: null, key: "d2", manualAmount: false, amountInput: "", dueDate: "2027-02-15", description: "" },
+    { id: null, key: "d3", manualAmount: false, amountInput: "", dueDate: "2027-03-15", description: "" },
+    { id: null, key: "d4", manualAmount: false, amountInput: "", dueDate: "2027-04-15", description: "" },
+  ];
+
+  const updated = calculateFlexibleInstallmentSchedule({
+    mode: "EQUAL",
+    totalAmount: 400,
+    installmentCount: 4,
+    drafts: staleDrafts,
+    firstDueDate: "2027-01-31",
+    paymentDay: 31,
+  });
+
+  assert.deepEqual(
+    updated.installments.map((i) => i.dueDate),
+    ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"]
+  );
+});
+
+test("buildInstallmentSubmissionPayload submits selected due day (1..31) and excludes invalid values", () => {
+  const validPayload = buildInstallmentSubmissionPayload({
+    splitInstallments: true,
+    mode: "EQUAL",
+    installmentCount: 4,
+    firstDueDate: "2027-01-31",
+    paymentDay: 31,
+    calculatedInstallments: [],
+  });
+  assert.deepEqual(validPayload, {
+    installmentCount: 4,
+    firstDueDate: "2027-01-31",
+    paymentDay: 31,
+    installmentConfigurationMode: "EQUAL",
+    installments: null,
+  });
+
+  const invalidDayPayload = buildInstallmentSubmissionPayload({
+    splitInstallments: true,
+    mode: "EQUAL",
+    installmentCount: 4,
+    firstDueDate: "2027-01-31",
+    paymentDay: 32,
+    calculatedInstallments: [],
+  });
+  assert.equal(invalidDayPayload.paymentDay, null);
+
+  const zeroDayPayload = buildInstallmentSubmissionPayload({
+    splitInstallments: true,
+    mode: "EQUAL",
+    installmentCount: 4,
+    firstDueDate: "2027-01-31",
+    paymentDay: 0,
+    calculatedInstallments: [],
+  });
+  assert.equal(zeroDayPayload.paymentDay, null);
+});
+
+test("InstallmentScheduleConfigurator exposes pt-BR due day label, helper text, and 1..31 selector", () => {
+  assert.equal(ptBR.reservations.paymentDayOptional, "Dia de vencimento das parcelas");
+  assert.equal(
+    ptBR.sales.paymentDayHint,
+    "Nos meses sem esse dia, o vencimento será ajustado para o último dia do mês."
+  );
+
+  const configuratorSrc = fs.readFileSync(
+    path.resolve("src/components/installments/InstallmentScheduleConfigurator.tsx"),
+    "utf8"
+  );
+  const reservationsPageSrc = fs.readFileSync(
+    path.resolve("src/app/reservations/page.tsx"),
+    "utf8"
+  );
+
+  assert.equal(configuratorSrc.includes('id="installment-payment-day"'), true);
+  assert.equal(configuratorSrc.includes("t.reservations.paymentDayOptional"), true);
+  assert.equal(configuratorSrc.includes("t.sales.paymentDayHint"), true);
+  assert.equal(configuratorSrc.includes("wasDueDateAdjustedForShortMonth"), true);
+  assert.equal(configuratorSrc.includes("disabled={!firstDueDate}"), false);
+  assert.equal(reservationsPageSrc.includes("buildInstallmentSubmissionPayload"), true);
+  assert.equal(reservationsPageSrc.includes("paymentDay: installmentPayload.paymentDay"), true);
 });
 
 test("calculateMonthlyDueDate preserves chosen payment day across February and year rollovers", () => {

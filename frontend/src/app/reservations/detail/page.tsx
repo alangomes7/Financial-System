@@ -36,17 +36,12 @@ import {
 } from "@/components/payments/RegisterPaymentModal";
 import { CurrencyInput } from "@/components/ui/CurrencyInput";
 import { centsToApiNumber, decimalToCents } from "@/lib/currency";
-import {
-  buildWhatsAppDocumentMessage,
-  formatProductNamesForMessage,
-} from "@/lib/whatsapp-share";
 import { customersApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
   calculateFlexibleInstallmentSchedule,
   clampPaymentDay,
-  MAX_PAYMENT_DAY,
-  MIN_PAYMENT_DAY,
+  isValidPaymentDay,
   resizeFlexibleInstallmentDrafts,
   type FlexibleInstallmentDraft,
   type InstallmentConfigurationMode,
@@ -313,13 +308,7 @@ function ReservationDetailContent() {
       return;
     }
     const dayNum = Number(schedPaymentDay);
-    const effectiveDay =
-      schedFirstDueDate &&
-      Number.isInteger(dayNum) &&
-      dayNum >= MIN_PAYMENT_DAY &&
-      dayNum <= MAX_PAYMENT_DAY
-        ? dayNum
-        : null;
+    const effectiveDay = isValidPaymentDay(dayNum) ? dayNum : null;
 
     setSchedSubmitting(true);
     try {
@@ -332,7 +321,10 @@ function ReservationDetailContent() {
           id: inst.id ?? null,
           amount: inst.manualAmount ? Number(inst.amount.toFixed(2)) : null,
           manualAmount: inst.manualAmount,
-          dueDate: inst.dueDate || null,
+          dueDate:
+            schedMode === "EQUAL" && schedFirstDueDate
+              ? null
+              : (inst.dueDate || null),
           description: inst.description.trim() || null,
         })),
       });
@@ -727,23 +719,6 @@ function ReservationDetailContent() {
                       : `${reservation.customerName || "Cliente"} - ${(reservation.items ?? []).map((i) => i.productName).filter(Boolean).join(", ") || "Produto"} - ${new Date().toLocaleDateString("pt-BR").replace(/\//g, "-")}.pdf`
                   }
                   fetchPdf={() => reservationsApi.downloadPdf(reservation.id)}
-                  buildMessage={(file) =>
-                    buildWhatsAppDocumentMessage({
-                      templateWithProducts: isSalle
-                        ? t.whatsappShare.saleMessage
-                        : t.whatsappShare.reservationMessage,
-                      templateWithoutProducts: isSalle
-                        ? t.whatsappShare.saleMessageFallback
-                        : t.whatsappShare.reservationMessageFallback,
-                      customerName: customer?.name || reservation.customerName,
-                      products: formatProductNamesForMessage(
-                        reservation.items,
-                        t.whatsappShare.productConjunction
-                      ),
-                      ref: formatReferenceNumber(reservation.reservationNumber, reservation.id),
-                      fileName: file,
-                    })
-                  }
                   onSavedToast={
                     isSalle
                       ? t.reservations.sallePdfDownloaded

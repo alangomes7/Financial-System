@@ -5,6 +5,7 @@ import test from "node:test";
 import { en } from "../src/lib/translations/en.ts";
 import { ptBR } from "../src/lib/translations/pt-BR.ts";
 import {
+  buildWhatsAppBlankUrl,
   buildWhatsAppDocumentMessage,
   buildWhatsAppShareUrl,
   formatProductNamesForMessage,
@@ -112,6 +113,20 @@ test("buildWhatsAppDocumentMessage fills customer, products, reference, and file
   );
 });
 
+test("buildWhatsAppBlankUrl preserves country codes without any text parameter", () => {
+  assert.equal(buildWhatsAppBlankUrl("(11) 99999-0001"), "https://wa.me/5511999990001");
+  assert.equal(buildWhatsAppBlankUrl("11 3333-4444"), "https://wa.me/551133334444");
+  assert.equal(buildWhatsAppBlankUrl("+55 (11) 99999-0001"), "https://wa.me/5511999990001");
+  assert.equal(buildWhatsAppBlankUrl("+1 (555) 123-4567"), "https://wa.me/15551234567");
+  assert.equal(buildWhatsAppBlankUrl("001 (555) 123-4567"), "https://wa.me/15551234567");
+  assert.equal(buildWhatsAppBlankUrl(null), null);
+  assert.equal(buildWhatsAppBlankUrl(""), null);
+  assert.equal(buildWhatsAppBlankUrl("   "), null);
+  assert.equal(buildWhatsAppBlankUrl("(11) 99999-ABCD"), null);
+  assert.equal(buildWhatsAppBlankUrl("12345"), null);
+  assert.equal(buildWhatsAppBlankUrl("1234567890123456"), null);
+});
+
 test("buildWhatsAppShareUrl normalizes phone and encodes message", () => {
   assert.equal(normalizeWhatsAppPhone("(11) 99999-0001"), "5511999990001");
   assert.equal(normalizeWhatsAppPhone("11 3333-4444"), "551133334444");
@@ -144,7 +159,7 @@ test("openWhatsAppUrl uses desktop opener on Tauri and does not call browser ope
   const desktopCalls = [];
   let browserCalls = 0;
 
-  const url = "https://wa.me/5511999990001?text=Ol%C3%A1";
+  const url = "https://wa.me/5511999990001";
   const result = await openWhatsAppUrl(url, {
     adapter: {
       isDesktop: () => true,
@@ -168,7 +183,7 @@ test("openWhatsAppUrl uses browser opener on web and treats normal completion as
   const browserCalls = [];
   let desktopCalls = 0;
 
-  const url = "https://wa.me/5511999990001?text=Ol%C3%A1";
+  const url = "https://wa.me/5511999990001";
   const result = await openWhatsAppUrl(url, {
     adapter: {
       isDesktop: () => false,
@@ -193,7 +208,7 @@ test("openWhatsAppUrl prevents duplicate opens during cooldown and while in flig
   let releaseOpen;
   let callCount = 0;
 
-  const url = "https://wa.me/5511999990001?text=Ol%C3%A1";
+  const url = "https://wa.me/5511999990001";
   const adapter = {
     isDesktop: () => true,
     openDesktopUrl: () => {
@@ -279,15 +294,21 @@ test("openWhatsAppUrl rejects invalid URL without calling desktop or browser ope
   assert.equal(logged.length, 1);
 });
 
-test("WhatsApp button labels, tooltips, and accessibility attributes use Abrir WhatsApp consistently", () => {
+test("Customer WhatsApp buttons open blank message and show validation feedback", () => {
   assert.equal(ptBR.whatsappShare.generateAndShare, "Abrir WhatsApp");
   assert.equal(ptBR.whatsappShare.shareShort, "Abrir WhatsApp");
   assert.equal(en.whatsappShare.generateAndShare, "Open WhatsApp");
   assert.equal(en.whatsappShare.shareShort, "Open WhatsApp");
+  assert.equal(
+    ptBR.whatsappShare.attachHint,
+    "Abre a conversa do cliente no WhatsApp sem mensagem preenchida."
+  );
 
-  const ptBrSrc = fs.readFileSync(path.resolve("src/lib/translations/pt-BR.ts"), "utf8");
-  const enSrc = fs.readFileSync(path.resolve("src/lib/translations/en.ts"), "utf8");
-  const componentSrc = fs.readFileSync(
+  const buttonSrc = fs.readFileSync(
+    path.resolve("src/components/whatsapp/CustomerWhatsAppButton.tsx"),
+    "utf8"
+  );
+  const pdfShareSrc = fs.readFileSync(
     path.resolve("src/components/pdf/PdfShareActions.tsx"),
     "utf8"
   );
@@ -299,38 +320,38 @@ test("WhatsApp button labels, tooltips, and accessibility attributes use Abrir W
     path.resolve("src/app/reservations/detail/page.tsx"),
     "utf8"
   );
-
-  for (const oldLabel of [
-    "Gerar e Enviar via WhatsApp",
-    "Gerar e enviar no WhatsApp",
-    "Generate & Share via WhatsApp",
-  ]) {
-    assert.equal(ptBrSrc.includes(oldLabel), false);
-    assert.equal(enSrc.includes(oldLabel), false);
-    assert.equal(componentSrc.includes(oldLabel), false);
-  }
-
-  assert.equal(componentSrc.includes("aria-label={t.whatsappShare.generateAndShare}"), true);
-  assert.equal(
-    componentSrc.includes("title={shareDisabledReason || t.whatsappShare.attachHint}"),
-    true
+  const customersPageSrc = fs.readFileSync(
+    path.resolve("src/app/customers/page.tsx"),
+    "utf8"
   );
-  assert.equal(componentSrc.includes("openCustomerWhatsApp("), true);
-  assert.equal(componentSrc.includes("executeWhatsAppPdfShareFlow"), false);
-  const openHandlerMatch = componentSrc.match(
-    /const handleOpenWhatsApp = async \(\) => \{[\s\S]*?\n  \};/
+  const customerDetailSrc = fs.readFileSync(
+    path.resolve("src/app/customers/detail/page.tsx"),
+    "utf8"
   );
-  assert.ok(openHandlerMatch, "PdfShareActions should define handleOpenWhatsApp");
-  assert.equal(openHandlerMatch[0].includes("generate("), false);
-  assert.equal(openHandlerMatch[0].includes("saveDownloadedFile"), false);
-  assert.equal(openHandlerMatch[0].includes("fetchPdf"), false);
-  assert.equal(componentSrc.includes("saveDownloadedFile({"), true);
-  assert.equal(componentSrc.includes("setShareDialog"), false);
+
+  assert.equal(buttonSrc.includes("openCustomerWhatsApp({ customerPhone })"), true);
+  assert.equal(buttonSrc.includes("toast.error(t.whatsappShare.noValidPhone)"), true);
+  assert.equal(buttonSrc.includes("buildWhatsAppDocumentMessage"), false);
+  assert.equal(buttonSrc.includes("buildWhatsAppShareUrl"), false);
+  assert.equal(buttonSrc.includes("message:"), false);
+
+  assert.equal(pdfShareSrc.includes("<CustomerWhatsAppButton"), true);
+  assert.equal(pdfShareSrc.includes("buildMessage"), false);
+  assert.equal(pdfShareSrc.includes("saveDownloadedFile({"), true);
+
   assert.equal(reservationsPageSrc.includes("<PdfShareActions"), true);
+  assert.equal(reservationsPageSrc.includes("buildWhatsAppDocumentMessage"), false);
+  assert.equal(reservationsPageSrc.includes("buildMessage="), false);
+
   assert.equal(reservationDetailSrc.includes("<PdfShareActions"), true);
+  assert.equal(reservationDetailSrc.includes("buildWhatsAppDocumentMessage"), false);
+  assert.equal(reservationDetailSrc.includes("buildMessage="), false);
+
+  assert.equal(customersPageSrc.includes("<CustomerWhatsAppButton"), true);
+  assert.equal(customerDetailSrc.includes("<CustomerWhatsAppButton"), true);
 });
 
-test("openCustomerWhatsApp opens customer WhatsApp directly with preserved message and no API send", async () => {
+test("openCustomerWhatsApp opens WhatsApp with normalized phone and completely blank message", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {
     throw new Error("WhatsApp flow must not call fetch/API automatically");
@@ -340,21 +361,8 @@ test("openCustomerWhatsApp opens customer WhatsApp directly with preserved messa
     resetWhatsAppOpenGuard();
     const browserUrls = [];
 
-    const expectedMessage = buildWhatsAppDocumentMessage({
-      templateWithProducts: ptBR.whatsappShare.saleMessage,
-      templateWithoutProducts: ptBR.whatsappShare.saleMessageFallback,
-      customerName: "Maria Silva",
-      products: formatProductNamesForMessage(
-        [{ productName: "Canário Real" }, { productName: "Gaiola Luxo" }],
-        ptBR.whatsappShare.productConjunction
-      ),
-      ref: "#001",
-      fileName: "venda-001.pdf",
-    });
-
     const result = await openCustomerWhatsApp({
       customerPhone: "(11) 99999-0001",
-      message: expectedMessage,
       openOptions: {
         adapter: {
           isDesktop: () => false,
@@ -366,24 +374,24 @@ test("openCustomerWhatsApp opens customer WhatsApp directly with preserved messa
       },
     });
 
-    const expectedUrl = `https://wa.me/5511999990001?text=${encodeURIComponent(expectedMessage)}`;
-
-    assert.equal(result.status, "opened");
-    assert.equal(result.phone, "5511999990001");
-    assert.equal(result.message, expectedMessage);
-    assert.equal(result.whatsappUrl, expectedUrl);
+    const expectedUrl = "https://wa.me/5511999990001";
+    assert.deepEqual(result, {
+      status: "opened",
+      phone: "5511999990001",
+      whatsappUrl: expectedUrl,
+    });
     assert.deepEqual(browserUrls, [expectedUrl]);
 
     const parsed = new URL(browserUrls[0]);
     assert.equal(parsed.origin, "https://wa.me");
     assert.equal(parsed.pathname, "/5511999990001");
-    assert.equal(parsed.searchParams.get("text"), expectedMessage);
+    assert.equal(parsed.search, "");
+    assert.equal(parsed.searchParams.get("text"), null);
 
     resetWhatsAppOpenGuard();
     const desktopUrls = [];
     const desktopResult = await openCustomerWhatsApp({
-      customerPhone: "(11) 99999-0001",
-      message: "Resumo venda-002.pdf",
+      customerPhone: "+1 (555) 123-4567",
       openOptions: {
         adapter: {
           isDesktop: () => true,
@@ -395,9 +403,12 @@ test("openCustomerWhatsApp opens customer WhatsApp directly with preserved messa
       },
     });
 
-    assert.equal(desktopResult.status, "opened");
-    assert.equal(desktopResult.phone, "5511999990001");
-    assert.deepEqual(desktopUrls, ["https://wa.me/5511999990001?text=Resumo%20venda-002.pdf"]);
+    assert.deepEqual(desktopResult, {
+      status: "opened",
+      phone: "15551234567",
+      whatsappUrl: "https://wa.me/15551234567",
+    });
+    assert.deepEqual(desktopUrls, ["https://wa.me/15551234567"]);
 
     const apiSrc = fs.readFileSync(path.resolve("src/lib/api.ts"), "utf8");
     assert.equal(/whatsapp.*send|send.*whatsapp/i.test(apiSrc), false);
@@ -406,23 +417,21 @@ test("openCustomerWhatsApp opens customer WhatsApp directly with preserved messa
   }
 });
 
-test("openCustomerWhatsApp rejects invalid recipient phone without opening WhatsApp", async () => {
+test("openCustomerWhatsApp rejects missing and invalid phone numbers without opening WhatsApp", async () => {
   resetWhatsAppOpenGuard();
   let openCalled = false;
-
-  const invalidResult = await openCustomerWhatsApp({
-    customerPhone: "123",
-    message: "msg",
-    openOptions: {
-      adapter: {
-        isDesktop: () => false,
-        openBrowserUrl: () => {
-          openCalled = true;
-        },
+  const openOptions = {
+    adapter: {
+      isDesktop: () => false,
+      openBrowserUrl: () => {
+        openCalled = true;
       },
     },
-  });
+  };
 
-  assert.deepEqual(invalidResult, { status: "invalid_phone" });
+  for (const invalidPhone of [null, undefined, "", "   ", "123", "(11) 99999-ABCD", "1234567890123456"]) {
+    const res = await openCustomerWhatsApp({ customerPhone: invalidPhone, openOptions });
+    assert.deepEqual(res, { status: "invalid_phone" });
+  }
   assert.equal(openCalled, false);
 });

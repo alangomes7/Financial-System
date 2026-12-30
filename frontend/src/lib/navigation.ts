@@ -39,6 +39,7 @@ export const COMPANY_NAV_ITEMS: NavItem[] = [
     href: "/dashboard",
     children: [
       { id: "overview-summary", labelKey: "financialSummary", href: "/dashboard" },
+      { id: "overview-upcoming", labelKey: "upcomingPayments", href: "/dashboard#upcoming-payments" },
       { id: "overview-monthly", labelKey: "monthlyReport", href: "/dashboard#monthly-report" },
       { id: "overview-overdue", labelKey: "overdueWatch", href: "/dashboard#overdue" },
       { id: "overview-inventory", labelKey: "inventoryHealth", href: "/dashboard#inventory-health" },

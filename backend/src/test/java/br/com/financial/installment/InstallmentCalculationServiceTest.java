@@ -10,6 +10,7 @@ import br.com.financial.installment.service.InstallmentCalculationService.Genera
 import br.com.financial.installment.service.InstallmentCalculationService.ScheduleCalculationSummary;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -78,11 +79,113 @@ class InstallmentCalculationServiceTest {
             () -> service.generateSchedule(new BigDecimal("10.00"), 2, dueDate, null, 0))
         .isInstanceOf(BadRequestException.class);
     assertThatThrownBy(
-            () -> service.generateSchedule(new BigDecimal("10.00"), 2, dueDate, null, 29))
+            () -> service.generateSchedule(new BigDecimal("10.00"), 2, dueDate, null, 32))
         .isInstanceOf(BadRequestException.class);
     assertThatThrownBy(
-            () -> service.recalculateMonthlyDueDates(2, dueDate, 31))
+            () -> service.generateCustomSchedule(
+                new BigDecimal("10.00"),
+                List.of(manual("10.00", null)),
+                dueDate,
+                null,
+                0))
         .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.generateCustomSchedule(
+                new BigDecimal("10.00"),
+                List.of(manual("10.00", null)),
+                dueDate,
+                null,
+                32))
+        .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.recalculateMonthlyDueDates(2, dueDate, 0))
+        .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.recalculateMonthlyDueDates(2, dueDate, 32))
+        .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.resolveDueDateForMonth(YearMonth.of(2027, 2), 0))
+        .isInstanceOf(BadRequestException.class);
+    assertThatThrownBy(
+            () -> service.resolveDueDateForMonth(YearMonth.of(2027, 2), 32))
+        .isInstanceOf(BadRequestException.class);
+  }
+
+  @Test
+  void shouldHandleDays1To31AcrossMonthLengthsLeapYearsAndYearTransitions() {
+    // Day 1
+    assertThat(service.recalculateMonthlyDueDates(3, LocalDate.of(2026, 12, 1), 1))
+        .containsExactly(
+            LocalDate.of(2026, 12, 1),
+            LocalDate.of(2027, 1, 1),
+            LocalDate.of(2027, 2, 1));
+
+    // Day 15 (including February 15)
+    assertThat(service.recalculateMonthlyDueDates(3, LocalDate.of(2027, 1, 15), 15))
+        .containsExactly(
+            LocalDate.of(2027, 1, 15),
+            LocalDate.of(2027, 2, 15),
+            LocalDate.of(2027, 3, 15));
+
+    // Day 28
+    assertThat(service.recalculateMonthlyDueDates(3, LocalDate.of(2027, 1, 28), 28))
+        .containsExactly(
+            LocalDate.of(2027, 1, 28),
+            LocalDate.of(2027, 2, 28),
+            LocalDate.of(2027, 3, 28));
+
+    // Day 29 in leap year (2028) vs non-leap year (2027)
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2028, 2), 29))
+        .isEqualTo(LocalDate.of(2028, 2, 29));
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2027, 2), 29))
+        .isEqualTo(LocalDate.of(2027, 2, 28));
+
+    // Day 30 in February (non-leap & leap)
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2027, 2), 30))
+        .isEqualTo(LocalDate.of(2027, 2, 28));
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2028, 2), 30))
+        .isEqualTo(LocalDate.of(2028, 2, 29));
+
+    // Day 31 in January, Feb non-leap, Feb leap, and April
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2027, 1), 31))
+        .isEqualTo(LocalDate.of(2027, 1, 31));
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2027, 2), 31))
+        .isEqualTo(LocalDate.of(2027, 2, 28));
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2028, 2), 31))
+        .isEqualTo(LocalDate.of(2028, 2, 29));
+    assertThat(service.resolveDueDateForMonth(YearMonth.of(2027, 4), 31))
+        .isEqualTo(LocalDate.of(2027, 4, 30));
+
+    // 15 consecutive installments starting Dec 2026 with day 31 (year transitions + leap year, no drift)
+    List<GeneratedInstallment> longSchedule =
+        service.generateSchedule(
+            new BigDecimal("1500.00"), 15, LocalDate.of(2026, 12, 31), null, 31);
+    assertThat(longSchedule).hasSize(15);
+    assertThat(longSchedule)
+        .extracting(GeneratedInstallment::installmentNumber)
+        .containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    assertThat(longSchedule)
+        .extracting(GeneratedInstallment::dueDate)
+        .containsExactly(
+            LocalDate.of(2026, 12, 31),
+            LocalDate.of(2027, 1, 31),
+            LocalDate.of(2027, 2, 28),
+            LocalDate.of(2027, 3, 31),
+            LocalDate.of(2027, 4, 30),
+            LocalDate.of(2027, 5, 31),
+            LocalDate.of(2027, 6, 30),
+            LocalDate.of(2027, 7, 31),
+            LocalDate.of(2027, 8, 31),
+            LocalDate.of(2027, 9, 30),
+            LocalDate.of(2027, 10, 31),
+            LocalDate.of(2027, 11, 30),
+            LocalDate.of(2027, 12, 31),
+            LocalDate.of(2028, 1, 31),
+            LocalDate.of(2028, 2, 29));
+    // Verify strictly chronological ordering
+    for (int i = 1; i < longSchedule.size(); i++) {
+      assertThat(longSchedule.get(i).dueDate()).isAfter(longSchedule.get(i - 1).dueDate());
+    }
   }
 
   @Test

@@ -13,6 +13,7 @@ import {
   RegisterPaymentModal,
   type PayableInstallmentTarget,
 } from "@/components/payments/RegisterPaymentModal";
+import { UpcomingPaymentsTable } from "@/components/payments/UpcomingPaymentsTable";
 import { installmentsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { formatCurrency, formatDate, formatSaleInstallmentLabel } from "@/lib/format";
@@ -29,6 +30,12 @@ function InstallmentsContent() {
   const statusParam = (searchParams.get("status") as InstallmentStatus | null) || "";
   const overdueOnlyParam = searchParams.get("overdueOnly") === "true";
   const saleIdParam = searchParams.get("saleId") || "";
+  const tabParam = searchParams.get("tab");
+  const hasLegacyFilter = Boolean(statusParam || overdueOnlyParam || saleIdParam);
+  const activeTab: "upcoming" | "all" =
+    tabParam === "all" || (tabParam !== "upcoming" && hasLegacyFilter)
+      ? "all"
+      : "upcoming";
 
   const [installments, setInstallments] = useState<InstallmentResponse[]>([]);
   const requestKey = `${saleIdParam}:${statusParam}:${overdueOnlyParam}`;
@@ -96,6 +103,7 @@ function InstallmentsContent() {
 
   const setFilter = (nextStatus: string, overdueOnly: boolean) => {
     const qs = new URLSearchParams();
+    qs.set("tab", "all");
     if (saleIdParam) qs.set("saleId", saleIdParam);
     if (overdueOnly) {
       qs.set("overdueOnly", "true");
@@ -104,6 +112,14 @@ function InstallmentsContent() {
     }
     const str = qs.toString();
     router.replace(str ? `/installments?${str}` : "/installments");
+  };
+
+  const switchTab = (nextTab: "upcoming" | "all") => {
+    if (nextTab === "upcoming") {
+      router.replace("/installments");
+    } else {
+      router.replace("/installments?tab=all");
+    }
   };
 
   const activePill = overdueOnlyParam ? "OVERDUE_ONLY" : statusParam || "ALL";
@@ -115,6 +131,35 @@ function InstallmentsContent() {
         subtitle={t.installments.subtitle}
       />
 
+      <div className="mb-5 flex w-fit flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+        <button
+          type="button"
+          onClick={() => switchTab("upcoming")}
+          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition sm:text-sm ${
+            activeTab === "upcoming"
+              ? "bg-indigo-600 text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          {t.upcomingPayments.tabUpcoming}
+        </button>
+        <button
+          type="button"
+          onClick={() => switchTab("all")}
+          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition sm:text-sm ${
+            activeTab === "all"
+              ? "bg-indigo-600 text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          {t.upcomingPayments.tabAllInstallments}
+        </button>
+      </div>
+
+      {activeTab === "upcoming" ? (
+        <UpcomingPaymentsTable />
+      ) : (
+        <>
       <div className="mb-5 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1 w-fit">
         {[
           { id: "ALL", label: t.common.all, status: "", overdue: false },
@@ -325,6 +370,8 @@ function InstallmentsContent() {
         onClose={() => setPayTarget(null)}
         onSuccess={loadInstallments}
       />
+        </>
+      )}
     </AppShell>
   );
 }

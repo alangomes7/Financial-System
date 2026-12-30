@@ -23,9 +23,9 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
 
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2', '3', '4', '5', '6', '7', '19')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2', '3', '4', '5', '6', '7', '19', '20')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(8);
+    assertThat(appliedCount).isEqualTo(9);
 
     Integer legacyTablesCount =
         jdbcTemplate.queryForObject(
@@ -285,14 +285,31 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
 
     UUID reservationA = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO reservations (id, company_id, customer_id, reservation_number, total_amount, discount_amount, payment_day, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         reservationA.toString(),
         companyA.toString(),
         customerA.toString(),
         1,
         59.97,
         0.00,
+        31,
         "PENDING");
+
+    // V20: payment_day 0 and 32 rejected on SQLite
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "UPDATE reservations SET payment_day = ? WHERE id = ?",
+                    0,
+                    reservationA.toString()))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "UPDATE reservations SET payment_day = ? WHERE id = ?",
+                    32,
+                    reservationA.toString()))
+        .isInstanceOf(DataIntegrityViolationException.class);
 
     // Reservation item insert succeeds
     jdbcTemplate.update(

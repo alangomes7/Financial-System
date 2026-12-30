@@ -22,6 +22,8 @@ import type {
   FinancialSummaryResponse,
   InstallmentResponse,
   InstallmentStatus,
+  UpcomingPaymentStatus,
+  UpcomingPaymentsPageResponse,
   InventoryReportResponse,
   LoginRequest,
   MonthlyFinancialReportResponse,
@@ -312,6 +314,17 @@ export const installmentsApi = {
     overdueOnly?: boolean;
   }) =>
     apiRequest<InstallmentResponse[]>("/api/installments", {
+      query: params,
+    }),
+  upcoming: (params?: {
+    customerId?: string;
+    status?: UpcomingPaymentStatus;
+    search?: string;
+    sortDir?: "asc" | "desc";
+    page?: number;
+    size?: number;
+  }) =>
+    apiRequest<UpcomingPaymentsPageResponse>("/api/installments/upcoming", {
       query: params,
     }),
   get: (id: string) => apiRequest<InstallmentResponse>(`/api/installments/${id}`),

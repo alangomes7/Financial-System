@@ -20,6 +20,51 @@ export type SaleFinancialStatus =
 
 export type InstallmentStatus = "PENDING" | "PARTIALLY_PAID" | "PAID" | "OVERDUE";
 
+export type UpcomingPaymentStatus =
+  | "UPCOMING"
+  | "DUE_TODAY"
+  | "OVERDUE"
+  | "PARTIALLY_PAID"
+  | "PAID";
+
+export interface UpcomingPaymentItemResponse {
+  installmentId: string;
+  saleId: string;
+  saleNumber: number | null;
+  saleName: string | null;
+  saleStatus: ReservationStatus;
+  saleOrigin: ReservationOrigin;
+  customerId: string;
+  customerName: string;
+  customerWhatsapp: string | null;
+  installmentNumber: number;
+  totalInstallments: number | null;
+  dueDate: string | null;
+  originalAmount: number;
+  amount: number;
+  paidAmount: number;
+  outstandingBalance: number;
+  installmentStatus: InstallmentStatus;
+  paymentStatus: UpcomingPaymentStatus;
+  overdue: boolean;
+  dueToday: boolean;
+  partiallyPaid: boolean;
+  daysOverdue: number;
+}
+
+export interface UpcomingPaymentsPageResponse {
+  items: UpcomingPaymentItemResponse[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  totalOutstandingAmount: number;
+  overdueCount: number;
+  dueTodayCount: number;
+  upcomingCount: number;
+  partiallyPaidCount: number;
+}
+
 export type PaymentMethod =
   | "PIX"
   | "CASH"

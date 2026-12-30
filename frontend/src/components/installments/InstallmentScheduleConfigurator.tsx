@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { CurrencyInput } from "@/components/ui/CurrencyInput";
 import { centsToDecimalString, decimalToCents, parseBrlToCents } from "@/lib/currency";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
 import {
   calculateFlexibleInstallmentSchedule,
   calculateMonthlyDueDate,
@@ -22,6 +22,7 @@ import {
   MAX_PAYMENT_DAY,
   MIN_PAYMENT_DAY,
   resizeFlexibleInstallmentDrafts,
+  wasDueDateAdjustedForShortMonth,
   type FlexibleInstallmentDraft,
   type FlexibleScheduleCalculationResult,
   type InstallmentConfigurationMode,
@@ -57,7 +58,7 @@ export function InstallmentScheduleConfigurator({
   onDraftsChange,
   calculation: providedCalculation,
 }: InstallmentScheduleConfiguratorProps) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
 
   const numericCount = Math.max(
     1,
@@ -293,24 +294,59 @@ export function InstallmentScheduleConfigurator({
             value={firstDueDate}
             onChange={(e) => {
               const nextDate = e.target.value;
+              const hadFirstDueDate = Boolean(firstDueDate);
               onFirstDueDateChange(nextDate);
-              const day = extractDayOfMonth(nextDate);
-              if (day !== null && day >= MIN_PAYMENT_DAY && day <= MAX_PAYMENT_DAY) {
-                onPaymentDayChange(String(day));
+              let effectiveDay = numericDay;
+              if (!hadFirstDueDate) {
+                const day = extractDayOfMonth(nextDate);
+                if (day !== null && day >= MIN_PAYMENT_DAY && day <= MAX_PAYMENT_DAY) {
+                  effectiveDay = day;
+                  onPaymentDayChange(String(day));
+                }
+              }
+              if (mode === "CUSTOM" && nextDate) {
+                onDraftsChange(
+                  drafts.map((d, idx) => ({
+                    ...d,
+                    dueDate:
+                      idx === 0
+                        ? nextDate
+                        : calculateMonthlyDueDate(nextDate, idx, effectiveDay),
+                  }))
+                );
               }
             }}
             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+          <label
+            htmlFor="installment-payment-day"
+            className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600"
+          >
             {t.reservations.paymentDayOptional}
           </label>
           <select
+            id="installment-payment-day"
             value={paymentDay}
-            onChange={(e) => onPaymentDayChange(e.target.value)}
-            disabled={!firstDueDate}
-            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              onPaymentDayChange(nextVal);
+              const nextDay = clampPaymentDay(Number(nextVal) || numericDay);
+              if (mode === "CUSTOM" && firstDueDate) {
+                onDraftsChange(
+                  drafts.map((d, idx) =>
+                    idx === 0
+                      ? d
+                      : {
+                          ...d,
+                          dueDate: calculateMonthlyDueDate(firstDueDate, idx, nextDay),
+                        }
+                  )
+                );
+              }
+            }}
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
           >
             {Array.from(
               { length: MAX_PAYMENT_DAY - MIN_PAYMENT_DAY + 1 },
@@ -323,6 +359,8 @@ export function InstallmentScheduleConfigurator({
           </select>
         </div>
       </div>
+
+      <p className="text-xs text-slate-500">{t.sales.paymentDayHint}</p>
 
       {/* Custom Mode Quick Actions */}
       {mode === "CUSTOM" && (
@@ -435,7 +473,18 @@ export function InstallmentScheduleConfigurator({
                         className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-indigo-500"
                       />
                     ) : (
-                      <span className="text-slate-600">{row.dueDate || "—"}</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-slate-700">
+                          {row.dueDate ? formatDate(row.dueDate, locale) : "—"}
+                        </span>
+                        {idx > 0 &&
+                          row.dueDate &&
+                          wasDueDateAdjustedForShortMonth(row.dueDate, numericDay) && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
+                              {t.reservations.adjustedToLastDayOfMonth}
+                            </span>
+                          )}
+                      </div>
                     )}
                   </td>
                   <td className="px-3 py-2">

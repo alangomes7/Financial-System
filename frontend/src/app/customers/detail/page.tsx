@@ -18,6 +18,7 @@ import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { EnumBadge, StatusBadge } from "@/components/ui/StatusBadge";
 import { CustomerAvatar } from "@/components/ui/CustomerAvatar";
+import { CustomerWhatsAppButton } from "@/components/whatsapp/CustomerWhatsAppButton";
 import { customersApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -233,6 +234,10 @@ function CustomerDetailContent() {
               <div className="flex flex-wrap items-center gap-2">
                 {!history.deleted ? (
                   <>
+                    <CustomerWhatsAppButton
+                      customerPhone={customer?.whatsapp}
+                      customerName={history.customerName}
+                    />
                     <Link
                       href={`/reservations?new=1&mode=reservation&customerId=${history.customerId}`}
                       className="no-print inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"

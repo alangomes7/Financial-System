@@ -89,6 +89,14 @@ export function normalizeWhatsAppPhone(raw: string | null | undefined): string |
   return digits;
 }
 
+export function buildWhatsAppBlankUrl(
+  phone: string | null | undefined
+): string | null {
+  const normalized = normalizeWhatsAppPhone(phone);
+  if (!normalized) return null;
+  return `https://wa.me/${normalized}`;
+}
+
 export function buildWhatsAppShareUrl(
   phone: string | null | undefined,
   message: string
@@ -214,7 +222,6 @@ export function buildWhatsAppDocumentMessage(params: {
 
 export interface OpenCustomerWhatsAppParams {
   customerPhone: string | null | undefined;
-  message: string;
   openOptions?: OpenWhatsAppUrlOptions;
 }
 
@@ -223,7 +230,6 @@ export type OpenCustomerWhatsAppResult =
   | {
       status: "opened" | "ignored_duplicate" | "error";
       phone: string;
-      message: string;
       whatsappUrl: string;
       errorMessage?: string;
     };
@@ -236,17 +242,13 @@ export async function openCustomerWhatsApp(
     return { status: "invalid_phone" };
   }
 
-  const whatsappUrl = buildWhatsAppShareUrl(phone, params.message);
-  if (!whatsappUrl) {
-    return { status: "invalid_phone" };
-  }
+  const whatsappUrl = `https://wa.me/${phone}`;
 
   const openResult = await openWhatsAppUrl(whatsappUrl, params.openOptions);
   if (openResult.status === "error") {
     return {
       status: "error",
       phone,
-      message: params.message,
       whatsappUrl,
       errorMessage: openResult.message,
     };
@@ -255,7 +257,6 @@ export async function openCustomerWhatsApp(
   return {
     status: openResult.status,
     phone,
-    message: params.message,
     whatsappUrl,
   };
 }

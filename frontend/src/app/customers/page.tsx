@@ -24,6 +24,7 @@ import { AddressFields } from "@/components/ui/AddressFields";
 import { CustomerAvatar, invalidateCustomerAvatarCache } from "@/components/ui/CustomerAvatar";
 import { ProfilePhotoUpload } from "@/components/ui/ProfilePhotoUpload";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { CustomerWhatsAppButton } from "@/components/whatsapp/CustomerWhatsAppButton";
 import { customersApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -350,6 +351,13 @@ function CustomersContent() {
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1.5">
+                          {!isInactive && (
+                            <CustomerWhatsAppButton
+                              customerPhone={c.whatsapp}
+                              customerName={c.name}
+                              compact
+                            />
+                          )}
                           <Link
                             href={`/customers/detail?id=${c.id}`}
                             title={t.customers.financialHistory}
@@ -472,7 +480,14 @@ function CustomersContent() {
                     {formatAddressLine(c.address)}
                   </p>
                 </div>
-                <div className="mt-3 flex justify-end">
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  {!isInactive && (
+                    <CustomerWhatsAppButton
+                      customerPhone={c.whatsapp}
+                      customerName={c.name}
+                      compact
+                    />
+                  )}
                   <Link
                     href={`/customers/detail?id=${c.id}`}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
