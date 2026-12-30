@@ -23,9 +23,21 @@ class SqliteSchemaAndConstraintsIntegrationTest extends AbstractSqliteIntegratio
 
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2', '3', '4', '5', '6', '7')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IN ('1', '2', '3', '4', '5', '6', '7', '19')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(7);
+    assertThat(appliedCount).isEqualTo(8);
+
+    Integer legacyTablesCount =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('customer_credits', 'customer_credit_applications', 'customer_debits', 'payment_reconciliation_adjustments')",
+            Integer.class);
+    assertThat(legacyTablesCount).isZero();
+
+    Integer newTablesCount =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('payment_allocations', 'installment_balance_adjustments')",
+            Integer.class);
+    assertThat(newTablesCount).isEqualTo(2);
   }
 
   @Test

@@ -31,6 +31,12 @@ import { EnumBadge } from "@/components/ui/StatusBadge";
 import { PdfShareActions } from "@/components/pdf/PdfShareActions";
 import { InstallmentScheduleConfigurator } from "@/components/installments/InstallmentScheduleConfigurator";
 import {
+  RegisterPaymentModal,
+  type PayableInstallmentTarget,
+} from "@/components/payments/RegisterPaymentModal";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import { centsToApiNumber, decimalToCents } from "@/lib/currency";
+import {
   buildWhatsAppDocumentMessage,
   formatProductNamesForMessage,
 } from "@/lib/whatsapp-share";
@@ -81,14 +87,6 @@ const PAYMENT_METHODS: PaymentMethod[] = [
   "OTHER",
 ];
 
-function todayDateInput(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 function ReservationDetailContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -103,20 +101,12 @@ function ReservationDetailContent() {
   const shouldFetch = Boolean(reservationId);
   const loading = reloading || (shouldFetch && loadedKey !== reservationId);
 
-  // Payment modal state
-  const [payOpen, setPayOpen] = useState(false);
-  const [payInstallmentId, setPayInstallmentId] = useState("");
-  const [payAmount, setPayAmount] = useState("");
-  const [payMethod, setPayMethod] = useState<PaymentMethod>("PIX");
-  const [payDate, setPayDate] = useState(todayDateInput);
-  const [payReference, setPayReference] = useState("");
-  const [payNotes, setPayNotes] = useState("");
-  const [payCarryForward, setPayCarryForward] = useState(false);
-  const [paySubmitting, setPaySubmitting] = useState(false);
+  // Payment modal state (uses unified RegisterPaymentModal)
+  const [payModalTarget, setPayModalTarget] = useState<PayableInstallmentTarget | null>(null);
 
   // Add installment modal state
   const [addInstOpen, setAddInstOpen] = useState(false);
-  const [addInstAmount, setAddInstAmount] = useState("");
+  const [addInstAmountCents, setAddInstAmountCents] = useState<number | null>(null);
   const [addInstDueDate, setAddInstDueDate] = useState("");
   const [addInstDescription, setAddInstDescription] = useState("");
   const [addInstSubmitting, setAddInstSubmitting] = useState(false);
@@ -133,7 +123,7 @@ function ReservationDetailContent() {
   // Edit modal state
   const [editOpen, setEditOpen] = useState(false);
   const [editExpectedDate, setEditExpectedDate] = useState("");
-  const [editTotalAmount, setEditTotalAmount] = useState("");
+  const [editTotalAmountCents, setEditTotalAmountCents] = useState<number | null>(null);
   const [editNotes, setEditNotes] = useState("");
   const [editSubmitting, setEditSubmitting] = useState(false);
 
@@ -159,7 +149,7 @@ function ReservationDetailContent() {
   const [correctPaymentTarget, setCorrectPaymentTarget] =
     useState<ReservationPaymentResponse | null>(null);
   const [corrInstallmentId, setCorrInstallmentId] = useState("");
-  const [corrAmount, setCorrAmount] = useState("");
+  const [corrAmountCents, setCorrAmountCents] = useState<number | null>(null);
   const [corrMethod, setCorrMethod] = useState<PaymentMethod>("PIX");
   const [corrDate, setCorrDate] = useState("");
   const [corrReference, setCorrReference] = useState("");
@@ -236,23 +226,19 @@ function ReservationDetailContent() {
 
   const openPaymentModal = (targetInstallment?: ReservationInstallmentResponse) => {
     if (!reservation) return;
-    if (targetInstallment) {
-      setPayInstallmentId(targetInstallment.id);
-      setPayAmount(Number(targetInstallment.outstandingBalance).toFixed(2));
-    } else {
-      setPayInstallmentId("");
-      setPayAmount("");
-    }
-    setPayMethod("PIX");
-    setPayDate(todayDateInput());
-    setPayReference("");
-    setPayNotes("");
-    setPayCarryForward(false);
-    setPayOpen(true);
+    setPayModalTarget({
+      reservation,
+      installmentId: targetInstallment?.id,
+      installmentNumber: targetInstallment?.installmentNumber,
+      outstandingBalance: targetInstallment
+        ? Number(targetInstallment.outstandingBalance)
+        : Number(reservation.outstandingBalance),
+      customerName: reservation.customerName,
+    });
   };
 
   const openAddInstallmentModal = () => {
-    setAddInstAmount("");
+    setAddInstAmountCents(null);
     setAddInstDueDate("");
     setAddInstDescription("");
     setAddInstOpen(true);
@@ -364,7 +350,7 @@ function ReservationDetailContent() {
   const openCorrectPaymentModal = (payment: ReservationPaymentResponse) => {
     setCorrectPaymentTarget(payment);
     setCorrInstallmentId(payment.reservationInstallmentId || "");
-    setCorrAmount(Number(payment.amount).toFixed(2));
+    setCorrAmountCents(decimalToCents(payment.amount));
     setCorrMethod(payment.paymentMethod);
     setCorrDate(toLocalDateTimeInputValue(payment.paymentDate));
     setCorrReference(payment.transactionReference || "");
@@ -375,8 +361,7 @@ function ReservationDetailContent() {
     e.preventDefault();
     if (!reservation || !correctPaymentTarget) return;
 
-    const amountNum = Number(corrAmount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    if (corrAmountCents === null || corrAmountCents <= 0) {
       toast.error(t.reservations.validationPaymentPositive);
       return;
     }
@@ -386,7 +371,7 @@ function ReservationDetailContent() {
       await reservationsApi.deletePayment(reservation.id, correctPaymentTarget.id);
       await reservationsApi.recordPayment(reservation.id, {
         reservationInstallmentId: corrInstallmentId || null,
-        amount: Number(amountNum.toFixed(2)),
+        amount: centsToApiNumber(corrAmountCents),
         paymentMethod: corrMethod,
         paymentDate: toIsoInstantFromLocalInput(corrDate) ?? undefined,
         transactionReference: corrReference.trim() || null,
@@ -406,52 +391,16 @@ function ReservationDetailContent() {
   const openEditModal = () => {
     if (!reservation) return;
     setEditExpectedDate(reservation.expectedDeliveryDate || "");
-    setEditTotalAmount(Number(reservation.totalAmount).toFixed(2));
+    setEditTotalAmountCents(decimalToCents(reservation.totalAmount));
     setEditNotes(reservation.notes || "");
     setEditOpen(true);
-  };
-
-  const handleRecordPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!reservation) return;
-
-    const amountNum = Number(payAmount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
-      toast.error(t.reservations.validationPaymentPositive);
-      return;
-    }
-    setPaySubmitting(true);
-    try {
-      const targetInst = (reservation.installments || []).find((i) => i.id === payInstallmentId);
-      const expected = targetInst
-        ? Number(targetInst.outstandingBalance)
-        : Number(reservation.outstandingBalance);
-      const isUnderpayment = amountNum < expected - 0.005;
-      await reservationsApi.recordPayment(reservation.id, {
-        reservationInstallmentId: payInstallmentId || null,
-        amount: Number(amountNum.toFixed(2)),
-        paymentMethod: payMethod,
-        paymentDate: payDate ? new Date(`${payDate}T12:00:00`).toISOString() : undefined,
-        transactionReference: payReference.trim() || null,
-        notes: payNotes.trim() || null,
-        carryForwardUnderpayment: isUnderpayment ? payCarryForward : false,
-      });
-      toast.success(t.reservations.paymentRecordedToast);
-      setPayOpen(false);
-      await loadReservation();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : t.common.unexpectedError);
-    } finally {
-      setPaySubmitting(false);
-    }
   };
 
   const handleAddInstallment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reservation) return;
 
-    const amountNum = Number(addInstAmount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    if (addInstAmountCents === null || addInstAmountCents <= 0) {
       toast.error(t.reservations.validationInstallmentAmountPositive);
       return;
     }
@@ -459,7 +408,7 @@ function ReservationDetailContent() {
     setAddInstSubmitting(true);
     try {
       await reservationsApi.addInstallment(reservation.id, {
-        amount: Number(amountNum.toFixed(2)),
+        amount: centsToApiNumber(addInstAmountCents),
         dueDate: addInstDueDate || null,
         description: addInstDescription.trim() || null,
         manualAmount: true,
@@ -478,8 +427,7 @@ function ReservationDetailContent() {
     e.preventDefault();
     if (!reservation) return;
 
-    const totalNum = Number(editTotalAmount);
-    if (!Number.isFinite(totalNum) || totalNum <= 0) {
+    if (editTotalAmountCents === null || editTotalAmountCents <= 0) {
       toast.error(t.reservations.validationTotalPositive);
       return;
     }
@@ -488,7 +436,7 @@ function ReservationDetailContent() {
     try {
       await reservationsApi.update(reservation.id, {
         expectedDeliveryDate: editExpectedDate || null,
-        totalAmount: Number(totalNum.toFixed(2)),
+        totalAmount: centsToApiNumber(editTotalAmountCents),
         notes: editNotes.trim() || null,
       });
       toast.success(t.reservations.updatedToast);
@@ -1335,212 +1283,11 @@ function ReservationDetailContent() {
       ) : null}
 
       {/* Register Payment Modal */}
-      {(() => {
-        const selectedTargetInstallment = (reservation?.installments || []).find(
-          (i) => i.id === payInstallmentId
-        );
-        const modalMaxPayable = selectedTargetInstallment
-          ? Number(selectedTargetInstallment.outstandingBalance)
-          : reservation
-            ? Number(reservation.outstandingBalance)
-            : 0;
-
-        return (
-          <Modal
-            open={payOpen}
-            onClose={() => setPayOpen(false)}
-            title={t.reservations.registerPayment}
-            subtitle={
-              reservation
-                ? `${t.reservations.maxRemaining} ${formatCurrency(modalMaxPayable)}`
-                : undefined
-            }
-            size="md"
-            footer={
-              <>
-                <button
-                  type="button"
-                  onClick={() => setPayOpen(false)}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  {t.common.cancel}
-                </button>
-                <button
-                  type="submit"
-                  form="reservation-payment-form"
-                  disabled={paySubmitting}
-                  className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  {paySubmitting ? t.common.saving : t.reservations.registerPayment}
-                </button>
-              </>
-            }
-          >
-            <form
-              id="reservation-payment-form"
-              onSubmit={(e) => void handleRecordPayment(e)}
-              className="space-y-4"
-            >
-              {reservation?.installments && reservation.installments.length > 0 && (
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    {t.reservations.targetInstallment}
-                  </label>
-                  <select
-                    value={payInstallmentId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setPayInstallmentId(nextId);
-                      const chosen = (reservation.installments || []).find((i) => i.id === nextId);
-                      if (chosen) {
-                        setPayAmount(Number(chosen.outstandingBalance).toFixed(2));
-                      }
-                    }}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
-                  >
-                    <option value="">{t.reservations.unassignedPayment}</option>
-                    {reservation.installments.map((inst) => (
-                      <option
-                        key={inst.id}
-                        value={inst.id}
-                        disabled={Number(inst.outstandingBalance) <= 0}
-                      >
-                        {formatInstLabel(inst)} ({formatCurrency(inst.outstandingBalance)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    {t.reservations.paymentAmount} (R$) *
-                  </label>
-                  {reservation && modalMaxPayable > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setPayAmount(modalMaxPayable.toFixed(2))}
-                      className="text-xs font-semibold text-indigo-600 hover:underline"
-                    >
-                      {t.reservations.payFullRemaining}
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  required
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
-                />
-                {(() => {
-                  const amt = Number(payAmount);
-                  if (!Number.isFinite(amt) || amt <= 0) return null;
-                  const diff = amt - modalMaxPayable;
-                  if (diff > 0.005) {
-                    return (
-                      <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-                        <p className="font-semibold">{t.reconciliation.overpaymentTitle}</p>
-                        <p className="mt-0.5 text-emerald-800">
-                          {t.reconciliation.overpaymentHint.replace(
-                            "{amount}",
-                            formatCurrency(diff)
-                          )}
-                        </p>
-                      </div>
-                    );
-                  }
-                  if (diff < -0.005) {
-                    return (
-                      <div className="mt-2 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                        <div>
-                          <p className="font-semibold">{t.reconciliation.underpaymentTitle}</p>
-                          <p className="mt-0.5 text-amber-800">
-                            {t.reconciliation.underpaymentHint.replace(
-                              "{amount}",
-                              formatCurrency(Math.abs(diff))
-                            )}
-                          </p>
-                        </div>
-                        {payInstallmentId ? (
-                          <label className="flex cursor-pointer items-center gap-2 font-medium text-amber-950">
-                            <input
-                              type="checkbox"
-                              checked={payCarryForward}
-                              onChange={(e) => setPayCarryForward(e.target.checked)}
-                              className="h-4 w-4 rounded border-amber-400 text-indigo-600 focus:ring-indigo-500"
-                            />
-                            <span>{t.reconciliation.carryForwardLabel}</span>
-                          </label>
-                        ) : null}
-                      </div>
-                    );
-                  }
-                  return null;
-                })()}
-              </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                {t.reservations.paymentMethod} *
-              </label>
-              <select
-                value={payMethod}
-                onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
-              >
-                {PAYMENT_METHODS.map((pm) => (
-                  <option key={pm} value={pm}>
-                    {t.enums.paymentMethod[pm]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                {t.reservations.paymentDate} *
-              </label>
-              <input
-                type="date"
-                value={payDate}
-                onChange={(e) => setPayDate(e.target.value)}
-                required
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-              {t.reservations.transactionReference} ({t.common.optional})
-            </label>
-            <input
-              type="text"
-              value={payReference}
-              onChange={(e) => setPayReference(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-              {t.reservations.paymentNotes} ({t.common.optional})
-            </label>
-            <textarea
-              rows={2}
-              value={payNotes}
-              onChange={(e) => setPayNotes(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
-            />
-          </div>
-        </form>
-      </Modal>
-        );
-      })()}
+      <RegisterPaymentModal
+        target={payModalTarget}
+        onClose={() => setPayModalTarget(null)}
+        onSuccess={loadReservation}
+      />
 
       {/* Add Installment Modal */}
       <Modal
@@ -1575,14 +1322,11 @@ function ReservationDetailContent() {
         >
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-              {t.reservations.installmentAmount} (R$) *
+              {t.reservations.installmentAmount} *
             </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              value={addInstAmount}
-              onChange={(e) => setAddInstAmount(e.target.value)}
+            <CurrencyInput
+              valueCents={addInstAmountCents}
+              onChangeCents={setAddInstAmountCents}
               required
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
             />
@@ -1692,14 +1436,11 @@ function ReservationDetailContent() {
         <form id="edit-reservation-form" onSubmit={(e) => void handleEditSave(e)} className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-              {t.reservations.agreedTotal} (R$) *
+              {t.reservations.agreedTotal} *
             </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              value={editTotalAmount}
-              onChange={(e) => setEditTotalAmount(e.target.value)}
+            <CurrencyInput
+              valueCents={editTotalAmountCents}
+              onChangeCents={setEditTotalAmountCents}
               required
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
             />
@@ -1846,15 +1587,12 @@ function ReservationDetailContent() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                {t.reservations.paymentAmount} (R$) *
+                {t.reservations.paymentAmount} *
               </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
+              <CurrencyInput
+                valueCents={corrAmountCents}
+                onChangeCents={setCorrAmountCents}
                 required
-                value={corrAmount}
-                onChange={(e) => setCorrAmount(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
               />
             </div>

@@ -12,6 +12,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { EnumBadge } from "@/components/ui/StatusBadge";
 import { FormField, inputClassName } from "@/components/ui/FormField";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import { centsToApiNumber, decimalToCents } from "@/lib/currency";
 import { reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -92,7 +94,7 @@ function PaymentsContent() {
 
   const [correctTarget, setCorrectTarget] = useState<UnifiedPaymentRow | null>(null);
   const [corrMaxPayable, setCorrMaxPayable] = useState<number | null>(null);
-  const [corrAmount, setCorrAmount] = useState("");
+  const [corrAmountCents, setCorrAmountCents] = useState<number | null>(null);
   const [corrMethod, setCorrMethod] = useState<PaymentMethod>("PIX");
   const [corrDate, setCorrDate] = useState("");
   const [corrRef, setCorrRef] = useState("");
@@ -212,7 +214,7 @@ function PaymentsContent() {
   const openCorrectionModal = async (p: UnifiedPaymentRow) => {
     setCorrectTarget(p);
     setCorrMaxPayable(null);
-    setCorrAmount(Number(p.amount).toFixed(2));
+    setCorrAmountCents(decimalToCents(p.amount));
     setCorrMethod(p.paymentMethod);
     setCorrDate(toLocalDateTimeInputValue(p.paymentDate));
     setCorrRef(p.transactionReference || "");
@@ -267,11 +269,16 @@ function PaymentsContent() {
   const handleDeleteAndReregister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!correctTarget) return;
-    const parsedAmount = Number(corrAmount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    if (corrAmountCents === null || corrAmountCents <= 0) {
       toast.error(t.common.unexpectedError);
       return;
     }
+    const maxCents = corrMaxPayable != null ? decimalToCents(corrMaxPayable) : null;
+    if (maxCents != null && corrAmountCents > maxCents) {
+      toast.error(t.reconciliation.scenarioExceedsTotalTitle);
+      return;
+    }
+    const parsedAmount = centsToApiNumber(corrAmountCents);
     setSavingCorrection(true);
     try {
       await reservationsApi.deletePayment(
@@ -280,7 +287,7 @@ function PaymentsContent() {
       );
       await reservationsApi.recordPayment(correctTarget.raw.reservationId, {
         reservationInstallmentId: correctTarget.raw.reservationInstallmentId || null,
-        amount: Number(parsedAmount.toFixed(2)),
+        amount: parsedAmount,
         paymentMethod: corrMethod,
         paymentDate: toIsoInstantFromLocalInput(corrDate),
         transactionReference: corrRef.trim() || null,
@@ -614,15 +621,15 @@ function PaymentsContent() {
           )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <FormField label={t.common.amount} required>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                max={corrMaxPayable ?? undefined}
+              <CurrencyInput
+                valueCents={corrAmountCents}
+                onChangeCents={setCorrAmountCents}
                 required
-                value={corrAmount}
-                onChange={(e) => setCorrAmount(e.target.value)}
-                className={inputClassName}
+                aria-invalid={
+                  corrMaxPayable != null &&
+                  corrAmountCents != null &&
+                  corrAmountCents > decimalToCents(corrMaxPayable)
+                }
               />
             </FormField>
             <FormField label={t.payments.paymentMethod} required>

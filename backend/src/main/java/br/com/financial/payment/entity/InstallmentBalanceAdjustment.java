@@ -1,4 +1,4 @@
-package br.com.financial.reconciliation.entity;
+package br.com.financial.payment.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -18,8 +18,8 @@ import lombok.Setter;
 @Setter
 @NoArgsConstructor
 @Entity
-@Table(name = "customer_credit_applications")
-public class CustomerCreditApplication {
+@Table(name = "installment_balance_adjustments")
+public class InstallmentBalanceAdjustment {
 
   @Id
   @Column(name = "id", nullable = false, updatable = false)
@@ -28,39 +28,38 @@ public class CustomerCreditApplication {
   @Column(name = "company_id", nullable = false, updatable = false)
   private UUID companyId;
 
-  @Column(name = "credit_id", nullable = false, updatable = false)
-  private UUID creditId;
+  @Column(name = "reservation_id", nullable = false, updatable = false)
+  private UUID reservationId;
 
-  @Enumerated(EnumType.STRING)
-  @Column(name = "target_type", nullable = false, length = 20, updatable = false)
-  private FinancialSourceType targetType;
+  @Column(name = "payment_id", nullable = false, updatable = false)
+  private UUID paymentId;
 
-  @Column(name = "target_id", nullable = false, updatable = false)
-  private UUID targetId;
+  @Column(name = "source_installment_id", nullable = false, updatable = false)
+  private UUID sourceInstallmentId;
 
-  @Column(name = "target_installment_id", updatable = false)
+  @Column(name = "target_installment_id", nullable = false, updatable = false)
   private UUID targetInstallmentId;
 
-  @Column(name = "amount", nullable = false, precision = 12, scale = 2, updatable = false)
+  @Column(name = "amount", nullable = false, precision = 12, scale = 2)
   private BigDecimal amount;
 
-  @Column(name = "applied_at", nullable = false, updatable = false)
-  private Instant appliedAt;
+  @Enumerated(EnumType.STRING)
+  @Column(name = "strategy", nullable = false, length = 30)
+  private RemainingBalanceStrategy strategy;
+
+  @Column(name = "reversed", nullable = false)
+  private boolean reversed = false;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 
   @PrePersist
   void prePersist() {
-    Instant now = Instant.now();
     if (this.id == null) {
       this.id = UUID.randomUUID();
     }
-    if (this.appliedAt == null) {
-      this.appliedAt = now;
-    }
     if (this.createdAt == null) {
-      this.createdAt = now;
+      this.createdAt = Instant.now();
     }
   }
 }

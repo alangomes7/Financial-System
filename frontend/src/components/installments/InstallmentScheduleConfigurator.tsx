@@ -11,6 +11,8 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import { centsToDecimalString, decimalToCents, parseBrlToCents } from "@/lib/currency";
 import { formatCurrency } from "@/lib/format";
 import {
   calculateFlexibleInstallmentSchedule,
@@ -113,13 +115,13 @@ export function InstallmentScheduleConfigurator({
     onModeChange(target);
   };
 
-  const handleAmountChange = (index: number, rawAmount: string) => {
+  const handleAmountChange = (index: number, nextCents: number | null) => {
     const next = drafts.map((d, idx) =>
       idx === index
         ? {
             ...d,
             manualAmount: true,
-            amountInput: rawAmount,
+            amountInput: nextCents !== null ? centsToDecimalString(nextCents) : "",
           }
         : d
     );
@@ -399,20 +401,18 @@ export function InstallmentScheduleConfigurator({
                   </td>
                   <td className="px-3 py-2">
                     {mode === "CUSTOM" ? (
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={
+                      <CurrencyInput
+                        valueCents={
                           isManual
-                            ? (draft?.amountInput ?? row.amount.toFixed(2))
+                            ? parseBrlToCents(draft?.amountInput ?? "", {
+                                allowCanonicalDotDecimal: true,
+                              })
                             : row.amount > 0
-                              ? row.amount.toFixed(2)
-                              : ""
+                              ? decimalToCents(row.amount)
+                              : null
                         }
-                        placeholder={row.amount.toFixed(2)}
-                        onChange={(e) => handleAmountChange(idx, e.target.value)}
-                        className={`tabular-nums w-28 rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${
+                        onChangeCents={(nextCents) => handleAmountChange(idx, nextCents)}
+                        className={`tabular-nums w-32 rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${
                           row.invalidReason
                             ? "border-rose-400 bg-white text-rose-900 focus:border-rose-600"
                             : isManual

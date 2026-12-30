@@ -11,6 +11,8 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { FormField, inputClassName } from "@/components/ui/FormField";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import { centsToApiNumber, decimalToCents } from "@/lib/currency";
 import { inventoryApi, productsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/format";
@@ -36,7 +38,7 @@ function ProductsContent() {
   const [editing, setEditing] = useState<ProductResponse | null>(null);
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("0");
-  const [price, setPrice] = useState("0.00");
+  const [priceCents, setPriceCents] = useState<number | null>(0);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -82,7 +84,7 @@ function ProductsContent() {
     setEditing(null);
     setName("");
     setQuantity("0");
-    setPrice("0.00");
+    setPriceCents(0);
     setFieldErrors({});
   };
 
@@ -95,7 +97,7 @@ function ProductsContent() {
     setEditing(p);
     setName(p.name);
     setQuantity(String(p.quantity));
-    setPrice(Number(p.price).toFixed(2));
+    setPriceCents(decimalToCents(p.price));
     setFieldErrors({});
     setModalOpen(true);
   };
@@ -117,14 +119,14 @@ function ProductsContent() {
       if (editing) {
         await productsApi.update(editing.id, {
           name: name.trim(),
-          price: Number(price),
+          price: centsToApiNumber(priceCents ?? 0),
         });
         toast.success(t.products.updatedToast);
       } else {
         await productsApi.create({
           name: name.trim(),
           quantity: Number(quantity),
-          price: Number(price),
+          price: centsToApiNumber(priceCents ?? 0),
         });
         toast.success(t.products.createdToast);
       }
@@ -460,14 +462,10 @@ function ProductsContent() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <FormField label={t.products.unitPrice} error={fieldErrors.price} required>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
+              <CurrencyInput
+                valueCents={priceCents}
+                onChangeCents={setPriceCents}
                 required
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                className={`${inputClassName} tabular-nums`}
               />
             </FormField>
 

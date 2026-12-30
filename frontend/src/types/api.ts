@@ -30,6 +30,20 @@ export type PaymentMethod =
 
 export type PaymentStatus = "CONFIRMED" | "CANCELLED" | "REFUNDED";
 
+export type PaymentAllocationStrategy = "PROGRESSIVE" | "REGRESSIVE";
+
+export type RemainingBalanceStrategy =
+  | "KEEP_ON_INSTALLMENT"
+  | "NEXT_INSTALLMENT"
+  | "FINAL_INSTALLMENTS";
+
+export interface PaymentAllocationItemResponse {
+  installmentId: string;
+  installmentNumber: number | null;
+  allocatedAmount: number;
+  allocationOrder: number;
+}
+
 export type ReservationStatus =
   | "PENDING"
   | "CONFIRMED"
@@ -340,7 +354,8 @@ export interface CreatePaymentRequest {
   paymentDate?: string | null;
   transactionReference?: string | null;
   notes?: string | null;
-  carryForwardUnderpayment?: boolean;
+  allocationStrategy?: PaymentAllocationStrategy | null;
+  remainingBalanceStrategy?: RemainingBalanceStrategy | null;
 }
 
 export interface UpdatePaymentRequest {
@@ -349,7 +364,8 @@ export interface UpdatePaymentRequest {
   paymentDate?: string | null;
   transactionReference?: string | null;
   notes?: string | null;
-  carryForwardUnderpayment?: boolean;
+  allocationStrategy?: PaymentAllocationStrategy | null;
+  remainingBalanceStrategy?: RemainingBalanceStrategy | null;
 }
 
 export interface PaymentActionRequest {
@@ -372,6 +388,9 @@ export interface PaymentResponse {
   transactionReference: string | null;
   notes: string | null;
   createdAt: string;
+  allocationStrategy?: PaymentAllocationStrategy | null;
+  remainingBalanceStrategy?: RemainingBalanceStrategy | null;
+  allocations?: PaymentAllocationItemResponse[];
 }
 
 export interface CompanySettingsResponse {
@@ -467,84 +486,6 @@ export interface InventoryReportResponse {
   products: InventoryReportItemResponse[];
 }
 
-export type FinancialSourceType = "SALE" | "RESERVATION";
-export type CustomerCreditStatus = "AVAILABLE" | "PARTIALLY_CONSUMED" | "CONSUMED" | "REVERSED";
-export type CustomerDebitStatus = "OPEN" | "PARTIALLY_PAID" | "SETTLED" | "REVERSED";
-export type ReconciliationAdjustmentType =
-  | "OVERPAYMENT_APPLIED"
-  | "UNDERPAYMENT_CARRY_FORWARD"
-  | "CREDIT_GENERATED"
-  | "CREDIT_UPDATED"
-  | "CREDIT_REVERSED"
-  | "CREDIT_APPLIED"
-  | "DEBIT_GENERATED"
-  | "DEBIT_UPDATED"
-  | "DEBIT_SETTLED"
-  | "DEBIT_REVERSED";
-
-export interface CustomerCreditResponse {
-  id: string;
-  customerId: string;
-  sourceType: FinancialSourceType;
-  sourceId: string;
-  originalAmount: number;
-  availableAmount: number;
-  consumedAmount: number;
-  status: CustomerCreditStatus;
-  notes: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CustomerDebitResponse {
-  id: string;
-  customerId: string;
-  sourceType: FinancialSourceType;
-  sourceId: string;
-  originalAmount: number;
-  paidAmount: number;
-  remainingBalance: number;
-  status: CustomerDebitStatus;
-  notes: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface PaymentReconciliationAdjustmentResponse {
-  id: string;
-  customerId: string;
-  sourceType: FinancialSourceType;
-  sourceId: string;
-  paymentId: string | null;
-  installmentId: string | null;
-  adjustmentType: ReconciliationAdjustmentType;
-  amount: number;
-  description: string | null;
-  createdAt: string;
-}
-
-export interface CustomerReconciliationSummaryResponse {
-  customerId: string;
-  totalAvailableCredits: number;
-  totalOutstandingDebits: number;
-  credits: CustomerCreditResponse[];
-  debits: CustomerDebitResponse[];
-  adjustments: PaymentReconciliationAdjustmentResponse[];
-}
-
-export interface ApplyCustomerCreditRequest {
-  targetType: FinancialSourceType;
-  targetId: string;
-  targetInstallmentId?: string | null;
-  amount: number;
-  notes?: string | null;
-}
-
-export interface SettleCustomerDebitRequest {
-  amount: number;
-  notes?: string | null;
-}
-
 export interface CustomerFinancialHistoryResponse {
   customerId: string;
   customerName: string;
@@ -559,11 +500,6 @@ export interface CustomerFinancialHistoryResponse {
   overdueAmount: number;
   sales: ReservationResponse[];
   payments: PaymentResponse[];
-  totalAvailableCredits?: number;
-  totalOutstandingDebits?: number;
-  credits?: CustomerCreditResponse[];
-  debits?: CustomerDebitResponse[];
-  reconciliationAdjustments?: PaymentReconciliationAdjustmentResponse[];
 }
 
 export interface DesktopSetupStatusResponse {
@@ -664,6 +600,9 @@ export interface ReservationPaymentResponse {
   createdAt: string;
   reservationStatus?: ReservationStatus | null;
   reservationOrigin?: ReservationOrigin | null;
+  allocationStrategy?: PaymentAllocationStrategy | null;
+  remainingBalanceStrategy?: RemainingBalanceStrategy | null;
+  allocations?: PaymentAllocationItemResponse[];
 }
 
 export interface ReservationStatusHistoryResponse {
@@ -788,7 +727,8 @@ export interface CreateReservationPaymentRequest {
   paymentDate?: string | null;
   transactionReference?: string | null;
   notes?: string | null;
-  carryForwardUnderpayment?: boolean;
+  allocationStrategy?: PaymentAllocationStrategy | null;
+  remainingBalanceStrategy?: RemainingBalanceStrategy | null;
 }
 
 export interface UpdateReservationPaymentRequest {
@@ -798,7 +738,8 @@ export interface UpdateReservationPaymentRequest {
   paymentDate?: string | null;
   transactionReference?: string | null;
   notes?: string | null;
-  carryForwardUnderpayment?: boolean;
+  allocationStrategy?: PaymentAllocationStrategy | null;
+  remainingBalanceStrategy?: RemainingBalanceStrategy | null;
 }
 
 export interface ReservationPaymentActionRequest {

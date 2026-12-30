@@ -482,9 +482,7 @@ class StockMovementRetentionIntegrationTest extends AbstractIntegrationTest {
                                 PaymentMethod.PIX,
                                 paymentDate,
                                 "PIX-REF",
-                                null,
-                                null,
-                                false))))
+                                null))))
             .andExpect(status().isCreated())
             .andReturn();
     return UUID.fromString(objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asText());

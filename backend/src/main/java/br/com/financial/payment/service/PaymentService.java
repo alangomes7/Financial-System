@@ -1,16 +1,17 @@
 package br.com.financial.payment.service;
 
-import br.com.financial.common.exception.ConflictException;
 import br.com.financial.common.exception.ResourceNotFoundException;
 import br.com.financial.payment.dto.CreatePaymentRequest;
 import br.com.financial.payment.dto.PaymentActionRequest;
+import br.com.financial.payment.dto.PaymentAllocationItemResponse;
 import br.com.financial.payment.dto.PaymentResponse;
 import br.com.financial.payment.dto.UpdatePaymentRequest;
+import br.com.financial.payment.entity.PaymentAllocation;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.payment.mapper.PaymentMapper;
+import br.com.financial.payment.repository.PaymentAllocationRepository;
 import br.com.financial.payment.service.PaymentSequenceCalculator.PaymentPosition;
-import br.com.financial.reconciliation.service.PaymentReconciliationService;
 import br.com.financial.reservation.entity.Reservation;
 import br.com.financial.reservation.entity.ReservationInstallment;
 import br.com.financial.reservation.entity.ReservationPayment;
@@ -20,9 +21,6 @@ import br.com.financial.reservation.repository.ReservationRepository;
 import br.com.financial.security.TenantAccessGuard;
 import jakarta.persistence.criteria.Predicate;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.Clock;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -35,7 +33,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
 @Service
 @RequiredArgsConstructor
@@ -44,10 +41,10 @@ public class PaymentService {
   private final ReservationPaymentRepository reservationPaymentRepository;
   private final ReservationInstallmentRepository reservationInstallmentRepository;
   private final ReservationRepository reservationRepository;
+  private final PaymentAllocationRepository paymentAllocationRepository;
+  private final PaymentAllocationService paymentAllocationService;
   private final PaymentMapper paymentMapper;
-  private final PaymentReconciliationService paymentReconciliationService;
   private final TenantAccessGuard tenantAccessGuard;
-  private final Clock clock;
 
   @Transactional
   public PaymentResponse registerPayment(UUID installmentId, CreatePaymentRequest request) {
@@ -55,39 +52,22 @@ public class PaymentService {
 
     ReservationInstallment installment =
         reservationInstallmentRepository
-            .findByIdAndCompanyIdForUpdate(installmentId, companyId)
+            .findByIdAndCompanyId(installmentId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Installment not found"));
 
-    Reservation reservation =
-        reservationRepository
-            .findByIdAndCompanyId(installment.getReservationId(), companyId)
-            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    ReservationPayment payment =
+        paymentAllocationService.registerPayment(
+            companyId,
+            installment.getReservationId(),
+            installmentId,
+            request.amount(),
+            request.paymentMethod(),
+            request.paymentDate(),
+            request.transactionReference(),
+            request.notes(),
+            request.allocationStrategy(),
+            request.remainingBalanceStrategy());
 
-    if (reservation.getStatus().isTerminal()) {
-      throw new ConflictException(
-          "Cannot register payment for a cancelled reservation");
-    }
-
-    BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
-
-    ReservationPayment payment = new ReservationPayment();
-    payment.setCompanyId(companyId);
-    payment.setReservationId(reservation.getId());
-    payment.setReservationInstallmentId(installmentId);
-    payment.setAmount(amount);
-    payment.setPaymentMethod(request.paymentMethod());
-    payment.setPaymentDate(
-        request.paymentDate() != null ? request.paymentDate() : Instant.now(clock));
-    payment.setStatus(PaymentStatus.CONFIRMED);
-    payment.setTransactionReference(trimToNull(request.transactionReference()));
-    payment.setNotes(trimToNull(request.notes()));
-
-    payment = reservationPaymentRepository.saveAndFlush(payment);
-    paymentReconciliationService.reconcileReservation(
-        companyId,
-        reservation,
-        payment.getId(),
-        Boolean.TRUE.equals(request.carryForwardUnderpayment()));
     return enrichPaymentList(companyId, List.of(payment)).getFirst();
   }
 
@@ -95,35 +75,25 @@ public class PaymentService {
   public PaymentResponse updatePayment(UUID paymentId, UpdatePaymentRequest request) {
     UUID companyId = tenantAccessGuard.requireTenantId();
 
-    ReservationPayment payment =
+    ReservationPayment existing =
         reservationPaymentRepository
-            .findByIdAndCompanyIdForUpdate(paymentId, companyId)
+            .findByIdAndCompanyId(paymentId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
 
-    Reservation reservation =
-        reservationRepository
-            .findByIdAndCompanyId(payment.getReservationId(), companyId)
-            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    ReservationPayment payment =
+        paymentAllocationService.updatePayment(
+            companyId,
+            existing.getReservationId(),
+            paymentId,
+            existing.getReservationInstallmentId(),
+            request.amount(),
+            request.paymentMethod(),
+            request.paymentDate(),
+            request.transactionReference(),
+            request.notes(),
+            request.allocationStrategy(),
+            request.remainingBalanceStrategy());
 
-    if (reservation.getStatus().isTerminal()) {
-      throw new ConflictException(
-          "Cannot edit payment for a cancelled reservation");
-    }
-
-    payment.setAmount(request.amount().setScale(2, RoundingMode.HALF_UP));
-    payment.setPaymentMethod(request.paymentMethod());
-    if (request.paymentDate() != null) {
-      payment.setPaymentDate(request.paymentDate());
-    }
-    payment.setTransactionReference(trimToNull(request.transactionReference()));
-    payment.setNotes(trimToNull(request.notes()));
-
-    payment = reservationPaymentRepository.saveAndFlush(payment);
-    paymentReconciliationService.reconcileReservation(
-        companyId,
-        reservation,
-        payment.getId(),
-        Boolean.TRUE.equals(request.carryForwardUnderpayment()));
     return enrichPaymentList(companyId, List.of(payment)).getFirst();
   }
 
@@ -143,22 +113,10 @@ public class PaymentService {
 
     ReservationPayment payment =
         reservationPaymentRepository
-            .findByIdAndCompanyIdForUpdate(paymentId, companyId)
+            .findByIdAndCompanyId(paymentId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
 
-    Reservation reservation =
-        reservationRepository
-            .findByIdAndCompanyId(payment.getReservationId(), companyId)
-            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
-
-    if (reservation.getStatus().isTerminal()) {
-      throw new ConflictException(
-          "Cannot delete payment for a cancelled reservation");
-    }
-
-    reservationPaymentRepository.delete(payment);
-    reservationPaymentRepository.flush();
-    paymentReconciliationService.reconcileReservation(companyId, reservation, null, false);
+    paymentAllocationService.deletePayment(companyId, payment.getReservationId(), paymentId);
   }
 
   @Transactional(readOnly = true)
@@ -176,21 +134,32 @@ public class PaymentService {
       UUID installmentId, UUID reservationId, PaymentStatus status, PaymentMethod paymentMethod) {
     UUID companyId = tenantAccessGuard.requireTenantId();
 
-    if (installmentId != null
-        && reservationInstallmentRepository.findByIdAndCompanyId(installmentId, companyId).isEmpty()) {
-      throw new ResourceNotFoundException("Installment not found");
+    Set<UUID> allocatedPaymentIds = null;
+    if (installmentId != null) {
+      if (reservationInstallmentRepository.findByIdAndCompanyId(installmentId, companyId).isEmpty()) {
+        throw new ResourceNotFoundException("Installment not found");
+      }
+      allocatedPaymentIds =
+          paymentAllocationRepository.findPaymentIdsByCompanyIdAndInstallmentId(
+              companyId, installmentId);
     }
 
     if (reservationId != null && !reservationRepository.existsByIdAndCompanyId(reservationId, companyId)) {
       throw new ResourceNotFoundException("Reservation not found");
     }
 
+    final Set<UUID> matchedAllocatedIds = allocatedPaymentIds;
     Specification<ReservationPayment> spec =
         (root, query, cb) -> {
           List<Predicate> predicates = new ArrayList<>();
           predicates.add(cb.equal(root.get("companyId"), companyId));
           if (installmentId != null) {
-            predicates.add(cb.equal(root.get("reservationInstallmentId"), installmentId));
+            Predicate directMatch = cb.equal(root.get("reservationInstallmentId"), installmentId);
+            if (matchedAllocatedIds != null && !matchedAllocatedIds.isEmpty()) {
+              predicates.add(cb.or(directMatch, root.get("id").in(matchedAllocatedIds)));
+            } else {
+              predicates.add(directMatch);
+            }
           }
           if (reservationId != null) {
             predicates.add(cb.equal(root.get("reservationId"), reservationId));
@@ -248,6 +217,22 @@ public class PaymentService {
                 .stream()
                 .collect(Collectors.groupingBy(ReservationPayment::getReservationId));
 
+    Map<UUID, BigDecimal> paidByInstallmentId =
+        installmentsById.isEmpty()
+            ? Map.of()
+            : paymentAllocationRepository.findConfirmedPaidTotalsByInstallmentMap(
+                companyId, installmentsById.keySet());
+
+    List<UUID> paymentIds = payments.stream().map(ReservationPayment::getId).toList();
+    Map<UUID, List<PaymentAllocation>> allocationsByPaymentId =
+        paymentIds.isEmpty()
+            ? Map.of()
+            : paymentAllocationRepository
+                .findAllByCompanyIdAndPaymentIdInOrderByPaymentIdAscAllocationOrderAsc(
+                    companyId, paymentIds)
+                .stream()
+                .collect(Collectors.groupingBy(PaymentAllocation::getPaymentId));
+
     Map<UUID, PaymentPosition> positionsByPaymentId = new HashMap<>();
     for (UUID rId : reservationIds) {
       Reservation r = reservationsById.get(rId);
@@ -256,7 +241,8 @@ public class PaymentService {
             PaymentSequenceCalculator.computeForReservation(
                 r,
                 installmentsByReservationId.getOrDefault(rId, List.of()),
-                paymentsByReservationId.getOrDefault(rId, List.of())));
+                paymentsByReservationId.getOrDefault(rId, List.of()),
+                paidByInstallmentId));
       }
     }
 
@@ -271,6 +257,18 @@ public class PaymentService {
                       ? installmentsById.get(p.getReservationInstallmentId())
                       : null;
               PaymentPosition pos = positionsByPaymentId.get(p.getId());
+              List<PaymentAllocationItemResponse> allocResponses =
+                  allocationsByPaymentId.getOrDefault(p.getId(), List.of()).stream()
+                      .map(
+                          a -> {
+                            ReservationInstallment aInst = installmentsById.get(a.getInstallmentId());
+                            return new PaymentAllocationItemResponse(
+                                a.getInstallmentId(),
+                                aInst != null ? aInst.getInstallmentNumber() : null,
+                                a.getAllocatedAmount(),
+                                a.getAllocationOrder());
+                          })
+                      .toList();
               return paymentMapper.toResponse(
                   p,
                   p.getReservationId(),
@@ -278,7 +276,8 @@ public class PaymentService {
                   inst != null ? inst.getInstallmentNumber() : null,
                   inst != null && !resInsts.isEmpty() ? resInsts.size() : null,
                   pos != null ? pos.paymentNumber() : null,
-                  pos != null ? pos.expectedPayments() : null);
+                  pos != null ? pos.expectedPayments() : null,
+                  allocResponses);
             })
         .toList();
   }
@@ -287,34 +286,19 @@ public class PaymentService {
       UUID paymentId, PaymentStatus targetStatus, PaymentActionRequest request) {
     UUID companyId = tenantAccessGuard.requireTenantId();
 
-    ReservationPayment payment =
+    ReservationPayment existing =
         reservationPaymentRepository
-            .findByIdAndCompanyIdForUpdate(paymentId, companyId)
+            .findByIdAndCompanyId(paymentId, companyId)
             .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
 
-    Reservation reservation =
-        reservationRepository
-            .findByIdAndCompanyId(payment.getReservationId(), companyId)
-            .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    ReservationPayment payment =
+        paymentAllocationService.transitionPaymentStatus(
+            companyId,
+            existing.getReservationId(),
+            paymentId,
+            targetStatus,
+            request != null ? request.notes() : null);
 
-    if (payment.getStatus() != PaymentStatus.CONFIRMED) {
-      String verb = targetStatus == PaymentStatus.CANCELLED ? "cancelled" : "refunded";
-      throw new ConflictException("Only CONFIRMED payments can be " + verb);
-    }
-
-    payment.setStatus(targetStatus);
-    if (request != null && StringUtils.hasText(request.notes())) {
-      String note = request.notes().trim();
-      payment.setNotes(
-          StringUtils.hasText(payment.getNotes()) ? payment.getNotes() + "\n" + note : note);
-    }
-
-    payment = reservationPaymentRepository.saveAndFlush(payment);
-    paymentReconciliationService.reconcileReservation(companyId, reservation, payment.getId(), false);
     return enrichPaymentList(companyId, List.of(payment)).getFirst();
-  }
-
-  private static String trimToNull(String value) {
-    return StringUtils.hasText(value) ? value.trim() : null;
   }
 }

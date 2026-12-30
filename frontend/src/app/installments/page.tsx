@@ -211,6 +211,7 @@ function InstallmentsContent() {
                               type="button"
                               onClick={() =>
                                 setPayTarget({
+                                  saleId: inst.saleId,
                                   installmentId: inst.id,
                                   installmentNumber: inst.installmentNumber,
                                   installmentLabel: formatSaleInstallmentLabel(
@@ -286,6 +287,7 @@ function InstallmentsContent() {
                       type="button"
                       onClick={() =>
                         setPayTarget({
+                          saleId: inst.saleId,
                           installmentId: inst.id,
                           installmentNumber: inst.installmentNumber,
                           installmentLabel: formatSaleInstallmentLabel(

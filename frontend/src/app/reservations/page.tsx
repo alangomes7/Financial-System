@@ -31,6 +31,12 @@ import {
 import { QuickAddCustomerModal } from "@/components/quick-add/QuickAddCustomerModal";
 import { QuickAddProductModal } from "@/components/quick-add/QuickAddProductModal";
 import { InstallmentScheduleConfigurator } from "@/components/installments/InstallmentScheduleConfigurator";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import {
+  centsToApiNumber,
+  decimalToCents,
+  formatBrlFromCents,
+} from "@/lib/currency";
 import { customersApi, productsApi, reservationsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -130,7 +136,7 @@ function ReservationsContent() {
   const [selectedCustomerOverride, setSelectedCustomerOverride] = useState<string | null>(null);
   const [reservationDate, setReservationDate] = useState(todayDateInput);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState("");
-  const [agreedTotal, setAgreedTotal] = useState("");
+  const [agreedTotalCents, setAgreedTotalCents] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
   const [splitInstallments, setSplitInstallments] = useState(false);
   const [installmentMode, setInstallmentMode] =
@@ -231,7 +237,7 @@ function ReservationsContent() {
     setSelectedCustomerOverride(null);
     setReservationDate(todayDateInput());
     setExpectedDeliveryDate("");
-    setAgreedTotal("");
+    setAgreedTotalCents(null);
     setNotes("");
     setSplitInstallments(false);
     setInstallmentMode("EQUAL");
@@ -279,8 +285,10 @@ function ReservationsContent() {
   }, [items, productMap]);
 
   const schedulePreviewCalc = useMemo(() => {
-    const parsedTotal = Number(agreedTotal);
-    const totalNum = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : 0;
+    const totalNum =
+      agreedTotalCents !== null && agreedTotalCents > 0
+        ? centsToApiNumber(agreedTotalCents)
+        : 0;
     const cnt = Math.max(1, Math.min(120, Number.parseInt(installmentCount || "1", 10) || 1));
     return calculateFlexibleInstallmentSchedule({
       mode: installmentMode,
@@ -291,7 +299,7 @@ function ReservationsContent() {
       paymentDay: clampPaymentDay(Number(paymentDay) || 15),
     });
   }, [
-    agreedTotal,
+    agreedTotalCents,
     installmentMode,
     installmentCount,
     installmentDrafts,
@@ -386,8 +394,8 @@ function ReservationsContent() {
       ];
     });
 
-    if (!agreedTotal && Number(created.price) > 0) {
-      setAgreedTotal((Number(created.price) * targetQty).toFixed(2));
+    if ((agreedTotalCents === null || agreedTotalCents <= 0) && Number(created.price) > 0) {
+      setAgreedTotalCents(decimalToCents(created.price) * targetQty);
     }
 
     try {
@@ -417,11 +425,11 @@ function ReservationsContent() {
         return;
       }
     }
-    const parsedTotal = Number(agreedTotal);
-    if (!Number.isFinite(parsedTotal) || parsedTotal <= 0) {
+    if (agreedTotalCents === null || agreedTotalCents <= 0) {
       toast.error(t.reservations.validationTotalPositive);
       return;
     }
+    const parsedTotal = centsToApiNumber(agreedTotalCents);
 
     let parsedCount: number | null = null;
     let parsedDay: number | null = null;
@@ -958,11 +966,10 @@ function ReservationsContent() {
                       onChange={(e) => {
                         const nextId = e.target.value;
                         handleItemChange(row.key, { productId: nextId });
-                        if (!agreedTotal && nextId) {
+                        if ((agreedTotalCents === null || agreedTotalCents <= 0) && nextId) {
                           const p = productMap.get(nextId);
                           if (p) {
-                            const suggested = Number(p.price) * row.quantity;
-                            setAgreedTotal(suggested.toFixed(2));
+                            setAgreedTotalCents(decimalToCents(p.price) * row.quantity);
                           }
                         }
                       }}
@@ -1050,15 +1057,16 @@ function ReservationsContent() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-                {t.reservations.agreedTotal} (R$) *
+                {t.reservations.agreedTotal} *
               </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={agreedTotal}
-                onChange={(e) => setAgreedTotal(e.target.value)}
-                placeholder={catalogSum > 0 ? catalogSum.toFixed(2) : "0.00"}
+              <CurrencyInput
+                valueCents={agreedTotalCents}
+                onChangeCents={setAgreedTotalCents}
+                placeholder={
+                  catalogSum > 0
+                    ? formatBrlFromCents(decimalToCents(catalogSum))
+                    : "R$ 0,00"
+                }
                 required
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
               />
@@ -1070,7 +1078,7 @@ function ReservationsContent() {
             {catalogSum > 0 && (
               <button
                 type="button"
-                onClick={() => setAgreedTotal(catalogSum.toFixed(2))}
+                onClick={() => setAgreedTotalCents(decimalToCents(catalogSum))}
                 className="font-semibold text-indigo-600 hover:underline"
               >
                 {t.reservations.catalogTotal}: {formatCurrency(catalogSum)}
@@ -1108,8 +1116,8 @@ function ReservationsContent() {
               <div className="pt-1">
                 <InstallmentScheduleConfigurator
                   totalAmount={
-                    Number.isFinite(Number(agreedTotal)) && Number(agreedTotal) > 0
-                      ? Number(agreedTotal)
+                    agreedTotalCents !== null && agreedTotalCents > 0
+                      ? centsToApiNumber(agreedTotalCents)
                       : 0
                   }
                   mode={installmentMode}

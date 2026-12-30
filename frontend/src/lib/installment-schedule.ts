@@ -169,15 +169,46 @@ function roundHalfUpDivideCents(numeratorCents: number, count: number): number {
 }
 
 function parseAmountInputCents(raw: string): { validNumber: boolean; cents: number } {
-  const trimmed = String(raw ?? "").trim().replace(",", ".");
-  if (!trimmed) {
+  let cleaned = String(raw ?? "")
+    .replace(/R\$/gi, "")
+    .replace(/[\s\u00A0]/g, "");
+  if (!cleaned) {
     return { validNumber: false, cents: 0 };
   }
-  const num = Number(trimmed);
-  if (!Number.isFinite(num)) {
-    return { validNumber: false, cents: 0 };
+  const isNeg = cleaned.startsWith("-");
+  if (isNeg) cleaned = cleaned.slice(1);
+  if (!cleaned) return { validNumber: false, cents: 0 };
+
+  let intDigits = "";
+  let fracDigits = "";
+  if (cleaned.includes(",")) {
+    const commaIdx = cleaned.indexOf(",");
+    if (cleaned.indexOf(",", commaIdx + 1) !== -1) return { validNumber: false, cents: 0 };
+    const left = cleaned.slice(0, commaIdx).replace(/\./g, "");
+    const right = cleaned.slice(commaIdx + 1);
+    if (!/^\d*$/.test(left) || !/^\d*$/.test(right)) return { validNumber: false, cents: 0 };
+    intDigits = left || "0";
+    fracDigits = right.slice(0, 2);
+  } else if (cleaned.includes(".")) {
+    if (/^\d+\.\d{1,2}$/.test(cleaned)) {
+      const [l, r] = cleaned.split(".");
+      intDigits = l;
+      fracDigits = r;
+    } else if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+      intDigits = cleaned.replace(/\./g, "");
+      fracDigits = "";
+    } else {
+      return { validNumber: false, cents: 0 };
+    }
+  } else {
+    if (!/^\d+$/.test(cleaned)) return { validNumber: false, cents: 0 };
+    intDigits = cleaned;
   }
-  return { validNumber: true, cents: toCents(num) };
+
+  const paddedFrac = (fracDigits + "00").slice(0, 2);
+  const cents = Number.parseInt(intDigits, 10) * 100 + Number.parseInt(paddedFrac, 10);
+  if (!Number.isSafeInteger(cents)) return { validNumber: false, cents: 0 };
+  return { validNumber: true, cents: isNeg ? -cents : cents };
 }
 
 /**

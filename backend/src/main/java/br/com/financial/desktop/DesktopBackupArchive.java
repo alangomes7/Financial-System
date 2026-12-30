@@ -50,6 +50,8 @@ public final class DesktopBackupArchive {
           "reservation_items",
           "reservation_installments",
           "reservation_payments",
+          "payment_allocations",
+          "installment_balance_adjustments",
           "reservation_status_history",
           "company_pdf_settings",
           "company_pdf_assets");

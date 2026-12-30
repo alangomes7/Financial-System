@@ -190,9 +190,7 @@ class CancelledOperationDeletionIntegrationTest extends AbstractIntegrationTest 
                                 PaymentMethod.PIX,
                                 Instant.now(),
                                 "PAY-1",
-                                null,
-                                null,
-                                false))))
+                                null))))
             .andExpect(status().isCreated())
             .andReturn()
             .getResponse()

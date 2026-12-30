@@ -211,3 +211,51 @@ export function buildWhatsAppDocumentMessage(params: {
   };
   return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
 }
+
+export interface OpenCustomerWhatsAppParams {
+  customerPhone: string | null | undefined;
+  message: string;
+  openOptions?: OpenWhatsAppUrlOptions;
+}
+
+export type OpenCustomerWhatsAppResult =
+  | { status: "invalid_phone" }
+  | {
+      status: "opened" | "ignored_duplicate" | "error";
+      phone: string;
+      message: string;
+      whatsappUrl: string;
+      errorMessage?: string;
+    };
+
+export async function openCustomerWhatsApp(
+  params: OpenCustomerWhatsAppParams
+): Promise<OpenCustomerWhatsAppResult> {
+  const phone = normalizeWhatsAppPhone(params.customerPhone);
+  if (!phone) {
+    return { status: "invalid_phone" };
+  }
+
+  const whatsappUrl = buildWhatsAppShareUrl(phone, params.message);
+  if (!whatsappUrl) {
+    return { status: "invalid_phone" };
+  }
+
+  const openResult = await openWhatsAppUrl(whatsappUrl, params.openOptions);
+  if (openResult.status === "error") {
+    return {
+      status: "error",
+      phone,
+      message: params.message,
+      whatsappUrl,
+      errorMessage: openResult.message,
+    };
+  }
+
+  return {
+    status: openResult.status,
+    phone,
+    message: params.message,
+    whatsappUrl,
+  };
+}

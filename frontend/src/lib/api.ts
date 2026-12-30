@@ -1,6 +1,5 @@
 import { apiFetchBlob, apiRequest, apiUpload } from "./api-client";
 import type {
-  ApplyCustomerCreditRequest,
   AuthTokenResponse,
   BackupInfoResponse,
   BackupScheduleConfig,
@@ -16,10 +15,7 @@ import type {
   CreateSaleRequest,
   CreateStockMovementRequest,
   CurrentUserResponse,
-  CustomerCreditResponse,
-  CustomerDebitResponse,
   CustomerFinancialHistoryResponse,
-  CustomerReconciliationSummaryResponse,
   CustomerResponse,
   DesktopFirstRunSetupRequest,
   DesktopSetupStatusResponse,
@@ -44,7 +40,6 @@ import type {
   ResetCompanyCredentialsRequest,
   SaleResponse,
   SaleStatus,
-  SettleCustomerDebitRequest,
   StageRestoreResponse,
   StockMovementResponse,
   StockMovementType,
@@ -575,23 +570,6 @@ export const reservationsApi = {
     }),
   downloadPdf: (id: string) =>
     apiFetchBlob(`/api/reservations/${id}/pdf`),
-};
-
-export const reconciliationApi = {
-  getCustomerSummary: (customerId: string) =>
-    apiRequest<CustomerReconciliationSummaryResponse>(
-      `/api/reconciliation/customers/${customerId}`
-    ),
-  applyCredit: (creditId: string, data: ApplyCustomerCreditRequest) =>
-    apiRequest<CustomerCreditResponse>(`/api/reconciliation/credits/${creditId}/apply`, {
-      method: "POST",
-      body: data,
-    }),
-  settleDebit: (debitId: string, data: SettleCustomerDebitRequest) =>
-    apiRequest<CustomerDebitResponse>(`/api/reconciliation/debits/${debitId}/settle`, {
-      method: "POST",
-      body: data,
-    }),
 };
 
 export const pdfDesignApi = {

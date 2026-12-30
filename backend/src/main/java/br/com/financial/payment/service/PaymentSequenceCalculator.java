@@ -33,6 +33,14 @@ public final class PaymentSequenceCalculator {
       Reservation reservation,
       List<ReservationInstallment> installments,
       List<ReservationPayment> allPayments) {
+    return computeForReservation(reservation, installments, allPayments, null);
+  }
+
+  public static Map<UUID, PaymentPosition> computeForReservation(
+      Reservation reservation,
+      List<ReservationInstallment> installments,
+      List<ReservationPayment> allPayments,
+      Map<UUID, BigDecimal> confirmedPaidByInstallmentId) {
     if (allPayments == null || allPayments.isEmpty()) {
       return Map.of();
     }
@@ -51,9 +59,12 @@ public final class PaymentSequenceCalculator {
     for (ReservationPayment p : confirmed) {
       BigDecimal amt = p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO;
       totalPaid = totalPaid.add(amt);
-      if (p.getReservationInstallmentId() != null) {
+      if (confirmedPaidByInstallmentId == null && p.getReservationInstallmentId() != null) {
         paidByInst.merge(p.getReservationInstallmentId(), amt, BigDecimal::add);
       }
+    }
+    if (confirmedPaidByInstallmentId != null) {
+      paidByInst.putAll(confirmedPaidByInstallmentId);
     }
 
     BigDecimal totalAmount =

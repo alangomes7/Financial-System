@@ -56,6 +56,14 @@ public class ReservationPayment {
   @Column(name = "notes", columnDefinition = "TEXT")
   private String notes;
 
+  @Enumerated(EnumType.STRING)
+  @Column(name = "allocation_strategy", length = 20)
+  private br.com.financial.payment.entity.PaymentAllocationStrategy allocationStrategy;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "remaining_balance_strategy", length = 30)
+  private br.com.financial.payment.entity.RemainingBalanceStrategy remainingBalanceStrategy;
+
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 

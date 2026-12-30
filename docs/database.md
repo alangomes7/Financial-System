@@ -406,6 +406,7 @@ Flyway manages schema evolution via incremental, versioned SQL scripts in `src/m
 | `V17` | `V17__add_transaction_and_reservation_installment_numbering.sql` | Per-company `sale_number` and `reservation_number` sequences, `reservation_installments`, and installment references on `reservation_payments` |
 | `V18` | `V18__add_company_branding.sql` | Per-company transparent PNG logo storage metadata and brand color palette (`brand_primary_color`, `brand_secondary_color`, `brand_accent_color`) on `company_settings` |
 | `V19` | `V19__add_company_identification_fields.sql` | Dedicated optional `cnpj`, `cpf`, and `ctf_number` columns on `companies` with backfill from `tax_identifier` |
+| `V32` (PG) / `V19` (SQLite) | `V32__payment_allocations_and_remove_customer_credits.sql` / `V19__payment_allocations_and_remove_customer_credits.sql` | Adds `reservations.version` (`@Version`), `uq_reservation_payments_company_and_id`, `reservation_payments.allocation_strategy` (`PROGRESSIVE` / `REGRESSIVE`) and `remaining_balance_strategy` (`KEEP_ON_INSTALLMENT` / `NEXT_INSTALLMENT` / `FINAL_INSTALLMENTS`); creates `payment_allocations` (with backfill of existing installment-linked payments) and `installment_balance_adjustments`; drops legacy `customer_credit_applications`, `customer_credits`, `customer_debits`, and `payment_reconciliation_adjustments` tables |
 
 **Migration rule:** Migrations must be incremental and must never silently modify historical financial data.
 

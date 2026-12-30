@@ -1,9 +1,12 @@
 package br.com.financial.payment.dto;
 
+import br.com.financial.payment.entity.PaymentAllocationStrategy;
 import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.payment.entity.PaymentStatus;
+import br.com.financial.payment.entity.RemainingBalanceStrategy;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public record PaymentResponse(
@@ -21,7 +24,47 @@ public record PaymentResponse(
     PaymentStatus status,
     String transactionReference,
     String notes,
-    Instant createdAt) {
+    Instant createdAt,
+    PaymentAllocationStrategy allocationStrategy,
+    RemainingBalanceStrategy remainingBalanceStrategy,
+    List<PaymentAllocationItemResponse> allocations) {
+
+  public PaymentResponse(
+      UUID id,
+      UUID installmentId,
+      UUID saleId,
+      Integer saleNumber,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      Integer paymentNumber,
+      Integer expectedPayments,
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      PaymentStatus status,
+      String transactionReference,
+      String notes,
+      Instant createdAt) {
+    this(
+        id,
+        installmentId,
+        saleId,
+        saleNumber,
+        installmentNumber,
+        totalInstallments,
+        paymentNumber,
+        expectedPayments,
+        amount,
+        paymentMethod,
+        paymentDate,
+        status,
+        transactionReference,
+        notes,
+        createdAt,
+        null,
+        null,
+        List.of());
+  }
 
   public PaymentResponse(
       UUID id,
@@ -52,7 +95,10 @@ public record PaymentResponse(
         status,
         transactionReference,
         notes,
-        createdAt);
+        createdAt,
+        null,
+        null,
+        List.of());
   }
 
   public PaymentResponse(
@@ -80,6 +126,9 @@ public record PaymentResponse(
         status,
         transactionReference,
         notes,
-        createdAt);
+        createdAt,
+        null,
+        null,
+        List.of());
   }
 }

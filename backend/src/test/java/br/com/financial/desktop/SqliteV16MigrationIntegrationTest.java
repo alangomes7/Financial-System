@@ -80,7 +80,7 @@ class SqliteV16MigrationIntegrationTest {
     Flyway flyway = buildFlyway(ds, null);
 
     var result = flyway.migrate();
-    assertThat(result.targetSchemaVersion).isEqualTo("18");
+    assertThat(result.targetSchemaVersion).isEqualTo("19");
 
     try (Connection conn = ds.getConnection();
         Statement stmt = conn.createStatement()) {

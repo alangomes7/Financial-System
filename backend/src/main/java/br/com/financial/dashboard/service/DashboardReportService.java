@@ -14,14 +14,14 @@ import br.com.financial.dashboard.dto.OverdueInstallmentResponse;
 import br.com.financial.installment.service.FinancialStatusService;
 import br.com.financial.installment.service.FinancialStatusService.InstallmentFinancialSummary;
 import br.com.financial.payment.dto.PaymentResponse;
+import br.com.financial.payment.entity.PaymentAllocation;
 import br.com.financial.payment.entity.PaymentStatus;
 import br.com.financial.payment.mapper.PaymentMapper;
+import br.com.financial.payment.repository.PaymentAllocationRepository;
 import br.com.financial.payment.service.PaymentSequenceCalculator;
 import br.com.financial.payment.service.PaymentSequenceCalculator.PaymentPosition;
 import br.com.financial.product.entity.Product;
 import br.com.financial.product.repository.ProductRepository;
-import br.com.financial.reconciliation.dto.CustomerReconciliationSummaryResponse;
-import br.com.financial.reconciliation.service.PaymentReconciliationService;
 import br.com.financial.reservation.dto.ReservationInstallmentResponse;
 import br.com.financial.reservation.dto.ReservationResponse;
 import br.com.financial.reservation.entity.Reservation;
@@ -61,12 +61,12 @@ public class DashboardReportService {
   private final ReservationRepository reservationRepository;
   private final ReservationInstallmentRepository reservationInstallmentRepository;
   private final ReservationPaymentRepository reservationPaymentRepository;
+  private final PaymentAllocationRepository paymentAllocationRepository;
   private final CustomerRepository customerRepository;
   private final ProductRepository productRepository;
   private final FinancialStatusService financialStatusService;
   private final ReservationService reservationService;
   private final PaymentMapper paymentMapper;
-  private final PaymentReconciliationService paymentReconciliationService;
   private final TenantAccessGuard tenantAccessGuard;
   private final Clock clock;
 
@@ -381,6 +381,22 @@ public class DashboardReportService {
     Map<UUID, List<ReservationPayment>> paymentsByResId =
         rawPayments.stream().collect(Collectors.groupingBy(ReservationPayment::getReservationId));
 
+    List<UUID> paymentIds = rawPayments.stream().map(ReservationPayment::getId).toList();
+    Map<UUID, List<PaymentAllocation>> allocationsByPaymentId =
+        paymentIds.isEmpty()
+            ? Map.of()
+            : paymentAllocationRepository
+                .findAllByCompanyIdAndPaymentIdInOrderByPaymentIdAscAllocationOrderAsc(
+                    companyId, paymentIds)
+                .stream()
+                .collect(Collectors.groupingBy(PaymentAllocation::getPaymentId));
+
+    Map<UUID, BigDecimal> paidByInstallmentId =
+        installmentsById.isEmpty()
+            ? Map.of()
+            : paymentAllocationRepository.findConfirmedPaidTotalsByInstallmentMap(
+                companyId, installmentsById.keySet());
+
     Map<UUID, PaymentPosition> positionsByPaymentId = new HashMap<>();
     for (UUID resId : resIds) {
       Reservation entity = entitiesById.get(resId);
@@ -389,7 +405,8 @@ public class DashboardReportService {
             PaymentSequenceCalculator.computeForReservation(
                 entity,
                 installmentsByResId.getOrDefault(resId, List.of()),
-                paymentsByResId.getOrDefault(resId, List.of())));
+                paymentsByResId.getOrDefault(resId, List.of()),
+                paidByInstallmentId));
       }
     }
 
@@ -403,6 +420,19 @@ public class DashboardReportService {
                           ? installmentsById.get(p.getReservationInstallmentId())
                           : null;
                   PaymentPosition pos = positionsByPaymentId.get(p.getId());
+                  List<br.com.financial.payment.dto.PaymentAllocationItemResponse> allocResponses =
+                      allocationsByPaymentId.getOrDefault(p.getId(), List.of()).stream()
+                          .map(
+                              a -> {
+                                ReservationInstallmentResponse aInst =
+                                    installmentsById.get(a.getInstallmentId());
+                                return new br.com.financial.payment.dto.PaymentAllocationItemResponse(
+                                    a.getInstallmentId(),
+                                    aInst != null ? aInst.installmentNumber() : null,
+                                    a.getAllocatedAmount(),
+                                    a.getAllocationOrder());
+                              })
+                          .toList();
                   return paymentMapper.toResponse(
                       p,
                       p.getReservationId(),
@@ -410,12 +440,10 @@ public class DashboardReportService {
                       inst != null ? inst.installmentNumber() : null,
                       inst != null ? inst.totalInstallments() : null,
                       pos != null ? pos.paymentNumber() : null,
-                      pos != null ? pos.expectedPayments() : null);
+                      pos != null ? pos.expectedPayments() : null,
+                      allocResponses);
                 })
             .toList();
-
-    CustomerReconciliationSummaryResponse reconciliation =
-        paymentReconciliationService.buildCustomerSummary(companyId, customer.getId());
 
     return new CustomerFinancialHistoryResponse(
         customer.getId(),
@@ -430,12 +458,7 @@ public class DashboardReportService {
         overdueInstallmentsCount,
         overdueAmount.setScale(2, RoundingMode.HALF_UP),
         reservations,
-        payments,
-        reconciliation.totalAvailableCredits(),
-        reconciliation.totalOutstandingDebits(),
-        reconciliation.credits(),
-        reconciliation.debits(),
-        reconciliation.adjustments());
+        payments);
   }
 
   @Transactional(readOnly = true)
@@ -505,7 +528,7 @@ public class DashboardReportService {
                 companyId, reservationIds);
     List<UUID> installmentIds = installments.stream().map(ReservationInstallment::getId).toList();
     Map<UUID, BigDecimal> paidTotals =
-        reservationPaymentRepository.findConfirmedPaidTotalsByInstallmentMap(
+        paymentAllocationRepository.findConfirmedPaidTotalsByInstallmentMap(
             companyId, installmentIds);
     return new ConfirmedInstallmentContext(installments, paidTotals);
   }

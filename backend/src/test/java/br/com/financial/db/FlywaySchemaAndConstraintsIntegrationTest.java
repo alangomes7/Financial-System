@@ -11,12 +11,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest {
 
   @Test
-  void shouldHaveAppliedFlywayMigrationsV1ThroughV31() {
+  void shouldHaveAppliedFlywayMigrationsV1ThroughV32() {
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(31);
+    assertThat(appliedCount).isEqualTo(32);
   }
 
   @Test
@@ -751,7 +751,23 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
   }
 
   @Test
-  void shouldEnforceReconciliationCreditsDebitsAndStatusHistoryConstraints() {
+  void shouldDropLegacyCreditsTablesAndEnforcePaymentAllocationsAndStatusHistoryConstraints() {
+    Integer legacyCount =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM information_schema.tables
+            WHERE table_schema = current_schema()
+              AND table_name IN (
+                'customer_credits',
+                'customer_credit_applications',
+                'customer_debits',
+                'payment_reconciliation_adjustments'
+              )
+            """,
+            Integer.class);
+    assertThat(legacyCount).isZero();
+
     UUID companyA = UUID.randomUUID();
     UUID companyB = UUID.randomUUID();
     jdbcTemplate.update(
@@ -786,78 +802,59 @@ class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest 
         companyA,
         customerA,
         1,
-        100.00,
+        200.00,
         0.00,
         "SALLE");
 
-    // V21: Cross-tenant customer_credits referencing Company A customer under Company B must fail composite FK
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO customer_credits (id, company_id, customer_id, source_type, source_id, original_amount, available_amount, consumed_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyB,
-                    customerA,
-                    "RESERVATION",
-                    sourceReservationId,
-                    50.00,
-                    50.00,
-                    0.00,
-                    "AVAILABLE"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-
-    UUID creditA = UUID.randomUUID();
+    UUID inst1 = UUID.randomUUID();
+    UUID inst2 = UUID.randomUUID();
     jdbcTemplate.update(
-        "INSERT INTO customer_credits (id, company_id, customer_id, source_type, source_id, original_amount, available_amount, consumed_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        creditA,
-        companyA,
-        customerA,
-        "RESERVATION",
-        sourceReservationId,
-        50.00,
-        50.00,
-        0.00,
-        "AVAILABLE");
+        "INSERT INTO reservation_installments (id, company_id, reservation_id, installment_number, amount, original_amount, due_date) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE)",
+        inst1, companyA, sourceReservationId, 1, 100.00, 100.00);
+    jdbcTemplate.update(
+        "INSERT INTO reservation_installments (id, company_id, reservation_id, installment_number, amount, original_amount, due_date) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE)",
+        inst2, companyA, sourceReservationId, 2, 100.00, 100.00);
 
-    // Duplicate (company_id, source_type, source_id) on customer_credits must fail unique constraint
+    UUID paymentId = UUID.randomUUID();
+    jdbcTemplate.update(
+        "INSERT INTO reservation_payments (id, company_id, reservation_id, reservation_installment_id, amount, payment_method, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        paymentId, companyA, sourceReservationId, inst1, 100.00, "PIX", "CONFIRMED");
+
+    // V32: valid allocation succeeds
+    jdbcTemplate.update(
+        "INSERT INTO payment_allocations (id, company_id, payment_id, reservation_id, installment_id, allocated_amount, allocation_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        UUID.randomUUID(), companyA, paymentId, sourceReservationId, inst1, 100.00, 1);
+
+    // Duplicate (payment_id, installment_id) fails
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO customer_credits (id, company_id, customer_id, source_type, source_id, original_amount, available_amount, consumed_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyA,
-                    customerA,
-                    "RESERVATION",
-                    sourceReservationId,
-                    25.00,
-                    25.00,
-                    0.00,
-                    "AVAILABLE"))
+                    "INSERT INTO payment_allocations (id, company_id, payment_id, reservation_id, installment_id, allocated_amount, allocation_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(), companyA, paymentId, sourceReservationId, inst1, 10.00, 2))
         .isInstanceOf(DataIntegrityViolationException.class);
 
-    // Cross-tenant credit application or non-positive application amount must fail
+    // Non-positive allocation amount fails
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO customer_credit_applications (id, company_id, credit_id, target_type, target_id, amount) VALUES (?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyB,
-                    creditA,
-                    "RESERVATION",
-                    UUID.randomUUID(),
-                    10.00))
+                    "INSERT INTO payment_allocations (id, company_id, payment_id, reservation_id, installment_id, allocated_amount, allocation_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(), companyA, paymentId, sourceReservationId, inst2, 0.00, 2))
         .isInstanceOf(DataIntegrityViolationException.class);
 
+    // Cross-tenant allocation fails
     assertThatThrownBy(
             () ->
                 jdbcTemplate.update(
-                    "INSERT INTO customer_credit_applications (id, company_id, credit_id, target_type, target_id, amount) VALUES (?, ?, ?, ?, ?, ?)",
-                    UUID.randomUUID(),
-                    companyA,
-                    creditA,
-                    "RESERVATION",
-                    UUID.randomUUID(),
-                    0.00))
+                    "INSERT INTO payment_allocations (id, company_id, payment_id, reservation_id, installment_id, allocated_amount, allocation_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(), companyB, paymentId, sourceReservationId, inst2, 10.00, 2))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    // V32: invalid strategy on installment_balance_adjustments fails
+    assertThatThrownBy(
+            () ->
+                jdbcTemplate.update(
+                    "INSERT INTO installment_balance_adjustments (id, company_id, reservation_id, payment_id, source_installment_id, target_installment_id, amount, strategy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(), companyA, sourceReservationId, paymentId, inst1, inst2, 10.00, "INVALID"))
         .isInstanceOf(DataIntegrityViolationException.class);
 
     // V23 & V29: reservation_status_history composite tenant FK and status check constraints (COMPLETED disallowed)

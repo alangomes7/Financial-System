@@ -229,7 +229,9 @@ class FlexibleInstallmentScheduleIntegrationTest extends AbstractSqliteIntegrati
                             "PIX-P1",
                             "Primeiro pagamento parcial",
                             inst10Id,
-                            true))))
+                            null,
+                            br.com.financial.payment.entity.RemainingBalanceStrategy
+                                .KEEP_ON_INSTALLMENT))))
         .andExpect(status().isCreated());
 
     mockMvc
@@ -246,7 +248,9 @@ class FlexibleInstallmentScheduleIntegrationTest extends AbstractSqliteIntegrati
                             "CARD-P2",
                             "Segundo pagamento parcial",
                             inst10Id,
-                            false))))
+                            null,
+                            br.com.financial.payment.entity.RemainingBalanceStrategy
+                                .KEEP_ON_INSTALLMENT))))
         .andExpect(status().isCreated());
 
     ReservationResponse afterPartials =

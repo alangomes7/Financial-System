@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { en } from "../src/lib/translations/en.ts";
+import { ptBR } from "../src/lib/translations/pt-BR.ts";
 import {
   buildWhatsAppDocumentMessage,
   buildWhatsAppShareUrl,
   formatProductNamesForMessage,
   isValidWhatsAppShareUrl,
   normalizeWhatsAppPhone,
+  openCustomerWhatsApp,
   openWhatsAppUrl,
   resetWhatsAppOpenGuard,
 } from "../src/lib/whatsapp-share.ts";
@@ -272,4 +277,152 @@ test("openWhatsAppUrl rejects invalid URL without calling desktop or browser ope
   assert.equal(desktopCalled, false);
   assert.equal(browserCalled, false);
   assert.equal(logged.length, 1);
+});
+
+test("WhatsApp button labels, tooltips, and accessibility attributes use Abrir WhatsApp consistently", () => {
+  assert.equal(ptBR.whatsappShare.generateAndShare, "Abrir WhatsApp");
+  assert.equal(ptBR.whatsappShare.shareShort, "Abrir WhatsApp");
+  assert.equal(en.whatsappShare.generateAndShare, "Open WhatsApp");
+  assert.equal(en.whatsappShare.shareShort, "Open WhatsApp");
+
+  const ptBrSrc = fs.readFileSync(path.resolve("src/lib/translations/pt-BR.ts"), "utf8");
+  const enSrc = fs.readFileSync(path.resolve("src/lib/translations/en.ts"), "utf8");
+  const componentSrc = fs.readFileSync(
+    path.resolve("src/components/pdf/PdfShareActions.tsx"),
+    "utf8"
+  );
+  const reservationsPageSrc = fs.readFileSync(
+    path.resolve("src/app/reservations/page.tsx"),
+    "utf8"
+  );
+  const reservationDetailSrc = fs.readFileSync(
+    path.resolve("src/app/reservations/detail/page.tsx"),
+    "utf8"
+  );
+
+  for (const oldLabel of [
+    "Gerar e Enviar via WhatsApp",
+    "Gerar e enviar no WhatsApp",
+    "Generate & Share via WhatsApp",
+  ]) {
+    assert.equal(ptBrSrc.includes(oldLabel), false);
+    assert.equal(enSrc.includes(oldLabel), false);
+    assert.equal(componentSrc.includes(oldLabel), false);
+  }
+
+  assert.equal(componentSrc.includes("aria-label={t.whatsappShare.generateAndShare}"), true);
+  assert.equal(
+    componentSrc.includes("title={shareDisabledReason || t.whatsappShare.attachHint}"),
+    true
+  );
+  assert.equal(componentSrc.includes("openCustomerWhatsApp("), true);
+  assert.equal(componentSrc.includes("executeWhatsAppPdfShareFlow"), false);
+  const openHandlerMatch = componentSrc.match(
+    /const handleOpenWhatsApp = async \(\) => \{[\s\S]*?\n  \};/
+  );
+  assert.ok(openHandlerMatch, "PdfShareActions should define handleOpenWhatsApp");
+  assert.equal(openHandlerMatch[0].includes("generate("), false);
+  assert.equal(openHandlerMatch[0].includes("saveDownloadedFile"), false);
+  assert.equal(openHandlerMatch[0].includes("fetchPdf"), false);
+  assert.equal(componentSrc.includes("saveDownloadedFile({"), true);
+  assert.equal(componentSrc.includes("setShareDialog"), false);
+  assert.equal(reservationsPageSrc.includes("<PdfShareActions"), true);
+  assert.equal(reservationDetailSrc.includes("<PdfShareActions"), true);
+});
+
+test("openCustomerWhatsApp opens customer WhatsApp directly with preserved message and no API send", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error("WhatsApp flow must not call fetch/API automatically");
+  };
+
+  try {
+    resetWhatsAppOpenGuard();
+    const browserUrls = [];
+
+    const expectedMessage = buildWhatsAppDocumentMessage({
+      templateWithProducts: ptBR.whatsappShare.saleMessage,
+      templateWithoutProducts: ptBR.whatsappShare.saleMessageFallback,
+      customerName: "Maria Silva",
+      products: formatProductNamesForMessage(
+        [{ productName: "Canário Real" }, { productName: "Gaiola Luxo" }],
+        ptBR.whatsappShare.productConjunction
+      ),
+      ref: "#001",
+      fileName: "venda-001.pdf",
+    });
+
+    const result = await openCustomerWhatsApp({
+      customerPhone: "(11) 99999-0001",
+      message: expectedMessage,
+      openOptions: {
+        adapter: {
+          isDesktop: () => false,
+          openBrowserUrl: (target) => {
+            browserUrls.push(target);
+          },
+          now: () => 30_000,
+        },
+      },
+    });
+
+    const expectedUrl = `https://wa.me/5511999990001?text=${encodeURIComponent(expectedMessage)}`;
+
+    assert.equal(result.status, "opened");
+    assert.equal(result.phone, "5511999990001");
+    assert.equal(result.message, expectedMessage);
+    assert.equal(result.whatsappUrl, expectedUrl);
+    assert.deepEqual(browserUrls, [expectedUrl]);
+
+    const parsed = new URL(browserUrls[0]);
+    assert.equal(parsed.origin, "https://wa.me");
+    assert.equal(parsed.pathname, "/5511999990001");
+    assert.equal(parsed.searchParams.get("text"), expectedMessage);
+
+    resetWhatsAppOpenGuard();
+    const desktopUrls = [];
+    const desktopResult = await openCustomerWhatsApp({
+      customerPhone: "(11) 99999-0001",
+      message: "Resumo venda-002.pdf",
+      openOptions: {
+        adapter: {
+          isDesktop: () => true,
+          openDesktopUrl: async (target) => {
+            desktopUrls.push(target);
+          },
+          now: () => 40_000,
+        },
+      },
+    });
+
+    assert.equal(desktopResult.status, "opened");
+    assert.equal(desktopResult.phone, "5511999990001");
+    assert.deepEqual(desktopUrls, ["https://wa.me/5511999990001?text=Resumo%20venda-002.pdf"]);
+
+    const apiSrc = fs.readFileSync(path.resolve("src/lib/api.ts"), "utf8");
+    assert.equal(/whatsapp.*send|send.*whatsapp/i.test(apiSrc), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("openCustomerWhatsApp rejects invalid recipient phone without opening WhatsApp", async () => {
+  resetWhatsAppOpenGuard();
+  let openCalled = false;
+
+  const invalidResult = await openCustomerWhatsApp({
+    customerPhone: "123",
+    message: "msg",
+    openOptions: {
+      adapter: {
+        isDesktop: () => false,
+        openBrowserUrl: () => {
+          openCalled = true;
+        },
+      },
+    },
+  });
+
+  assert.deepEqual(invalidResult, { status: "invalid_phone" });
+  assert.equal(openCalled, false);
 });

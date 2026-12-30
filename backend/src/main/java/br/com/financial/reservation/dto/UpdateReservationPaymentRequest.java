@@ -1,6 +1,8 @@
 package br.com.financial.reservation.dto;
 
+import br.com.financial.payment.entity.PaymentAllocationStrategy;
 import br.com.financial.payment.entity.PaymentMethod;
+import br.com.financial.payment.entity.RemainingBalanceStrategy;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
@@ -19,4 +21,24 @@ public record UpdateReservationPaymentRequest(
     @Size(max = 150) String transactionReference,
     @Size(max = 1000) String notes,
     UUID reservationInstallmentId,
-    Boolean carryForwardUnderpayment) {}
+    PaymentAllocationStrategy allocationStrategy,
+    RemainingBalanceStrategy remainingBalanceStrategy) {
+
+  public UpdateReservationPaymentRequest(
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      String transactionReference,
+      String notes,
+      UUID reservationInstallmentId) {
+    this(
+        amount,
+        paymentMethod,
+        paymentDate,
+        transactionReference,
+        notes,
+        reservationInstallmentId,
+        null,
+        null);
+  }
+}

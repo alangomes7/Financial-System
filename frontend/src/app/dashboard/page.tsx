@@ -492,6 +492,7 @@ export default function DashboardPage() {
                             type="button"
                             onClick={() =>
                               setPayTarget({
+                                saleId: item.saleId,
                                 installmentId: item.installmentId,
                                 installmentNumber: item.installmentNumber,
                                 installmentLabel: formatSaleInstallmentLabel(

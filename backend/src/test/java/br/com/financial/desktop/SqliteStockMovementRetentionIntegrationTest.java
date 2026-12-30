@@ -238,7 +238,7 @@ class SqliteStockMovementRetentionIntegrationTest extends AbstractSqliteIntegrat
                 .content(
                     objectMapper.writeValueAsString(
                         new CreateReservationPaymentRequest(
-                            amount, PaymentMethod.PIX, date, "PIX", null, null, false))))
+                            amount, PaymentMethod.PIX, date, "PIX", null))))
         .andExpect(status().isCreated());
   }
 }

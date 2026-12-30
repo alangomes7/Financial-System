@@ -1,7 +1,8 @@
 package br.com.financial.reservation.mapper;
 
 import br.com.financial.customer.entity.Customer;
-import br.com.financial.installment.entity.InstallmentStatus;
+import br.com.financial.payment.dto.PaymentAllocationItemResponse;
+import br.com.financial.payment.entity.PaymentAllocation;
 import br.com.financial.payment.service.PaymentSequenceCalculator;
 import br.com.financial.payment.service.PaymentSequenceCalculator.PaymentPosition;
 import br.com.financial.reservation.dto.ReservationInstallmentResponse;
@@ -127,6 +128,28 @@ public class ReservationMapper {
       Integer expectedPayments,
       ReservationStatus reservationStatus,
       ReservationOrigin reservationOrigin) {
+    return toPaymentResponse(
+        payment,
+        reservationNumber,
+        installmentNumber,
+        totalInstallments,
+        paymentNumber,
+        expectedPayments,
+        reservationStatus,
+        reservationOrigin,
+        List.of());
+  }
+
+  public ReservationPaymentResponse toPaymentResponse(
+      ReservationPayment payment,
+      Integer reservationNumber,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      Integer paymentNumber,
+      Integer expectedPayments,
+      ReservationStatus reservationStatus,
+      ReservationOrigin reservationOrigin,
+      List<PaymentAllocationItemResponse> allocations) {
     return new ReservationPaymentResponse(
         payment.getId(),
         payment.getReservationId(),
@@ -144,7 +167,10 @@ public class ReservationMapper {
         payment.getNotes(),
         payment.getCreatedAt(),
         reservationStatus,
-        reservationOrigin);
+        reservationOrigin,
+        payment.getAllocationStrategy(),
+        payment.getRemainingBalanceStrategy(),
+        allocations != null ? allocations : List.of());
   }
 
   public ReservationResponse toResponse(
@@ -166,6 +192,28 @@ public class ReservationMapper {
       List<ReservationInstallment> installments,
       Map<UUID, BigDecimal> paidByInstallmentId,
       List<ReservationPayment> payments,
+      ReservationFinancialSummary summary,
+      List<ReservationStatusHistory> statusHistory) {
+    return toResponse(
+        reservation,
+        customer,
+        items,
+        installments,
+        paidByInstallmentId,
+        payments,
+        Map.of(),
+        summary,
+        statusHistory);
+  }
+
+  public ReservationResponse toResponse(
+      Reservation reservation,
+      Customer customer,
+      List<ReservationItem> items,
+      List<ReservationInstallment> installments,
+      Map<UUID, BigDecimal> paidByInstallmentId,
+      List<ReservationPayment> payments,
+      Map<UUID, List<PaymentAllocation>> allocationsByPaymentId,
       ReservationFinancialSummary summary,
       List<ReservationStatusHistory> statusHistory) {
     String customerName = customer != null ? customer.getName() : "";
@@ -202,7 +250,8 @@ public class ReservationMapper {
                 .toList();
 
     Map<UUID, PaymentPosition> paymentPositions =
-        PaymentSequenceCalculator.computeForReservation(reservation, installments, payments);
+        PaymentSequenceCalculator.computeForReservation(
+            reservation, installments, payments, paidByInstallmentId);
 
     List<ReservationPaymentResponse> paymentResponses =
         payments.stream()
@@ -213,6 +262,18 @@ public class ReservationMapper {
                           ? installmentNumberById.get(p.getReservationInstallmentId())
                           : null;
                   PaymentPosition pos = paymentPositions.get(p.getId());
+                  List<PaymentAllocationItemResponse> allocResponses =
+                      allocationsByPaymentId == null
+                          ? List.of()
+                          : allocationsByPaymentId.getOrDefault(p.getId(), List.of()).stream()
+                              .map(
+                                  a ->
+                                      new PaymentAllocationItemResponse(
+                                          a.getInstallmentId(),
+                                          installmentNumberById.get(a.getInstallmentId()),
+                                          a.getAllocatedAmount(),
+                                          a.getAllocationOrder()))
+                              .toList();
                   return toPaymentResponse(
                       p,
                       reservation.getReservationNumber(),
@@ -221,7 +282,8 @@ public class ReservationMapper {
                       pos != null ? pos.paymentNumber() : null,
                       pos != null ? pos.expectedPayments() : null,
                       reservation.getStatus(),
-                      reservation.getOrigin());
+                      reservation.getOrigin(),
+                      allocResponses);
                 })
             .toList();
 

@@ -7,11 +7,11 @@ import br.com.financial.installment.dto.UpdateInstallmentDueDateRequest;
 import br.com.financial.installment.entity.InstallmentStatus;
 import br.com.financial.installment.mapper.InstallmentMapper;
 import br.com.financial.installment.service.FinancialStatusService.InstallmentFinancialSummary;
+import br.com.financial.payment.repository.PaymentAllocationRepository;
 import br.com.financial.reservation.entity.Reservation;
 import br.com.financial.reservation.entity.ReservationInstallment;
 import br.com.financial.reservation.entity.ReservationStatus;
 import br.com.financial.reservation.repository.ReservationInstallmentRepository;
-import br.com.financial.reservation.repository.ReservationPaymentRepository;
 import br.com.financial.reservation.repository.ReservationRepository;
 import br.com.financial.security.TenantAccessGuard;
 import java.math.BigDecimal;
@@ -32,7 +32,7 @@ public class InstallmentService {
 
   private final ReservationInstallmentRepository reservationInstallmentRepository;
   private final ReservationRepository reservationRepository;
-  private final ReservationPaymentRepository reservationPaymentRepository;
+  private final PaymentAllocationRepository paymentAllocationRepository;
   private final FinancialStatusService financialStatusService;
   private final InstallmentMapper installmentMapper;
   private final TenantAccessGuard tenantAccessGuard;
@@ -64,7 +64,7 @@ public class InstallmentService {
 
     List<UUID> installmentIds = installments.stream().map(ReservationInstallment::getId).toList();
     Map<UUID, BigDecimal> paidTotals =
-        reservationPaymentRepository.findConfirmedPaidTotalsByInstallmentMap(
+        paymentAllocationRepository.findConfirmedPaidTotalsByInstallmentMap(
             companyId, installmentIds);
     Map<UUID, Integer> numbersByReservationId =
         loadNumbersByReservationId(companyId, installments);
@@ -131,7 +131,7 @@ public class InstallmentService {
   private InstallmentResponse buildSingleResponse(
       UUID companyId, ReservationInstallment installment) {
     BigDecimal paid =
-        reservationPaymentRepository.sumConfirmedAmountByCompanyIdAndReservationInstallmentId(
+        paymentAllocationRepository.sumConfirmedAllocatedByCompanyIdAndInstallmentId(
             companyId, installment.getId());
     InstallmentFinancialSummary summary =
         financialStatusService.calculateInstallmentStatus(

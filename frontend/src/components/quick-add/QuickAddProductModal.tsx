@@ -3,6 +3,8 @@
 import React, { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { FormField, inputClassName } from "@/components/ui/FormField";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import { centsToApiNumber } from "@/lib/currency";
 import { productsApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import { useLocale } from "@/lib/i18n";
@@ -26,7 +28,7 @@ function QuickAddProductModalInner({
 
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState(String(defaultQuantity));
-  const [price, setPrice] = useState("0.00");
+  const [priceCents, setPriceCents] = useState<number | null>(0);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -37,8 +39,6 @@ function QuickAddProductModalInner({
     const errors: Record<string, string> = {};
     const trimmedName = name.trim();
     const trimmedQty = quantity.trim();
-    const normalizedPrice = price.trim().replace(",", ".");
-    const parsedPrice = Number(normalizedPrice);
 
     if (!trimmedName) {
       errors.name = t.quickAdd.productNameRequired;
@@ -46,7 +46,7 @@ function QuickAddProductModalInner({
     if (!/^\d+$/.test(trimmedQty)) {
       errors.quantity = t.quickAdd.productQuantityInvalid;
     }
-    if (!normalizedPrice || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+    if (priceCents === null || priceCents < 0) {
       errors.price = t.quickAdd.productPriceInvalid;
     }
 
@@ -62,7 +62,7 @@ function QuickAddProductModalInner({
       const created = await productsApi.create({
         name: trimmedName,
         quantity: Number.parseInt(trimmedQty, 10),
-        price: Number(parsedPrice.toFixed(2)),
+        price: centsToApiNumber(priceCents ?? 0),
       });
       toast.success(t.products.createdToast);
       onCreated(created);
@@ -145,19 +145,16 @@ function QuickAddProductModalInner({
             />
           </FormField>
 
-          <FormField label={`${t.products.unitPrice} (R$)`} error={fieldErrors.price} required>
-            <input
-              type="number"
-              min={0}
-              step="0.01"
-              value={price}
-              onChange={(e) => {
-                setPrice(e.target.value);
+          <FormField label={t.products.unitPrice} error={fieldErrors.price} required>
+            <CurrencyInput
+              valueCents={priceCents}
+              onChangeCents={(next) => {
+                setPriceCents(next);
                 if (fieldErrors.price) {
                   setFieldErrors((prev) => ({ ...prev, price: "" }));
                 }
               }}
-              className={`${inputClassName} tabular-nums`}
+              required
             />
           </FormField>
         </div>

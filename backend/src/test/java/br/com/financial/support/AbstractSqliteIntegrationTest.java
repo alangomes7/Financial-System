@@ -115,10 +115,8 @@ public abstract class AbstractSqliteIntegrationTest {
     }
     companyPdfSettingsRepository.deleteAllInBatch();
     companySettingsRepository.deleteAllInBatch();
-    jdbcTemplate.execute("DELETE FROM payment_reconciliation_adjustments");
-    jdbcTemplate.execute("DELETE FROM customer_credit_applications");
-    jdbcTemplate.execute("DELETE FROM customer_credits");
-    jdbcTemplate.execute("DELETE FROM customer_debits");
+    jdbcTemplate.execute("DELETE FROM installment_balance_adjustments");
+    jdbcTemplate.execute("DELETE FROM payment_allocations");
     stockMovementRepository.deleteAllInBatch();
     reservationPaymentRepository.deleteAllInBatch();
     reservationInstallmentRepository.deleteAllInBatch();

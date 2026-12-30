@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -87,6 +88,10 @@ public class Reservation {
   @Column(name = "installment_configuration_mode", nullable = false, length = 20)
   private InstallmentConfigurationMode installmentConfigurationMode =
       InstallmentConfigurationMode.EQUAL;
+
+  @Version
+  @Column(name = "version", nullable = false)
+  private Long version = 0L;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;

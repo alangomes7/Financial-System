@@ -221,7 +221,10 @@ Outstanding Balance = Installment Amount - Sum of Confirmed Payments
 
 ### 4.4 Core Financial Rules
 
-1. Payments cannot exceed outstanding balances unless an explicit overpayment policy is introduced.
+1. Payments cannot exceed the sale/reservation total outstanding balance. Customer credit balances are completely removed and overpayments are always rejected (`409 Conflict`).
+2. When a payment exceeds the current installment balance (within total outstanding balance), the user must explicitly choose `PROGRESSIVE` (chronological next installments) or `REGRESSIVE` (final installments backwards).
+3. When a payment is partial, the actual recorded payment amount is always preserved and the user may choose `KEEP_ON_INSTALLMENT`, `NEXT_INSTALLMENT`, or `FINAL_INSTALLMENTS` (reverse chronological equal-cents split).
+4. Invariant strictly enforced: `Total Sale Amount = Total Recorded Payments + Total Outstanding Balance`.
 2. Partial payments are allowed.
 3. Each payment on an installment can use a different payment method.
 4. Cancelled payments must not contribute to settled balances.
