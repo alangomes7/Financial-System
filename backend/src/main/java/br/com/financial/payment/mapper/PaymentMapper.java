@@ -77,6 +77,7 @@ public class PaymentMapper {
         payment.getCreatedAt(),
         payment.getAllocationStrategy(),
         payment.getRemainingBalanceStrategy(),
-        allocations != null ? allocations : List.of());
+        allocations != null ? allocations : List.of(),
+        payment.isDownPayment());
   }
 }

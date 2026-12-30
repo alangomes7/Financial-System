@@ -115,6 +115,15 @@ public class ReservationService {
         .findByIdForUpdate(companyId)
         .orElseThrow(() -> new ResourceNotFoundException("Company not found"));
 
+    String clientRequestId = trimToNull(request.clientRequestId());
+    if (clientRequestId != null) {
+      java.util.Optional<Reservation> existing =
+          reservationRepository.findByCompanyIdAndClientRequestId(companyId, clientRequestId);
+      if (existing.isPresent()) {
+        return loadEnrichedResponse(companyId, existing.get());
+      }
+    }
+
     Customer customer =
         customerRepository
             .findByIdAndCompanyIdAndDeletedAtIsNull(request.customerId(), companyId)
@@ -147,6 +156,17 @@ public class ReservationService {
       throw new BadRequestException("Discount amount cannot be negative");
     }
 
+    BigDecimal downPayment = normalizeOptionalDownPayment(request.downPaymentAmount());
+    if (downPayment.compareTo(agreedTotal) > 0) {
+      throw new BadRequestException("Down payment amount cannot exceed total sale amount");
+    }
+    if (downPayment.compareTo(ZERO) > 0 && request.downPaymentMethod() == null) {
+      throw new BadRequestException("Payment method is required for down payment");
+    }
+
+    BigDecimal remainingBalance =
+        agreedTotal.subtract(downPayment).setScale(2, RoundingMode.HALF_UP);
+
     if (request.installmentCount() != null && request.installmentCount() < 1) {
       throw new BadRequestException("Installment count must be at least 1");
     }
@@ -158,8 +178,37 @@ public class ReservationService {
                 ? InstallmentConfigurationMode.CUSTOM
                 : InstallmentConfigurationMode.EQUAL);
 
-    List<GeneratedInstallment> prevalidatedInstallments =
-        resolveInitialInstallments(agreedTotal, requestedMode, request);
+    List<GeneratedInstallment> prevalidatedInstallments;
+    if (downPayment.compareTo(ZERO) > 0 && remainingBalance.compareTo(ZERO) == 0) {
+      if (request.installments() != null && !request.installments().isEmpty()) {
+        throw new BadRequestException(
+            "Cannot configure installments when down payment covers the full sale amount");
+      }
+      prevalidatedInstallments = List.of();
+    } else {
+      prevalidatedInstallments =
+          resolveInitialInstallments(
+              remainingBalance, requestedMode, request, downPayment.compareTo(ZERO) > 0);
+      if (!prevalidatedInstallments.isEmpty()) {
+        BigDecimal installmentsSum =
+            prevalidatedInstallments.stream()
+                .map(GeneratedInstallment::amount)
+                .reduce(ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+        if (installmentsSum.compareTo(remainingBalance) != 0) {
+          throw new IllegalStateException(
+              "Generated installments total ("
+                  + installmentsSum
+                  + ") does not match remaining balance ("
+                  + remainingBalance
+                  + ")");
+        }
+        if (downPayment.add(installmentsSum).compareTo(agreedTotal) != 0) {
+          throw new IllegalStateException(
+              "Down payment plus installments must equal total sale amount");
+        }
+      }
+    }
 
     ReservationStatus initialStatus =
         request.initialStatus() != null ? request.initialStatus() : ReservationStatus.PENDING;
@@ -183,6 +232,7 @@ public class ReservationService {
     reservation.setDiscountAmount(discountAmount);
     reservation.setPaymentDay(request.paymentDay());
     reservation.setInstallmentConfigurationMode(requestedMode);
+    reservation.setClientRequestId(clientRequestId);
     reservation.setNotes(trimToNull(request.notes()));
     reservation.setOrigin(directSalle ? ReservationOrigin.SALLE : ReservationOrigin.RESERVATION);
     reservation.setStatus(initialStatus);
@@ -217,6 +267,21 @@ public class ReservationService {
             reservation.getReservationDate()));
     reservation = reservationRepository.save(reservation);
 
+    List<ReservationPayment> recordedPayments = List.of();
+    if (downPayment.compareTo(ZERO) > 0) {
+      ReservationPayment dp =
+          buildDownPaymentEntity(
+              companyId,
+              reservation.getId(),
+              downPayment,
+              request.downPaymentMethod(),
+              request.downPaymentDate() != null ? request.downPaymentDate() : effectiveDate,
+              request.downPaymentTransactionReference(),
+              request.downPaymentNotes());
+      dp = reservationPaymentRepository.saveAndFlush(dp);
+      recordedPayments = List.of(dp);
+    }
+
     List<ReservationInstallment> installments = List.of();
     if (!prevalidatedInstallments.isEmpty()) {
       List<ReservationInstallment> installmentEntities =
@@ -233,7 +298,7 @@ public class ReservationService {
         ri.setDescription(gen.description());
         installmentEntities.add(ri);
       }
-      installments = reservationInstallmentRepository.saveAll(installmentEntities);
+      installments = reservationInstallmentRepository.saveAllAndFlush(installmentEntities);
     }
 
     inventoryService.allocateStockForReservation(
@@ -248,10 +313,16 @@ public class ReservationService {
             resolveCurrentActorEmail(),
             directSalle ? "Direct Salle created" : "Reservation created");
 
-    ReservationFinancialSummary summary =
-        calculationService.calculate(reservation.getStatus(), reservation.getTotalAmount(), ZERO, 0);
+    ReservationFinancialSummary summary = summarizePayments(reservation, recordedPayments);
     return reservationMapper.toResponse(
-        reservation, customer, items, installments, Map.of(), List.of(), summary, List.of(history));
+        reservation,
+        customer,
+        items,
+        installments,
+        Map.of(),
+        recordedPayments,
+        summary,
+        List.of(history));
   }
 
   @Transactional(readOnly = true)
@@ -456,6 +527,7 @@ public class ReservationService {
             .sumConfirmedAmountByCompanyIdAndReservationId(companyId, reservationId)
             .setScale(2, RoundingMode.HALF_UP);
 
+    boolean totalChanged = false;
     if (request.totalAmount() != null) {
       BigDecimal nextTotal = request.totalAmount().setScale(2, RoundingMode.HALF_UP);
       if (nextTotal.compareTo(confirmedPaid) < 0) {
@@ -466,9 +538,58 @@ public class ReservationService {
       }
       if (nextTotal.compareTo(reservation.getTotalAmount().setScale(2, RoundingMode.HALF_UP))
           != 0) {
-        recalculateExistingInstallmentsOnTotalChange(companyId, reservation, nextTotal);
+        reservation.setTotalAmount(nextTotal);
+        totalChanged = true;
       }
-      reservation.setTotalAmount(nextTotal);
+    }
+
+    boolean downPaymentAdded = false;
+    if (request.downPaymentAmount() != null) {
+      BigDecimal requestedDp = normalizeOptionalDownPayment(request.downPaymentAmount());
+      if (requestedDp.compareTo(ZERO) > 0) {
+        java.util.Optional<ReservationPayment> existingDpOpt =
+            reservationPaymentRepository
+                .findFirstByCompanyIdAndReservationIdAndDownPaymentTrueAndStatusOrderByCreatedAtAsc(
+                    companyId, reservationId, PaymentStatus.CONFIRMED);
+        if (existingDpOpt.isPresent()) {
+          BigDecimal existingDpAmt =
+              existingDpOpt.get().getAmount().setScale(2, RoundingMode.HALF_UP);
+          if (existingDpAmt.compareTo(requestedDp) != 0) {
+            throw new ConflictException(
+                "Down payment is already recorded for this sale and cannot be duplicated or modified during edit");
+          }
+          // Idempotent edit with the same down payment amount: never create a duplicate record.
+        } else {
+          BigDecimal availableOutstanding =
+              reservation
+                  .getTotalAmount()
+                  .setScale(2, RoundingMode.HALF_UP)
+                  .subtract(confirmedPaid)
+                  .setScale(2, RoundingMode.HALF_UP);
+          if (requestedDp.compareTo(availableOutstanding) > 0) {
+            throw new BadRequestException(
+                "Down payment amount cannot exceed the remaining outstanding balance ("
+                    + availableOutstanding
+                    + ")");
+          }
+          if (request.downPaymentMethod() == null) {
+            throw new BadRequestException("Payment method is required for down payment");
+          }
+          ReservationPayment dp =
+              buildDownPaymentEntity(
+                  companyId,
+                  reservationId,
+                  requestedDp,
+                  request.downPaymentMethod(),
+                  request.downPaymentDate() != null
+                      ? request.downPaymentDate()
+                      : Instant.now(clock),
+                  request.downPaymentTransactionReference(),
+                  request.downPaymentNotes());
+          reservationPaymentRepository.saveAndFlush(dp);
+          downPaymentAdded = true;
+        }
+      }
     }
 
     reservation.setExpectedDeliveryDate(request.expectedDeliveryDate());
@@ -487,7 +608,15 @@ public class ReservationService {
               currentItems.stream().map(ReservationItem::getProductName).toList(),
               reservation.getReservationDate()));
     }
-    reservation = reservationRepository.save(reservation);
+    reservation = reservationRepository.saveAndFlush(reservation);
+
+    if (request.installmentSchedule() != null) {
+      return applyInstallmentScheduleUpdate(companyId, reservation, request.installmentSchedule());
+    }
+    if (totalChanged || downPaymentAdded) {
+      recalculateExistingInstallmentsOnTotalChange(
+          companyId, reservation, reservation.getTotalAmount());
+    }
 
     return loadEnrichedResponse(companyId, reservation);
   }
@@ -685,6 +814,14 @@ public class ReservationService {
           "Cannot modify installments of a cancelled reservation");
     }
 
+    return applyInstallmentScheduleUpdate(companyId, reservation, request);
+  }
+
+  private ReservationResponse applyInstallmentScheduleUpdate(
+      UUID companyId,
+      Reservation reservation,
+      UpdateReservationInstallmentScheduleRequest request) {
+    UUID reservationId = reservation.getId();
     InstallmentConfigurationMode targetMode =
         request.mode() != null
             ? request.mode()
@@ -706,15 +843,55 @@ public class ReservationService {
             : paymentAllocationRepository.findConfirmedPaidTotalsByInstallmentMap(
                 companyId, existingIds);
 
-    BigDecimal totalRecordedPayments =
+    BigDecimal existingConfirmedPayments =
         reservationPaymentRepository
             .sumConfirmedAmountByCompanyIdAndReservationId(companyId, reservationId)
             .setScale(2, RoundingMode.HALF_UP);
     BigDecimal agreedTotal = reservation.getTotalAmount().setScale(2, RoundingMode.HALF_UP);
+    BigDecimal currentOutstandingBeforeNewDp =
+        agreedTotal.subtract(existingConfirmedPayments).setScale(2, RoundingMode.HALF_UP);
+
+    // Optional down payment recorded during remaining-balance reconfiguration
+    BigDecimal newDownPayment = normalizeOptionalDownPayment(request.downPaymentAmount());
+    if (newDownPayment.compareTo(ZERO) > 0) {
+      if (reservationPaymentRepository
+          .existsByCompanyIdAndReservationIdAndDownPaymentTrueAndStatus(
+              companyId, reservationId, PaymentStatus.CONFIRMED)) {
+        throw new ConflictException("A down payment is already recorded for this sale");
+      }
+      if (newDownPayment.compareTo(currentOutstandingBeforeNewDp) > 0) {
+        throw new BadRequestException(
+            "Down payment amount cannot exceed the remaining outstanding balance ("
+                + currentOutstandingBeforeNewDp
+                + ")");
+      }
+      if (request.downPaymentMethod() == null) {
+        throw new BadRequestException("Payment method is required for down payment");
+      }
+      ReservationPayment dp =
+          buildDownPaymentEntity(
+              companyId,
+              reservationId,
+              newDownPayment,
+              request.downPaymentMethod(),
+              request.downPaymentDate() != null
+                  ? request.downPaymentDate()
+                  : Instant.now(clock),
+              request.downPaymentTransactionReference(),
+              request.downPaymentNotes());
+      reservationPaymentRepository.saveAndFlush(dp);
+    }
+
+    BigDecimal totalRecordedPayments =
+        existingConfirmedPayments.add(newDownPayment).setScale(2, RoundingMode.HALF_UP);
     BigDecimal totalOutstandingBalance =
         agreedTotal.subtract(totalRecordedPayments).setScale(2, RoundingMode.HALF_UP);
 
-    if (totalOutstandingBalance.compareTo(ZERO) <= 0) {
+    if (totalOutstandingBalance.compareTo(ZERO) < 0) {
+      throw new ConflictException(
+          "Cannot reconfigure installments when recorded payments exceed total sale amount");
+    }
+    if (totalOutstandingBalance.compareTo(ZERO) == 0 && newDownPayment.compareTo(ZERO) == 0) {
       throw new ConflictException(
           "Cannot reconfigure installments when there is no outstanding balance remaining");
     }
@@ -768,6 +945,54 @@ public class ReservationService {
             .filter(u -> installmentsWithAnyPaymentRecord.contains(u.getId()))
             .toList();
 
+    // Special case: a down payment recorded during reconfiguration fully settles the remaining
+    // balance — preserve paid installments, settle partially paid installments, remove free unpaid
+    // installments, and zero out any cancelled-history unpaid rows so zero open debt remains.
+    if (totalOutstandingBalance.compareTo(ZERO) == 0 && newDownPayment.compareTo(ZERO) > 0) {
+      List<ReservationInstallment> freeUnpaidToDelete =
+          unpaid.stream()
+              .filter(u -> !installmentsWithAnyPaymentRecord.contains(u.getId()))
+              .toList();
+      if (!freeUnpaidToDelete.isEmpty()) {
+        Set<UUID> toDeleteIds =
+            freeUnpaidToDelete.stream()
+                .map(ReservationInstallment::getId)
+                .collect(Collectors.toSet());
+        List<br.com.financial.payment.entity.InstallmentBalanceAdjustment> obsoleteAdjustments =
+            balanceAdjustmentRepository
+                .findAllByCompanyIdAndReservationIdOrderByCreatedAtAsc(companyId, reservationId)
+                .stream()
+                .filter(
+                    adj ->
+                        toDeleteIds.contains(adj.getSourceInstallmentId())
+                            || toDeleteIds.contains(adj.getTargetInstallmentId()))
+                .toList();
+        if (!obsoleteAdjustments.isEmpty()) {
+          balanceAdjustmentRepository.deleteAll(obsoleteAdjustments);
+          balanceAdjustmentRepository.flush();
+        }
+        reservationInstallmentRepository.deleteAll(freeUnpaidToDelete);
+        reservationInstallmentRepository.flush();
+      }
+      List<ReservationInstallment> toSave = new ArrayList<>();
+      for (ReservationInstallment inst : partiallyPaid) {
+        BigDecimal confirmedPaid =
+            paidByInstallmentId.getOrDefault(inst.getId(), ZERO).setScale(2, RoundingMode.HALF_UP);
+        inst.setAmount(confirmedPaid);
+        toSave.add(inst);
+      }
+      for (ReservationInstallment inst : unpaidWithPaymentRecords) {
+        inst.setAmount(ZERO);
+        toSave.add(inst);
+      }
+      if (!toSave.isEmpty()) {
+        reservationInstallmentRepository.saveAllAndFlush(toSave);
+      }
+      reservation.setUpdatedAt(Instant.now(clock));
+      reservation = reservationRepository.saveAndFlush(reservation);
+      return loadEnrichedResponse(companyId, reservation);
+    }
+
     // Validate any explicitly provided installment IDs up front before recalculation.
     if (request.installments() != null && !request.installments().isEmpty()) {
       Set<UUID> seenIds = new java.util.HashSet<>();
@@ -815,7 +1040,7 @@ public class ReservationService {
       boolean applyDates = request.firstDueDate() != null || firstUnpaidDueDate != null;
 
       List<GeneratedInstallment> equalGen =
-          installmentCalculationService.generateSchedule(
+          installmentCalculationService.generateScheduleWithFinalRounding(
               totalOutstandingBalance,
               count,
               anchorDate,
@@ -1491,20 +1716,28 @@ public class ReservationService {
   }
 
   private List<GeneratedInstallment> resolveInitialInstallments(
-      BigDecimal agreedTotal,
+      BigDecimal targetAmount,
       InstallmentConfigurationMode mode,
-      CreateReservationRequest request) {
+      CreateReservationRequest request,
+      boolean useFinalRounding) {
     if (request.installments() != null && !request.installments().isEmpty()) {
       if (mode == InstallmentConfigurationMode.EQUAL) {
         LocalDate anchorDate =
             request.firstDueDate() != null ? request.firstDueDate() : LocalDate.now(clock);
         List<GeneratedInstallment> equal =
-            installmentCalculationService.generateSchedule(
-                agreedTotal,
-                request.installments().size(),
-                anchorDate,
-                request.installmentIntervalDays(),
-                request.paymentDay());
+            useFinalRounding
+                ? installmentCalculationService.generateScheduleWithFinalRounding(
+                    targetAmount,
+                    request.installments().size(),
+                    anchorDate,
+                    request.installmentIntervalDays(),
+                    request.paymentDay())
+                : installmentCalculationService.generateSchedule(
+                    targetAmount,
+                    request.installments().size(),
+                    anchorDate,
+                    request.installmentIntervalDays(),
+                    request.paymentDay());
         List<GeneratedInstallment> merged = new ArrayList<>(equal.size());
         for (int i = 0; i < equal.size(); i++) {
           GeneratedInstallment g = equal.get(i);
@@ -1538,7 +1771,7 @@ public class ReservationService {
               .toList();
       return installmentCalculationService
           .generateCustomSchedule(
-              agreedTotal,
+              targetAmount,
               specs,
               request.firstDueDate(),
               request.installmentIntervalDays(),
@@ -1550,12 +1783,19 @@ public class ReservationService {
       LocalDate anchorDate =
           request.firstDueDate() != null ? request.firstDueDate() : LocalDate.now(clock);
       List<GeneratedInstallment> generated =
-          installmentCalculationService.generateSchedule(
-              agreedTotal,
-              request.installmentCount(),
-              anchorDate,
-              request.installmentIntervalDays(),
-              request.paymentDay());
+          useFinalRounding
+              ? installmentCalculationService.generateScheduleWithFinalRounding(
+                  targetAmount,
+                  request.installmentCount(),
+                  anchorDate,
+                  request.installmentIntervalDays(),
+                  request.paymentDay())
+              : installmentCalculationService.generateSchedule(
+                  targetAmount,
+                  request.installmentCount(),
+                  anchorDate,
+                  request.installmentIntervalDays(),
+                  request.paymentDay());
       if (request.firstDueDate() == null) {
         return generated.stream()
             .map(
@@ -1573,6 +1813,49 @@ public class ReservationService {
     }
 
     return List.of();
+  }
+
+  private static BigDecimal normalizeOptionalDownPayment(BigDecimal raw) {
+    if (raw == null) {
+      return ZERO;
+    }
+    BigDecimal normalized;
+    if (raw.scale() > 2) {
+      try {
+        normalized = raw.setScale(2, RoundingMode.UNNECESSARY);
+      } catch (ArithmeticException ex) {
+        throw new BadRequestException(
+            "Down payment amount must have at most two decimal places: " + raw.toPlainString());
+      }
+    } else {
+      normalized = raw.setScale(2, RoundingMode.UNNECESSARY);
+    }
+    if (normalized.compareTo(ZERO) < 0) {
+      throw new BadRequestException("Down payment amount cannot be negative");
+    }
+    return normalized;
+  }
+
+  private static ReservationPayment buildDownPaymentEntity(
+      UUID companyId,
+      UUID reservationId,
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      String transactionReference,
+      String notes) {
+    ReservationPayment dp = new ReservationPayment();
+    dp.setCompanyId(companyId);
+    dp.setReservationId(reservationId);
+    dp.setReservationInstallmentId(null);
+    dp.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
+    dp.setPaymentMethod(paymentMethod);
+    dp.setPaymentDate(paymentDate);
+    dp.setStatus(PaymentStatus.CONFIRMED);
+    dp.setDownPayment(true);
+    dp.setTransactionReference(trimToNull(transactionReference));
+    dp.setNotes(StringUtils.hasText(notes) ? notes.trim() : "Entrada");
+    return dp;
   }
 
   private void recalculateExistingInstallmentsOnTotalChange(

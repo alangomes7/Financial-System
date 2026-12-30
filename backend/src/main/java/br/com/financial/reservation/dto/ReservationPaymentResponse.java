@@ -32,7 +32,53 @@ public record ReservationPaymentResponse(
     ReservationOrigin reservationOrigin,
     PaymentAllocationStrategy allocationStrategy,
     RemainingBalanceStrategy remainingBalanceStrategy,
-    List<PaymentAllocationItemResponse> allocations) {
+    List<PaymentAllocationItemResponse> allocations,
+    boolean downPayment) {
+
+  public ReservationPaymentResponse(
+      UUID id,
+      UUID reservationId,
+      Integer reservationNumber,
+      UUID reservationInstallmentId,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      Integer paymentNumber,
+      Integer expectedPayments,
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      PaymentStatus status,
+      String transactionReference,
+      String notes,
+      Instant createdAt,
+      ReservationStatus reservationStatus,
+      ReservationOrigin reservationOrigin,
+      PaymentAllocationStrategy allocationStrategy,
+      RemainingBalanceStrategy remainingBalanceStrategy,
+      List<PaymentAllocationItemResponse> allocations) {
+    this(
+        id,
+        reservationId,
+        reservationNumber,
+        reservationInstallmentId,
+        installmentNumber,
+        totalInstallments,
+        paymentNumber,
+        expectedPayments,
+        amount,
+        paymentMethod,
+        paymentDate,
+        status,
+        transactionReference,
+        notes,
+        createdAt,
+        reservationStatus,
+        reservationOrigin,
+        allocationStrategy,
+        remainingBalanceStrategy,
+        allocations,
+        false);
+  }
 
   public ReservationPaymentResponse(
       UUID id,

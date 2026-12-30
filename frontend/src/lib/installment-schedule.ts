@@ -287,6 +287,8 @@ export function calculateFlexibleInstallmentSchedule(params: {
   drafts: FlexibleInstallmentDraft[];
   firstDueDate?: string;
   paymentDay?: number;
+  /** When true, EQUAL mode assigns any rounding difference to the FINAL installment. */
+  finalInstallmentRounding?: boolean;
 }): FlexibleScheduleCalculationResult {
   const {
     mode,
@@ -295,6 +297,7 @@ export function calculateFlexibleInstallmentSchedule(params: {
     drafts,
     firstDueDate = "",
     paymentDay = 15,
+    finalInstallmentRounding = false,
   } = params;
 
   const totalCents = Math.max(0, toCents(Number(totalAmount) || 0));
@@ -302,15 +305,36 @@ export function calculateFlexibleInstallmentSchedule(params: {
 
   if (mode === "EQUAL") {
     const count = Math.max(1, Math.min(120, Math.trunc(installmentCount || drafts.length || 1)));
-    const baseCents = Math.floor(totalCents / count);
-    const remainderCents = totalCents - baseCents * count;
+    let baseCents = Math.floor(totalCents / count);
+    let remainderCents = totalCents - baseCents * count;
+    let lastCents = baseCents;
+
+    if (finalInstallmentRounding && totalCents > 0) {
+      let roundedBase = roundHalfUpDivideCents(totalCents, count);
+      let roundedLast = totalCents - roundedBase * (count - 1);
+      if (roundedBase <= 0 || roundedLast <= 0) {
+        const floorBase = Math.floor(totalCents / count);
+        roundedBase = floorBase;
+        roundedLast = totalCents - floorBase * (count - 1);
+      }
+      baseCents = roundedBase;
+      lastCents = roundedLast;
+      remainderCents = 0;
+    }
 
     let hasZeroInstallment = false;
     let hasBelowPaidInstallment = false;
 
     const installments: CalculatedFlexibleInstallment[] = Array.from({ length: count }).map(
       (_, idx) => {
-        const cents = totalCents === 0 ? 0 : baseCents + (idx < remainderCents ? 1 : 0);
+        const cents =
+          totalCents === 0
+            ? 0
+            : finalInstallmentRounding
+              ? idx === count - 1
+                ? lastCents
+                : baseCents
+              : baseCents + (idx < remainderCents ? 1 : 0);
         const existing = drafts[idx];
         const paidCents = toCents(existing?.paidAmount ?? 0);
         const dueDate =
@@ -603,6 +627,10 @@ export interface ReconfigurationPreviewResult {
   totalSaleAmount: number;
   totalRecordedPayments: number;
   outstandingBalance: number;
+  additionalDownPaymentAmount: number;
+  effectiveRemainingBalance: number;
+  isFullyPaidWithDownPayment: boolean;
+  downPaymentError?: "NEGATIVE_DOWN_PAYMENT" | "EXCEEDS_REMAINING_BALANCE";
   preservedRows: Array<
     HistoricalInstallmentItem & {
       finalInstallmentNumber: number;
@@ -723,11 +751,26 @@ export function buildReconfigurationSchedulePreview(params: {
   drafts: FlexibleInstallmentDraft[];
   firstDueDate?: string;
   paymentDay?: number;
+  additionalDownPaymentAmount?: number;
 }): ReconfigurationPreviewResult {
   const saleCents = Math.max(0, toCents(Number(params.totalSaleAmount) || 0));
   const paidTotalCents = Math.max(0, toCents(Number(params.totalRecordedPayments) || 0));
   const outstandingCents = Math.max(0, saleCents - paidTotalCents);
   const outstandingBalance = centsToMoney(outstandingCents);
+
+  const rawAdditionalDp = Number(params.additionalDownPaymentAmount ?? 0);
+  const additionalDpCents = Number.isFinite(rawAdditionalDp) ? toCents(rawAdditionalDp) : 0;
+  let downPaymentError: ReconfigurationPreviewResult["downPaymentError"];
+  if (additionalDpCents < 0) {
+    downPaymentError = "NEGATIVE_DOWN_PAYMENT";
+  } else if (additionalDpCents > outstandingCents) {
+    downPaymentError = "EXCEEDS_REMAINING_BALANCE";
+  }
+  const safeAdditionalDpCents = downPaymentError ? 0 : Math.max(0, additionalDpCents);
+  const effectiveRemainingCents = Math.max(0, outstandingCents - safeAdditionalDpCents);
+  const effectiveRemainingBalance = centsToMoney(effectiveRemainingCents);
+  const isFullyPaidWithDownPayment =
+    !downPaymentError && safeAdditionalDpCents > 0 && effectiveRemainingCents === 0;
 
   const preservedRows = params.preservedInstallments.map((item, idx) => ({
     ...item,
@@ -745,33 +788,61 @@ export function buildReconfigurationSchedulePreview(params: {
     paidAmount: 0,
   }));
 
-  const newOutstandingCalculation = calculateFlexibleInstallmentSchedule({
-    mode: params.mode,
-    totalAmount: outstandingBalance,
-    installmentCount:
-      params.mode === "EQUAL"
-        ? params.installmentCount
-        : cleanUnpaidDrafts.length || params.installmentCount,
-    drafts: cleanUnpaidDrafts,
-    firstDueDate: params.firstDueDate,
-    paymentDay: params.paymentDay,
-  });
+  const newOutstandingCalculation = isFullyPaidWithDownPayment
+    ? {
+        mode: params.mode,
+        installments: [],
+        totalSaleAmount: 0,
+        totalManualAmount: 0,
+        totalAutomaticAmount: 0,
+        totalScheduledAmount: 0,
+        remainingUnscheduledBalance: 0,
+        differenceFromTotal: 0,
+        manualCount: 0,
+        automaticCount: 0,
+        status: "BALANCED" as const,
+        valid: true,
+        hasNegativeInstallment: false,
+        hasZeroInstallment: false,
+        hasNegativeAutomaticDistribution: false,
+        hasBelowPaidInstallment: false,
+        allManualMismatch: false,
+      }
+    : calculateFlexibleInstallmentSchedule({
+        mode: params.mode,
+        totalAmount: effectiveRemainingBalance,
+        installmentCount:
+          params.mode === "EQUAL"
+            ? params.installmentCount
+            : cleanUnpaidDrafts.length || params.installmentCount,
+        drafts: cleanUnpaidDrafts,
+        firstDueDate: params.firstDueDate,
+        paymentDay: params.paymentDay,
+        finalInstallmentRounding: true,
+      });
 
   return {
     totalSaleAmount: centsToMoney(saleCents),
     totalRecordedPayments: centsToMoney(paidTotalCents),
     outstandingBalance,
+    additionalDownPaymentAmount: centsToMoney(Math.max(0, additionalDpCents)),
+    effectiveRemainingBalance,
+    isFullyPaidWithDownPayment,
+    downPaymentError,
     preservedRows,
     newOutstandingCalculation,
     totalInstallmentsAfter:
       preservedRows.length + newOutstandingCalculation.installments.length,
-    valid: outstandingCents > 0 && newOutstandingCalculation.valid,
+    valid:
+      !downPaymentError &&
+      (isFullyPaidWithDownPayment ||
+        (effectiveRemainingCents > 0 && newOutstandingCalculation.valid)),
   };
 }
 
 export interface ReconfigurationSubmissionPayload {
   mode: InstallmentConfigurationMode;
-  installmentCount: number;
+  installmentCount: number | null;
   firstDueDate: string | null;
   paymentDay: number | null;
   installments: Array<{
@@ -781,6 +852,9 @@ export interface ReconfigurationSubmissionPayload {
     dueDate: string | null;
     description: string | null;
   }>;
+  downPaymentAmount?: number | null;
+  downPaymentMethod?: string | null;
+  downPaymentDate?: string | null;
 }
 
 export function buildReconfigurationSubmissionPayload(params: {
@@ -789,20 +863,33 @@ export function buildReconfigurationSubmissionPayload(params: {
   paymentDay: number;
   preservedInstallmentIds: string[];
   newOutstandingInstallments: CalculatedFlexibleInstallment[];
+  downPaymentAmount?: number | null;
+  downPaymentMethod?: string | null;
+  downPaymentDate?: string | null;
+  isFullyPaidWithDownPayment?: boolean;
 }): ReconfigurationSubmissionPayload {
   const preservedSet = new Set(params.preservedInstallmentIds);
-  const filteredNew = params.newOutstandingInstallments.filter(
-    (inst) => !inst.id || !preservedSet.has(inst.id)
-  );
+  const filteredNew = params.isFullyPaidWithDownPayment
+    ? []
+    : params.newOutstandingInstallments.filter(
+        (inst) => !inst.id || !preservedSet.has(inst.id)
+      );
   const validDay = isValidPaymentDay(params.paymentDay)
     ? params.paymentDay
     : null;
 
+  const dpCents = toCents(Number(params.downPaymentAmount ?? 0) || 0);
+  const hasDp = dpCents > 0;
+
   return {
     mode: params.mode,
-    installmentCount: filteredNew.length,
-    firstDueDate: params.firstDueDate ? params.firstDueDate : null,
-    paymentDay: validDay,
+    installmentCount: params.isFullyPaidWithDownPayment ? null : filteredNew.length,
+    firstDueDate: params.isFullyPaidWithDownPayment
+      ? null
+      : params.firstDueDate
+        ? params.firstDueDate
+        : null,
+    paymentDay: params.isFullyPaidWithDownPayment ? null : validDay,
     installments: filteredNew.map((inst) => ({
       id: inst.id ?? null,
       amount:
@@ -816,5 +903,107 @@ export function buildReconfigurationSubmissionPayload(params: {
           : inst.dueDate || null,
       description: inst.description.trim() || null,
     })),
+    ...(hasDp
+      ? {
+          downPaymentAmount: centsToMoney(dpCents),
+          downPaymentMethod: params.downPaymentMethod || null,
+          downPaymentDate: params.downPaymentDate || null,
+        }
+      : {}),
+  };
+}
+
+export type DownPaymentValidationError =
+  | "NEGATIVE_DOWN_PAYMENT"
+  | "EXCEEDS_SALE_TOTAL"
+  | "MISSING_PAYMENT_METHOD";
+
+export interface DownPaymentSummaryResult {
+  totalSaleAmount: number;
+  downPaymentAmount: number;
+  remainingBalance: number;
+  hasDownPayment: boolean;
+  isFullyPaidUpfront: boolean;
+  valid: boolean;
+  error?: DownPaymentValidationError;
+}
+
+export function calculateDownPaymentSummary(params: {
+  totalSaleAmount: number;
+  downPaymentAmount: number;
+  downPaymentMethod?: string | null;
+}): DownPaymentSummaryResult {
+  const saleCents = Math.max(0, toCents(Number(params.totalSaleAmount) || 0));
+  const rawDp = Number(params.downPaymentAmount ?? 0);
+  const dpCents = Number.isFinite(rawDp) ? toCents(rawDp) : 0;
+
+  let error: DownPaymentValidationError | undefined;
+  if (dpCents < 0) {
+    error = "NEGATIVE_DOWN_PAYMENT";
+  } else if (dpCents > saleCents) {
+    error = "EXCEEDS_SALE_TOTAL";
+  } else if (dpCents > 0 && !params.downPaymentMethod) {
+    error = "MISSING_PAYMENT_METHOD";
+  }
+
+  const validDpCents = error ? Math.max(0, dpCents) : dpCents;
+  const remainingCents = Math.max(0, saleCents - Math.min(saleCents, Math.max(0, dpCents)));
+  const hasDownPayment = dpCents > 0;
+  const isFullyPaidUpfront =
+    !error && saleCents > 0 && dpCents === saleCents && remainingCents === 0;
+
+  return {
+    totalSaleAmount: centsToMoney(saleCents),
+    downPaymentAmount: centsToMoney(validDpCents),
+    remainingBalance: centsToMoney(remainingCents),
+    hasDownPayment,
+    isFullyPaidUpfront,
+    valid: !error,
+    error,
+  };
+}
+
+export interface SalePaymentSubmissionPayload extends InstallmentSubmissionPayload {
+  downPaymentAmount: number | null;
+  downPaymentMethod: string | null;
+  downPaymentDate: string | null;
+  clientRequestId: string | null;
+}
+
+export function buildSalePaymentSubmissionPayload(params: {
+  totalSaleAmount: number;
+  downPaymentAmount: number;
+  downPaymentMethod: string;
+  downPaymentDate: string;
+  clientRequestId?: string | null;
+  splitInstallments: boolean;
+  mode: InstallmentConfigurationMode;
+  installmentCount: number;
+  firstDueDate: string;
+  paymentDay: number;
+  calculatedInstallments: CalculatedFlexibleInstallment[];
+}): SalePaymentSubmissionPayload {
+  const dpSummary = calculateDownPaymentSummary({
+    totalSaleAmount: params.totalSaleAmount,
+    downPaymentAmount: params.downPaymentAmount,
+    downPaymentMethod: params.downPaymentMethod,
+  });
+
+  const shouldSplit = params.splitInstallments && !dpSummary.isFullyPaidUpfront && dpSummary.remainingBalance > 0;
+  const installmentPayload = buildInstallmentSubmissionPayload({
+    splitInstallments: shouldSplit,
+    mode: params.mode,
+    installmentCount: params.installmentCount,
+    firstDueDate: params.firstDueDate,
+    paymentDay: params.paymentDay,
+    calculatedInstallments: params.calculatedInstallments,
+  });
+
+  return {
+    ...installmentPayload,
+    downPaymentAmount: dpSummary.hasDownPayment ? dpSummary.downPaymentAmount : null,
+    downPaymentMethod: dpSummary.hasDownPayment ? params.downPaymentMethod || null : null,
+    downPaymentDate: dpSummary.hasDownPayment ? params.downPaymentDate || null : null,
+    clientRequestId: params.clientRequestId ? params.clientRequestId : null,
   };
 }

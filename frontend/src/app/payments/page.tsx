@@ -329,7 +329,9 @@ function PaymentsContent() {
 
   const formatInstallmentRowLabel = (row: UnifiedPaymentRow) => {
     if (row.raw.installmentNumber == null) {
-      return t.reservations.unassignedPayment;
+      return row.raw.downPayment
+        ? t.reservations.downPaymentBadge
+        : t.reservations.unassignedPayment;
     }
     if (row.source === "SALE") {
       return formatSaleInstallmentLabel(

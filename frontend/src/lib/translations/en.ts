@@ -925,6 +925,32 @@ export const en = {
     reconfigOriginalAmountLabel: "Original amount",
     reconfigPaidPreservedLabel: "Paid (preserved)",
     reconfigPreviewTitle: "New Schedule Preview",
+    paymentConfigurationTitle: "Payment Configuration",
+    downPaymentAmount: "Down payment amount",
+    downPaymentDate: "Down payment date",
+    downPaymentMethod: "Down payment method",
+    remainingBalanceLabel: "Remaining balance",
+    splitRemainingBalance: "Split remaining balance",
+    installmentQuantityLabel: "Number of installments",
+    dueDayShortLabel: "Due day",
+    downPaymentBadge: "Down payment",
+    downPaymentRecordedLabel: "Down payment recorded",
+    downPaymentExceedsTotalError:
+      "Down payment amount cannot exceed the total sale amount.",
+    downPaymentExceedsRemainingError:
+      "Down payment amount cannot exceed the remaining outstanding balance.",
+    downPaymentNegativeError: "Down payment amount cannot be negative.",
+    downPaymentMethodRequiredError:
+      "Select a payment method for the down payment.",
+    downPaymentFullyPaidNotice:
+      "This sale will be fully paid upfront by the down payment. No outstanding installments will be generated.",
+    reconfigDownPaymentFullyPaidNotice:
+      "The remaining balance will be fully settled by the down payment. No new outstanding installments will be generated.",
+    reconfigOptionalDownPaymentTitle:
+      "Record a down payment before splitting the remaining balance (optional)",
+    saleConfirmationSummaryTitle: "Financial Summary Before Confirmation",
+    editPreservedPaymentsNotice:
+      "Previously recorded payments (including down payment) and paid installments will be preserved without duplication.",
   },
   reconciliation: {
     expectedAmount: "Expected",

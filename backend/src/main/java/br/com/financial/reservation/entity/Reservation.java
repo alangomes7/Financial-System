@@ -89,6 +89,9 @@ public class Reservation {
   private InstallmentConfigurationMode installmentConfigurationMode =
       InstallmentConfigurationMode.EQUAL;
 
+  @Column(name = "client_request_id", length = 64, updatable = false)
+  private String clientRequestId;
+
   @Version
   @Column(name = "version", nullable = false)
   private Long version = 0L;

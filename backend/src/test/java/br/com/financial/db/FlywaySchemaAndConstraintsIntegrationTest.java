@@ -11,12 +11,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 class FlywaySchemaAndConstraintsIntegrationTest extends AbstractIntegrationTest {
 
   @Test
-  void shouldHaveAppliedFlywayMigrationsV1ThroughV33() {
+  void shouldHaveAppliedFlywayMigrationsV1ThroughV34() {
     Integer appliedCount =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33')",
+            "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34')",
             Integer.class);
-    assertThat(appliedCount).isEqualTo(33);
+    assertThat(appliedCount).isEqualTo(34);
   }
 
   @Test

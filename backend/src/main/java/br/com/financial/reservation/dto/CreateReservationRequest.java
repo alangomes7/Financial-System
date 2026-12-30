@@ -1,5 +1,6 @@
 package br.com.financial.reservation.dto;
 
+import br.com.financial.payment.entity.PaymentMethod;
 import br.com.financial.reservation.entity.InstallmentConfigurationMode;
 import br.com.financial.reservation.entity.ReservationStatus;
 import jakarta.validation.Valid;
@@ -43,7 +44,53 @@ public record CreateReservationRequest(
         Integer paymentDay,
     ReservationStatus initialStatus,
     InstallmentConfigurationMode installmentConfigurationMode,
-    @Valid List<ReservationInstallmentInputRequest> installments) {
+    @Valid List<ReservationInstallmentInputRequest> installments,
+    @DecimalMin(value = "0.00", message = "Down payment amount cannot be negative")
+        @Digits(integer = 10, fraction = 2)
+        BigDecimal downPaymentAmount,
+    PaymentMethod downPaymentMethod,
+    Instant downPaymentDate,
+    @Size(max = 150) String downPaymentTransactionReference,
+    @Size(max = 1000) String downPaymentNotes,
+    @Size(max = 64) String clientRequestId) {
+
+  public CreateReservationRequest(
+      UUID customerId,
+      List<CreateReservationItemRequest> items,
+      Instant reservationDate,
+      LocalDate expectedDeliveryDate,
+      BigDecimal totalAmount,
+      BigDecimal discountAmount,
+      String notes,
+      Integer installmentCount,
+      LocalDate firstDueDate,
+      Integer installmentIntervalDays,
+      Integer paymentDay,
+      ReservationStatus initialStatus,
+      InstallmentConfigurationMode installmentConfigurationMode,
+      List<ReservationInstallmentInputRequest> installments) {
+    this(
+        customerId,
+        items,
+        reservationDate,
+        expectedDeliveryDate,
+        totalAmount,
+        discountAmount,
+        notes,
+        installmentCount,
+        firstDueDate,
+        installmentIntervalDays,
+        paymentDay,
+        initialStatus,
+        installmentConfigurationMode,
+        installments,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
+  }
 
   public CreateReservationRequest(
       UUID customerId,
@@ -71,6 +118,12 @@ public record CreateReservationRequest(
         installmentIntervalDays,
         paymentDay,
         initialStatus,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
         null,
         null);
   }
@@ -101,6 +154,12 @@ public record CreateReservationRequest(
         paymentDay,
         null,
         null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
         null);
   }
 
@@ -119,6 +178,12 @@ public record CreateReservationRequest(
         totalAmount,
         BigDecimal.ZERO,
         notes,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
         null,
         null,
         null,

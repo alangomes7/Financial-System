@@ -8,6 +8,8 @@ import {
   buildInstallmentSubmissionPayload,
   buildReconfigurationSchedulePreview,
   buildReconfigurationSubmissionPayload,
+  buildSalePaymentSubmissionPayload,
+  calculateDownPaymentSummary,
   calculateFlexibleInstallmentSchedule,
   calculateMonthlyDueDate,
   extractDayOfMonth,
@@ -162,8 +164,8 @@ test("InstallmentScheduleConfigurator exposes pt-BR due day label, helper text, 
   assert.equal(configuratorSrc.includes("t.sales.paymentDayHint"), true);
   assert.equal(configuratorSrc.includes("wasDueDateAdjustedForShortMonth"), true);
   assert.equal(configuratorSrc.includes("disabled={!firstDueDate}"), false);
-  assert.equal(reservationsPageSrc.includes("buildInstallmentSubmissionPayload"), true);
-  assert.equal(reservationsPageSrc.includes("paymentDay: installmentPayload.paymentDay"), true);
+  assert.equal(reservationsPageSrc.includes("buildSalePaymentSubmissionPayload"), true);
+  assert.equal(reservationsPageSrc.includes("paymentDay: paymentPayload.paymentDay"), true);
 });
 
 test("calculateMonthlyDueDate preserves chosen payment day across February and year rollovers", () => {
@@ -613,4 +615,197 @@ test("Reconfiguration UI displays pt-BR preservation notice, read-only history, 
   assert.equal(detailPageSrc.includes("buildReconfigurationSubmissionPayload"), true);
   assert.equal(detailPageSrc.includes("isReconfiguration"), true);
   assert.equal(detailPageSrc.includes("reconfigOriginalAmountLabel"), true);
+});
+
+test("Down payment calculation handles partial, zero, full upfront, and invalid values", () => {
+  // Example: R$ 1,000.00 - R$ 300.00 = R$ 700.00
+  const partial = calculateDownPaymentSummary({
+    totalSaleAmount: 1000,
+    downPaymentAmount: 300,
+    downPaymentMethod: "PIX",
+  });
+  assert.equal(partial.valid, true);
+  assert.equal(partial.remainingBalance, 700);
+  assert.equal(partial.hasDownPayment, true);
+  assert.equal(partial.isFullyPaidUpfront, false);
+
+  // Zero down payment
+  const zero = calculateDownPaymentSummary({
+    totalSaleAmount: 1000,
+    downPaymentAmount: 0,
+    downPaymentMethod: "PIX",
+  });
+  assert.equal(zero.valid, true);
+  assert.equal(zero.remainingBalance, 1000);
+  assert.equal(zero.hasDownPayment, false);
+  assert.equal(zero.isFullyPaidUpfront, false);
+
+  // Full upfront payment
+  const full = calculateDownPaymentSummary({
+    totalSaleAmount: 1000,
+    downPaymentAmount: 1000,
+    downPaymentMethod: "CASH",
+  });
+  assert.equal(full.valid, true);
+  assert.equal(full.remainingBalance, 0);
+  assert.equal(full.isFullyPaidUpfront, true);
+
+  // Negative down payment rejected
+  const neg = calculateDownPaymentSummary({
+    totalSaleAmount: 1000,
+    downPaymentAmount: -50,
+    downPaymentMethod: "PIX",
+  });
+  assert.equal(neg.valid, false);
+  assert.equal(neg.error, "NEGATIVE_DOWN_PAYMENT");
+
+  // Exceeding sale total rejected
+  const over = calculateDownPaymentSummary({
+    totalSaleAmount: 1000,
+    downPaymentAmount: 1000.01,
+    downPaymentMethod: "PIX",
+  });
+  assert.equal(over.valid, false);
+  assert.equal(over.error, "EXCEEDS_SALE_TOTAL");
+
+  // Missing payment method rejected when down payment > 0
+  const noMethod = calculateDownPaymentSummary({
+    totalSaleAmount: 1000,
+    downPaymentAmount: 300,
+    downPaymentMethod: "",
+  });
+  assert.equal(noMethod.valid, false);
+  assert.equal(noMethod.error, "MISSING_PAYMENT_METHOD");
+});
+
+test("Remaining balance preview uses final-installment rounding and handles day 31 & leap year", () => {
+  const exact4 = calculateFlexibleInstallmentSchedule({
+    mode: "EQUAL",
+    totalAmount: 700,
+    installmentCount: 4,
+    drafts: [],
+    firstDueDate: "2027-02-15",
+    paymentDay: 15,
+    finalInstallmentRounding: true,
+  });
+  assert.equal(exact4.valid, true);
+  assert.deepEqual(
+    exact4.installments.map((i) => i.amount),
+    [175, 175, 175, 175]
+  );
+
+  const rounded3 = calculateFlexibleInstallmentSchedule({
+    mode: "EQUAL",
+    totalAmount: 700,
+    installmentCount: 3,
+    drafts: [],
+    firstDueDate: "2028-01-31",
+    paymentDay: 31,
+    finalInstallmentRounding: true,
+  });
+  assert.equal(rounded3.valid, true);
+  assert.deepEqual(
+    rounded3.installments.map((i) => i.amount),
+    [233.33, 233.33, 233.34]
+  );
+  assert.deepEqual(
+    rounded3.installments.map((i) => i.dueDate),
+    ["2028-01-31", "2028-02-29", "2028-03-31"]
+  );
+});
+
+test("Sale payment submission payload includes down payment and clears installments when paid upfront", () => {
+  const partialCalc = calculateFlexibleInstallmentSchedule({
+    mode: "EQUAL",
+    totalAmount: 700,
+    installmentCount: 4,
+    drafts: [],
+    firstDueDate: "2027-02-15",
+    paymentDay: 15,
+    finalInstallmentRounding: true,
+  });
+  const partialPayload = buildSalePaymentSubmissionPayload({
+    totalSaleAmount: 1000,
+    downPaymentAmount: 300,
+    downPaymentMethod: "PIX",
+    downPaymentDate: "2027-01-10T12:00:00.000Z",
+    clientRequestId: "uuid-123",
+    splitInstallments: true,
+    mode: "EQUAL",
+    installmentCount: 4,
+    firstDueDate: "2027-02-15",
+    paymentDay: 15,
+    calculatedInstallments: partialCalc.installments,
+  });
+  assert.equal(partialPayload.downPaymentAmount, 300);
+  assert.equal(partialPayload.downPaymentMethod, "PIX");
+  assert.equal(partialPayload.downPaymentDate, "2027-01-10T12:00:00.000Z");
+  assert.equal(partialPayload.clientRequestId, "uuid-123");
+  assert.equal(partialPayload.installmentCount, 4);
+
+  const fullPayload = buildSalePaymentSubmissionPayload({
+    totalSaleAmount: 1000,
+    downPaymentAmount: 1000,
+    downPaymentMethod: "CASH",
+    downPaymentDate: "2027-01-10T12:00:00.000Z",
+    clientRequestId: "uuid-456",
+    splitInstallments: true,
+    mode: "EQUAL",
+    installmentCount: 4,
+    firstDueDate: "2027-02-15",
+    paymentDay: 15,
+    calculatedInstallments: partialCalc.installments,
+  });
+  assert.equal(fullPayload.downPaymentAmount, 1000);
+  assert.equal(fullPayload.installmentCount, null);
+  assert.equal(fullPayload.installments, null);
+});
+
+test("Reconfiguration preview supports optional down payment settling full remaining balance and pt-BR labels", () => {
+  const fullSettle = buildReconfigurationSchedulePreview({
+    totalSaleAmount: 600,
+    totalRecordedPayments: 200,
+    preservedInstallments: [],
+    mode: "EQUAL",
+    installmentCount: 2,
+    drafts: [],
+    firstDueDate: "2027-03-15",
+    paymentDay: 15,
+    additionalDownPaymentAmount: 400,
+  });
+  assert.equal(fullSettle.valid, true);
+  assert.equal(fullSettle.isFullyPaidWithDownPayment, true);
+  assert.equal(fullSettle.effectiveRemainingBalance, 0);
+  assert.equal(fullSettle.newOutstandingCalculation.installments.length, 0);
+
+  const overDp = buildReconfigurationSchedulePreview({
+    totalSaleAmount: 600,
+    totalRecordedPayments: 200,
+    preservedInstallments: [],
+    mode: "EQUAL",
+    installmentCount: 2,
+    drafts: [],
+    firstDueDate: "2027-03-15",
+    paymentDay: 15,
+    additionalDownPaymentAmount: 500,
+  });
+  assert.equal(overDp.valid, false);
+  assert.equal(overDp.downPaymentError, "EXCEEDS_REMAINING_BALANCE");
+
+  assert.equal(ptBR.reservations.downPaymentAmount, "Valor de entrada");
+  assert.equal(ptBR.reservations.downPaymentDate, "Data da entrada");
+  assert.equal(ptBR.reservations.downPaymentMethod, "Forma de pagamento da entrada");
+  assert.equal(ptBR.reservations.remainingBalanceLabel, "Valor restante");
+  assert.equal(ptBR.reservations.splitRemainingBalance, "Parcelar valor restante");
+  assert.equal(ptBR.reservations.installmentQuantityLabel, "Quantidade de parcelas");
+  assert.equal(ptBR.reservations.dueDayShortLabel, "Dia de vencimento");
+
+  const reservationsSrc = fs.readFileSync(
+    path.resolve("src/app/reservations/page.tsx"),
+    "utf8"
+  );
+  assert.equal(reservationsSrc.includes("calculateDownPaymentSummary"), true);
+  assert.equal(reservationsSrc.includes("buildSalePaymentSubmissionPayload"), true);
+  assert.equal(reservationsSrc.includes("downPaymentAmount"), true);
+  assert.equal(reservationsSrc.includes("splitRemainingBalance"), true);
 });

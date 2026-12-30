@@ -175,7 +175,8 @@ public class ReservationMapper {
         reservationOrigin,
         payment.getAllocationStrategy(),
         payment.getRemainingBalanceStrategy(),
-        allocations != null ? allocations : List.of());
+        allocations != null ? allocations : List.of(),
+        payment.isDownPayment());
   }
 
   public ReservationResponse toResponse(

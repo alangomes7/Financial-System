@@ -43,7 +43,8 @@ import {
   isSalleRecord,
 } from "@/lib/format";
 import {
-  buildInstallmentSubmissionPayload,
+  buildSalePaymentSubmissionPayload,
+  calculateDownPaymentSummary,
   calculateFlexibleInstallmentSchedule,
   clampPaymentDay,
   extractDayOfMonth,
@@ -56,11 +57,28 @@ import { useLocale } from "@/lib/i18n";
 import { useToast } from "@/lib/toast-context";
 import type {
   CustomerResponse,
+  PaymentMethod,
   ProductResponse,
   ReservationResponse,
   ReservationStatus,
   ReservationSummaryResponse,
 } from "@/types/api";
+
+const PAYMENT_METHODS: PaymentMethod[] = [
+  "PIX",
+  "CASH",
+  "CREDIT_CARD",
+  "DEBIT_CARD",
+  "BANK_TRANSFER",
+  "OTHER",
+];
+
+function generateClientRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 const STATUS_OPTIONS: Array<ReservationStatus | ""> = [
   "",
@@ -134,6 +152,10 @@ function ReservationsContent() {
   const [reservationDate, setReservationDate] = useState(todayDateInput);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState("");
   const [agreedTotalCents, setAgreedTotalCents] = useState<number | null>(null);
+  const [downPaymentCents, setDownPaymentCents] = useState<number | null>(null);
+  const [downPaymentDate, setDownPaymentDate] = useState(todayDateInput);
+  const [downPaymentMethod, setDownPaymentMethod] = useState<PaymentMethod>("PIX");
+  const [createRequestId, setCreateRequestId] = useState<string>(generateClientRequestId);
   const [notes, setNotes] = useState("");
   const [splitInstallments, setSplitInstallments] = useState(false);
   const [installmentMode, setInstallmentMode] =
@@ -235,6 +257,10 @@ function ReservationsContent() {
     setReservationDate(todayDateInput());
     setExpectedDeliveryDate("");
     setAgreedTotalCents(null);
+    setDownPaymentCents(null);
+    setDownPaymentDate(todayDateInput());
+    setDownPaymentMethod("PIX");
+    setCreateRequestId(generateClientRequestId());
     setNotes("");
     setSplitInstallments(false);
     setInstallmentMode("EQUAL");
@@ -281,22 +307,34 @@ function ReservationsContent() {
     }, 0);
   }, [items, productMap]);
 
-  const schedulePreviewCalc = useMemo(() => {
+  const downPaymentSummary = useMemo(() => {
     const totalNum =
       agreedTotalCents !== null && agreedTotalCents > 0
         ? centsToApiNumber(agreedTotalCents)
         : 0;
+    const dpNum =
+      downPaymentCents !== null ? centsToApiNumber(downPaymentCents) : 0;
+    return calculateDownPaymentSummary({
+      totalSaleAmount: totalNum,
+      downPaymentAmount: dpNum,
+      downPaymentMethod,
+    });
+  }, [agreedTotalCents, downPaymentCents, downPaymentMethod]);
+
+  const schedulePreviewCalc = useMemo(() => {
     const cnt = Math.max(1, Math.min(120, Number.parseInt(installmentCount || "1", 10) || 1));
     return calculateFlexibleInstallmentSchedule({
       mode: installmentMode,
-      totalAmount: totalNum,
+      totalAmount: downPaymentSummary.remainingBalance,
       installmentCount: installmentMode === "EQUAL" ? cnt : installmentDrafts.length || cnt,
       drafts: installmentDrafts,
       firstDueDate,
       paymentDay: clampPaymentDay(Number(paymentDay) || 15),
+      finalInstallmentRounding: downPaymentSummary.hasDownPayment,
     });
   }, [
-    agreedTotalCents,
+    downPaymentSummary.remainingBalance,
+    downPaymentSummary.hasDownPayment,
     installmentMode,
     installmentCount,
     installmentDrafts,
@@ -427,16 +465,25 @@ function ReservationsContent() {
       return;
     }
     const parsedTotal = centsToApiNumber(agreedTotalCents);
+    const parsedDownPayment =
+      downPaymentCents !== null ? centsToApiNumber(downPaymentCents) : 0;
 
-    let installmentPayload = buildInstallmentSubmissionPayload({
-      splitInstallments: false,
-      mode: installmentMode,
-      installmentCount: 1,
-      firstDueDate,
-      paymentDay: Number(paymentDay),
-      calculatedInstallments: schedulePreviewCalc.installments,
-    });
-    if (splitInstallments) {
+    if (!downPaymentSummary.valid) {
+      if (downPaymentSummary.error === "NEGATIVE_DOWN_PAYMENT") {
+        toast.error(t.reservations.downPaymentNegativeError);
+      } else if (downPaymentSummary.error === "EXCEEDS_SALE_TOTAL") {
+        toast.error(t.reservations.downPaymentExceedsTotalError);
+      } else if (downPaymentSummary.error === "MISSING_PAYMENT_METHOD") {
+        toast.error(t.reservations.downPaymentMethodRequiredError);
+      }
+      return;
+    }
+
+    const shouldSplit =
+      splitInstallments &&
+      !downPaymentSummary.isFullyPaidUpfront &&
+      downPaymentSummary.remainingBalance > 0;
+    if (shouldSplit) {
       if (!schedulePreviewCalc.valid) {
         toast.error(t.reservations.scheduleValidationBlockedToast);
         return;
@@ -449,15 +496,26 @@ function ReservationsContent() {
         toast.error(t.common.unexpectedError);
         return;
       }
-      installmentPayload = buildInstallmentSubmissionPayload({
-        splitInstallments: true,
-        mode: installmentMode,
-        installmentCount: cnt,
-        firstDueDate,
-        paymentDay: Number(paymentDay),
-        calculatedInstallments: schedulePreviewCalc.installments,
-      });
     }
+
+    const paymentPayload = buildSalePaymentSubmissionPayload({
+      totalSaleAmount: parsedTotal,
+      downPaymentAmount: parsedDownPayment,
+      downPaymentMethod,
+      downPaymentDate: downPaymentDate
+        ? new Date(`${downPaymentDate}T12:00:00`).toISOString()
+        : "",
+      clientRequestId: createRequestId,
+      splitInstallments: shouldSplit,
+      mode: installmentMode,
+      installmentCount:
+        installmentMode === "EQUAL"
+          ? Number(installmentCount)
+          : schedulePreviewCalc.installments.length,
+      firstDueDate,
+      paymentDay: Number(paymentDay),
+      calculatedInstallments: schedulePreviewCalc.installments,
+    });
 
     setSubmitting(true);
     try {
@@ -473,12 +531,16 @@ function ReservationsContent() {
         expectedDeliveryDate: expectedDeliveryDate || null,
         totalAmount: Number(parsedTotal.toFixed(2)),
         notes: notes.trim() || null,
-        installmentCount: installmentPayload.installmentCount,
-        firstDueDate: installmentPayload.firstDueDate,
-        paymentDay: installmentPayload.paymentDay,
+        installmentCount: paymentPayload.installmentCount,
+        firstDueDate: paymentPayload.firstDueDate,
+        paymentDay: paymentPayload.paymentDay,
         initialStatus: createMode === "salle" ? "SALLE" : "PENDING",
-        installmentConfigurationMode: installmentPayload.installmentConfigurationMode,
-        installments: installmentPayload.installments,
+        installmentConfigurationMode: paymentPayload.installmentConfigurationMode,
+        installments: paymentPayload.installments,
+        downPaymentAmount: paymentPayload.downPaymentAmount,
+        downPaymentMethod: paymentPayload.downPaymentMethod as PaymentMethod | null,
+        downPaymentDate: paymentPayload.downPaymentDate,
+        clientRequestId: paymentPayload.clientRequestId,
       });
       toast.success(
         createMode === "salle" ? t.reservations.salleCreatedToast : t.reservations.createdToast
@@ -831,7 +893,14 @@ function ReservationsContent() {
             <button
               type="submit"
               form="create-reservation-form"
-              disabled={submitting || (splitInstallments && !schedulePreviewCalc.valid)}
+              disabled={
+                submitting ||
+                !downPaymentSummary.valid ||
+                (splitInstallments &&
+                  !downPaymentSummary.isFullyPaidUpfront &&
+                  downPaymentSummary.remainingBalance > 0 &&
+                  !schedulePreviewCalc.valid)
+              }
               className={`rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
                 createMode === "salle"
                   ? "bg-violet-600 hover:bg-violet-700"
@@ -1067,62 +1136,202 @@ function ReservationsContent() {
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={splitInstallments}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setSplitInstallments(checked);
-                  if (checked) {
-                    const effectiveFirstDate = firstDueDate || getDefaultFirstDueDate();
-                    const effectiveDay = firstDueDate
-                      ? clampPaymentDay(Number(paymentDay) || 15)
-                      : (extractDayOfMonth(effectiveFirstDate) ?? 15);
-                    if (!firstDueDate) {
-                      setFirstDueDate(effectiveFirstDate);
-                      setPaymentDay(String(effectiveDay));
-                    }
-                    if (installmentDrafts.length === 0) {
-                      const cnt = Math.max(1, Number.parseInt(installmentCount || "2", 10) || 2);
-                      setInstallmentDrafts(
-                        resizeFlexibleInstallmentDrafts(
-                          [],
-                          cnt,
-                          effectiveFirstDate,
-                          effectiveDay
-                        )
-                      );
-                    }
-                  }
-                }}
-                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-              />
-              <span>{t.reservations.splitIntoInstallments}</span>
-            </label>
-            <p className="text-xs text-slate-500">{t.reservations.installmentsOptionalHint}</p>
+          {/* Payment Configuration: Down Payment + Remaining Balance Installments */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              {t.reservations.paymentConfigurationTitle}
+            </h3>
 
-            {splitInstallments && (
-              <div className="pt-1">
-                <InstallmentScheduleConfigurator
-                  totalAmount={
-                    agreedTotalCents !== null && agreedTotalCents > 0
-                      ? centsToApiNumber(agreedTotalCents)
-                      : 0
-                  }
-                  mode={installmentMode}
-                  onModeChange={setInstallmentMode}
-                  installmentCount={installmentCount}
-                  onInstallmentCountChange={setInstallmentCount}
-                  firstDueDate={firstDueDate}
-                  onFirstDueDateChange={setFirstDueDate}
-                  paymentDay={paymentDay}
-                  onPaymentDayChange={setPaymentDay}
-                  drafts={installmentDrafts}
-                  onDraftsChange={setInstallmentDrafts}
-                  calculation={schedulePreviewCalc}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  {t.reservations.downPaymentAmount} ({t.common.optional})
+                </label>
+                <CurrencyInput
+                  valueCents={downPaymentCents}
+                  onChangeCents={setDownPaymentCents}
+                  placeholder="R$ 0,00"
+                  className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none ${
+                    !downPaymentSummary.valid &&
+                    (downPaymentSummary.error === "EXCEEDS_SALE_TOTAL" ||
+                      downPaymentSummary.error === "NEGATIVE_DOWN_PAYMENT")
+                      ? "border-rose-400 focus:border-rose-600"
+                      : "border-slate-300 focus:border-indigo-500"
+                  }`}
                 />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  {t.reservations.downPaymentDate}
+                </label>
+                <input
+                  type="date"
+                  value={downPaymentDate}
+                  onChange={(e) => setDownPaymentDate(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  {t.reservations.downPaymentMethod}
+                </label>
+                <select
+                  value={downPaymentMethod}
+                  onChange={(e) => setDownPaymentMethod(e.target.value as PaymentMethod)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                >
+                  {PAYMENT_METHODS.map((pm) => (
+                    <option key={pm} value={pm}>
+                      {t.enums.paymentMethod[pm]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {!downPaymentSummary.valid &&
+              downPaymentSummary.error === "EXCEEDS_SALE_TOTAL" && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                  {t.reservations.downPaymentExceedsTotalError}
+                </p>
+              )}
+            {!downPaymentSummary.valid &&
+              downPaymentSummary.error === "NEGATIVE_DOWN_PAYMENT" && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                  {t.reservations.downPaymentNegativeError}
+                </p>
+              )}
+
+            <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-3">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <p className="text-[11px] text-slate-500">{t.reservations.summarySaleTotal}</p>
+                <p className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
+                  {formatCurrency(downPaymentSummary.totalSaleAmount)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+                <p className="text-[11px] text-emerald-800">{t.reservations.downPaymentAmount}</p>
+                <p className="tabular-nums mt-0.5 text-sm font-bold text-emerald-900">
+                  {formatCurrency(downPaymentSummary.downPaymentAmount)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2">
+                <p className="text-[11px] text-indigo-800">
+                  {t.reservations.remainingBalanceLabel}
+                </p>
+                <p className="tabular-nums mt-0.5 text-sm font-bold text-indigo-900">
+                  {formatCurrency(downPaymentSummary.remainingBalance)}
+                </p>
+              </div>
+            </div>
+
+            {downPaymentSummary.isFullyPaidUpfront ? (
+              <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                <span>{t.reservations.downPaymentFullyPaidNotice}</span>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={splitInstallments}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setSplitInstallments(checked);
+                      if (checked) {
+                        const effectiveFirstDate = firstDueDate || getDefaultFirstDueDate();
+                        const effectiveDay = firstDueDate
+                          ? clampPaymentDay(Number(paymentDay) || 15)
+                          : (extractDayOfMonth(effectiveFirstDate) ?? 15);
+                        if (!firstDueDate) {
+                          setFirstDueDate(effectiveFirstDate);
+                          setPaymentDay(String(effectiveDay));
+                        }
+                        if (installmentDrafts.length === 0) {
+                          const cnt = Math.max(1, Number.parseInt(installmentCount || "2", 10) || 2);
+                          setInstallmentDrafts(
+                            resizeFlexibleInstallmentDrafts(
+                              [],
+                              cnt,
+                              effectiveFirstDate,
+                              effectiveDay
+                            )
+                          );
+                        }
+                      }
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    {downPaymentSummary.hasDownPayment
+                      ? t.reservations.splitRemainingBalance
+                      : t.reservations.splitIntoInstallments}
+                  </span>
+                </label>
+                <p className="text-xs text-slate-500">{t.reservations.installmentsOptionalHint}</p>
+
+                {splitInstallments && (
+                  <div className="pt-1">
+                    <InstallmentScheduleConfigurator
+                      totalAmount={downPaymentSummary.remainingBalance}
+                      mode={installmentMode}
+                      onModeChange={setInstallmentMode}
+                      installmentCount={installmentCount}
+                      onInstallmentCountChange={setInstallmentCount}
+                      firstDueDate={firstDueDate}
+                      onFirstDueDateChange={setFirstDueDate}
+                      paymentDay={paymentDay}
+                      onPaymentDayChange={setPaymentDay}
+                      drafts={installmentDrafts}
+                      onDraftsChange={setInstallmentDrafts}
+                      calculation={schedulePreviewCalc}
+                      finalInstallmentRounding={downPaymentSummary.hasDownPayment}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Clear Pre-Confirmation Summary */}
+            {downPaymentSummary.totalSaleAmount > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1.5">
+                <p className="font-bold uppercase tracking-wider text-slate-600">
+                  {t.reservations.saleConfirmationSummaryTitle}
+                </p>
+                <div className="flex items-center justify-between text-slate-700">
+                  <span>{t.reservations.summarySaleTotal}</span>
+                  <span className="tabular-nums font-semibold">
+                    {formatCurrency(downPaymentSummary.totalSaleAmount)}
+                  </span>
+                </div>
+                {downPaymentSummary.hasDownPayment && (
+                  <div className="flex items-center justify-between text-emerald-800">
+                    <span>
+                      {t.reservations.downPaymentBadge} (
+                      {t.enums.paymentMethod[downPaymentMethod]}
+                      {downPaymentDate ? ` · ${formatDate(downPaymentDate, locale)}` : ""})
+                    </span>
+                    <span className="tabular-nums font-semibold">
+                      {formatCurrency(downPaymentSummary.downPaymentAmount)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between text-indigo-800">
+                  <span>
+                    {t.reservations.remainingBalanceLabel}
+                    {splitInstallments &&
+                    !downPaymentSummary.isFullyPaidUpfront &&
+                    schedulePreviewCalc.installments.length > 0
+                      ? ` (${schedulePreviewCalc.installments.length}x)`
+                      : ""}
+                  </span>
+                  <span className="tabular-nums font-bold">
+                    {formatCurrency(downPaymentSummary.remainingBalance)}
+                  </span>
+                </div>
               </div>
             )}
           </div>

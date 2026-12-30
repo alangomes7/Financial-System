@@ -927,6 +927,32 @@ export const ptBR: Translations = {
     reconfigOriginalAmountLabel: "Valor original",
     reconfigPaidPreservedLabel: "Pago (preservado)",
     reconfigPreviewTitle: "Prévia do Novo Cronograma",
+    paymentConfigurationTitle: "Configuração de Pagamento",
+    downPaymentAmount: "Valor de entrada",
+    downPaymentDate: "Data da entrada",
+    downPaymentMethod: "Forma de pagamento da entrada",
+    remainingBalanceLabel: "Valor restante",
+    splitRemainingBalance: "Parcelar valor restante",
+    installmentQuantityLabel: "Quantidade de parcelas",
+    dueDayShortLabel: "Dia de vencimento",
+    downPaymentBadge: "Entrada",
+    downPaymentRecordedLabel: "Entrada registrada",
+    downPaymentExceedsTotalError:
+      "O valor de entrada não pode ser maior que o valor total da venda.",
+    downPaymentExceedsRemainingError:
+      "O valor de entrada não pode ser maior que o saldo restante.",
+    downPaymentNegativeError: "O valor de entrada não pode ser negativo.",
+    downPaymentMethodRequiredError:
+      "Selecione a forma de pagamento da entrada.",
+    downPaymentFullyPaidNotice:
+      "A venda será quitada integralmente com o valor de entrada. Nenhuma parcela pendente será gerada.",
+    reconfigDownPaymentFullyPaidNotice:
+      "O saldo restante será quitado integralmente com a entrada. Nenhuma nova parcela pendente será gerada.",
+    reconfigOptionalDownPaymentTitle:
+      "Registrar entrada antes de parcelar o saldo restante (opcional)",
+    saleConfirmationSummaryTitle: "Resumo Financeiro Antes de Confirmar",
+    editPreservedPaymentsNotice:
+      "Pagamentos já registrados (incluindo entrada) e parcelas pagas serão preservados sem duplicidade.",
   },
   reconciliation: {
     expectedAmount: "Esperado",

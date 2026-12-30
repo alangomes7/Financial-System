@@ -541,11 +541,11 @@ class ReservationInstallmentReconfigurationServiceTest {
             new UpdateReservationInstallmentScheduleRequest(
                 InstallmentConfigurationMode.EQUAL, 3, LocalDate.of(2027, 2, 15), null, 15, null));
 
-    // Outstanding = 66.67 split across 3 -> 22.23, 22.22, 22.22
+    // Outstanding = 66.67 split across 3 with final-installment rounding -> 22.22, 22.22, 22.23
     assertThat(res1.installments().subList(1, 4))
         .extracting(ReservationInstallmentResponse::amount)
         .containsExactly(
-            new BigDecimal("22.23"), new BigDecimal("22.22"), new BigDecimal("22.22"));
+            new BigDecimal("22.22"), new BigDecimal("22.22"), new BigDecimal("22.23"));
 
     // Custom fractional remainder on 100.00 - 33.33 = 66.67 (e.g. manual 0.01 + 3 auto)
     ReservationResponse res2 =

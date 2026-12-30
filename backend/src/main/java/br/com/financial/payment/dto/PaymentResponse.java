@@ -27,7 +27,49 @@ public record PaymentResponse(
     Instant createdAt,
     PaymentAllocationStrategy allocationStrategy,
     RemainingBalanceStrategy remainingBalanceStrategy,
-    List<PaymentAllocationItemResponse> allocations) {
+    List<PaymentAllocationItemResponse> allocations,
+    boolean downPayment) {
+
+  public PaymentResponse(
+      UUID id,
+      UUID installmentId,
+      UUID saleId,
+      Integer saleNumber,
+      Integer installmentNumber,
+      Integer totalInstallments,
+      Integer paymentNumber,
+      Integer expectedPayments,
+      BigDecimal amount,
+      PaymentMethod paymentMethod,
+      Instant paymentDate,
+      PaymentStatus status,
+      String transactionReference,
+      String notes,
+      Instant createdAt,
+      PaymentAllocationStrategy allocationStrategy,
+      RemainingBalanceStrategy remainingBalanceStrategy,
+      List<PaymentAllocationItemResponse> allocations) {
+    this(
+        id,
+        installmentId,
+        saleId,
+        saleNumber,
+        installmentNumber,
+        totalInstallments,
+        paymentNumber,
+        expectedPayments,
+        amount,
+        paymentMethod,
+        paymentDate,
+        status,
+        transactionReference,
+        notes,
+        createdAt,
+        allocationStrategy,
+        remainingBalanceStrategy,
+        allocations,
+        false);
+  }
 
   public PaymentResponse(
       UUID id,

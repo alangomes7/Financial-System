@@ -113,6 +113,70 @@ public class InstallmentCalculationService {
   }
 
   /**
+   * Generates an equal-installment schedule assigning any rounding difference to the FINAL
+   * installment so that the sum matches {@code totalAmount} to the exact cent.
+   *
+   * <p>Returns an empty list when {@code totalAmount} is zero (e.g., fully paid by down payment).
+   */
+  public List<GeneratedInstallment> generateScheduleWithFinalRounding(
+      BigDecimal totalAmount,
+      int installmentCount,
+      LocalDate firstDueDate,
+      Integer intervalDays,
+      Integer paymentDay) {
+    if (totalAmount == null || totalAmount.compareTo(BigDecimal.ZERO) < 0) {
+      throw new BadRequestException("Total amount must be non-negative");
+    }
+    if (installmentCount < 1) {
+      throw new BadRequestException("Installment count must be at least 1");
+    }
+    if (firstDueDate == null) {
+      throw new BadRequestException("First due date is required");
+    }
+    if (intervalDays != null && intervalDays < 1) {
+      throw new BadRequestException("Installment interval days must be at least 1");
+    }
+    if (paymentDay != null) {
+      validatePaymentDay(paymentDay);
+    }
+
+    BigDecimal normalizedTotal = normalizeMoneyExactOrHalfUp(totalAmount);
+    long totalCents = normalizedTotal.movePointRight(2).longValueExact();
+    if (totalCents == 0L) {
+      return List.of();
+    }
+    if (totalCents < installmentCount) {
+      throw new BadRequestException(
+          "Remaining balance ("
+              + normalizedTotal
+              + ") is too small to split into "
+              + installmentCount
+              + " installments");
+    }
+
+    BigDecimal baseBd =
+        normalizedTotal.divide(BigDecimal.valueOf(installmentCount), 2, RoundingMode.HALF_UP);
+    long baseCents = baseBd.movePointRight(2).longValueExact();
+    long priorAllocated = baseCents * (installmentCount - 1L);
+    long lastCents = totalCents - priorAllocated;
+
+    if (baseCents <= 0L || lastCents <= 0L) {
+      long floorBase = totalCents / installmentCount;
+      baseCents = floorBase;
+      lastCents = totalCents - (floorBase * (installmentCount - 1L));
+    }
+
+    List<GeneratedInstallment> schedule = new ArrayList<>(installmentCount);
+    for (int i = 1; i <= installmentCount; i++) {
+      long cents = (i == installmentCount) ? lastCents : baseCents;
+      BigDecimal amount = BigDecimal.valueOf(cents, 2);
+      LocalDate dueDate = resolveAutoDueDate(firstDueDate, intervalDays, paymentDay, i - 1);
+      schedule.add(new GeneratedInstallment(i, amount, dueDate, false, null, null));
+    }
+    return schedule;
+  }
+
+  /**
    * Authoritative bidirectional automatic distribution and validation for custom installment
    * schedules.
    *

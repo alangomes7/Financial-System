@@ -158,7 +158,9 @@ function CustomerDetailContent() {
                     },
                     locale
                   )
-              : t.reservations.unassignedPayment,
+              : p.downPayment
+                ? t.reservations.downPaymentBadge
+                : t.reservations.unassignedPayment,
           paymentDate: p.paymentDate,
           paymentMethod: p.paymentMethod,
           status: p.status,

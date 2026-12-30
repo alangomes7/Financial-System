@@ -48,6 +48,8 @@ export interface InstallmentScheduleConfiguratorProps {
   totalSaleAmount?: number;
   totalRecordedPayments?: number;
   preservedInstallments?: HistoricalInstallmentItem[];
+  finalInstallmentRounding?: boolean;
+  recordedDownPaymentAmount?: number;
 }
 
 export function InstallmentScheduleConfigurator({
@@ -67,6 +69,8 @@ export function InstallmentScheduleConfigurator({
   totalSaleAmount,
   totalRecordedPayments = 0,
   preservedInstallments = [],
+  finalInstallmentRounding = false,
+  recordedDownPaymentAmount = 0,
 }: InstallmentScheduleConfiguratorProps) {
   const { locale, t } = useLocale();
 
@@ -76,6 +80,7 @@ export function InstallmentScheduleConfigurator({
     totalSaleAmount != null ? Number(totalSaleAmount) : Number(totalAmount || 0) + paidRecorded;
   const showReconfigMode =
     isReconfiguration || preservedCount > 0 || paidRecorded > 0;
+  const effectiveFinalRounding = finalInstallmentRounding || showReconfigMode;
 
   const numericCount = Math.max(
     1,
@@ -92,6 +97,7 @@ export function InstallmentScheduleConfigurator({
       drafts,
       firstDueDate,
       paymentDay: numericDay,
+      finalInstallmentRounding: effectiveFinalRounding,
     });
 
   const handleCountInput = (rawVal: string) => {
@@ -270,6 +276,12 @@ export function InstallmentScheduleConfigurator({
               <p className="tabular-nums mt-0.5 text-sm font-bold text-emerald-900">
                 {formatCurrency(paidRecorded)}
               </p>
+              {recordedDownPaymentAmount > 0 && (
+                <p className="mt-0.5 text-[10px] font-semibold text-emerald-700">
+                  {t.reservations.downPaymentRecordedLabel}:{" "}
+                  {formatCurrency(recordedDownPaymentAmount)}
+                </p>
+              )}
             </div>
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2.5">
               <p className="text-[11px] text-indigo-800">
@@ -416,7 +428,9 @@ export function InstallmentScheduleConfigurator({
           <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
             {showReconfigMode
               ? t.reservations.reconfigNewInstallmentCount
-              : t.reservations.installmentCount}{" "}
+              : finalInstallmentRounding
+                ? t.reservations.installmentQuantityLabel
+                : t.reservations.installmentCount}{" "}
             *
           </label>
           <input

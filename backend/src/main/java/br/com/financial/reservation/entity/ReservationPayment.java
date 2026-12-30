@@ -64,6 +64,9 @@ public class ReservationPayment {
   @Column(name = "remaining_balance_strategy", length = 30)
   private br.com.financial.payment.entity.RemainingBalanceStrategy remainingBalanceStrategy;
 
+  @Column(name = "down_payment", nullable = false)
+  private boolean downPayment = false;
+
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 

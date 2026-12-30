@@ -537,7 +537,7 @@ public class ReservationPdfService {
                     + ((p.totalInstallments() != null ? p.totalInstallments() : totalInstallments) > 0
                         ? "/" + (p.totalInstallments() != null ? p.totalInstallments() : totalInstallments)
                         : "")
-                : "Avulso";
+                : (p.downPayment() ? "Entrada" : "Avulso");
 
         table.addCell(
             createDataCell(

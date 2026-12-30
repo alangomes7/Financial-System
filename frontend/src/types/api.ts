@@ -436,6 +436,7 @@ export interface PaymentResponse {
   allocationStrategy?: PaymentAllocationStrategy | null;
   remainingBalanceStrategy?: RemainingBalanceStrategy | null;
   allocations?: PaymentAllocationItemResponse[];
+  downPayment?: boolean;
 }
 
 export interface CompanySettingsResponse {
@@ -649,6 +650,7 @@ export interface ReservationPaymentResponse {
   allocationStrategy?: PaymentAllocationStrategy | null;
   remainingBalanceStrategy?: RemainingBalanceStrategy | null;
   allocations?: PaymentAllocationItemResponse[];
+  downPayment?: boolean;
 }
 
 export interface ReservationStatusHistoryResponse {
@@ -742,6 +744,12 @@ export interface CreateReservationRequest {
   initialStatus?: "PENDING" | "SALLE";
   installmentConfigurationMode?: InstallmentConfigurationMode | null;
   installments?: ReservationInstallmentInputRequest[] | null;
+  downPaymentAmount?: number | null;
+  downPaymentMethod?: PaymentMethod | null;
+  downPaymentDate?: string | null;
+  downPaymentTransactionReference?: string | null;
+  downPaymentNotes?: string | null;
+  clientRequestId?: string | null;
 }
 
 export interface AddReservationInstallmentRequest {
@@ -758,12 +766,23 @@ export interface UpdateReservationInstallmentScheduleRequest {
   installmentIntervalDays?: number | null;
   paymentDay?: number | null;
   installments?: ReservationInstallmentInputRequest[] | null;
+  downPaymentAmount?: number | null;
+  downPaymentMethod?: PaymentMethod | null;
+  downPaymentDate?: string | null;
+  downPaymentTransactionReference?: string | null;
+  downPaymentNotes?: string | null;
 }
 
 export interface UpdateReservationRequest {
   expectedDeliveryDate?: string | null;
   totalAmount?: number | null;
   notes?: string | null;
+  downPaymentAmount?: number | null;
+  downPaymentMethod?: PaymentMethod | null;
+  downPaymentDate?: string | null;
+  downPaymentTransactionReference?: string | null;
+  downPaymentNotes?: string | null;
+  installmentSchedule?: UpdateReservationInstallmentScheduleRequest | null;
 }
 
 export interface CreateReservationPaymentRequest {

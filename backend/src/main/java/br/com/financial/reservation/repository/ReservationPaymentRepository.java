@@ -56,6 +56,13 @@ public interface ReservationPaymentRepository
   boolean existsByCompanyIdAndReservationIdAndStatus(
       UUID companyId, UUID reservationId, PaymentStatus status);
 
+  boolean existsByCompanyIdAndReservationIdAndDownPaymentTrueAndStatus(
+      UUID companyId, UUID reservationId, PaymentStatus status);
+
+  Optional<ReservationPayment>
+      findFirstByCompanyIdAndReservationIdAndDownPaymentTrueAndStatusOrderByCreatedAtAsc(
+          UUID companyId, UUID reservationId, PaymentStatus status);
+
   void deleteAllByCompanyIdAndReservationId(UUID companyId, UUID reservationId);
 
   @Query(

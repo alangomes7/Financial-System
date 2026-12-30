@@ -17,6 +17,8 @@ public interface ReservationRepository extends JpaRepository<Reservation, UUID> 
 
   Optional<Reservation> findByIdAndCompanyId(UUID id, UUID companyId);
 
+  Optional<Reservation> findByCompanyIdAndClientRequestId(UUID companyId, String clientRequestId);
+
   List<Reservation> findAllByCompanyIdAndIdIn(UUID companyId, Collection<UUID> ids);
 
   List<Reservation> findAllByCompanyIdAndStatusNot(UUID companyId, ReservationStatus status);

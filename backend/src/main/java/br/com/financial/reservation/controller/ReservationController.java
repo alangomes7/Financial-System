@@ -74,7 +74,13 @@ public class ReservationController {
             request.paymentDay(),
             ReservationStatus.SALLE,
             request.installmentConfigurationMode(),
-            request.installments());
+            request.installments(),
+            request.downPaymentAmount(),
+            request.downPaymentMethod(),
+            request.downPaymentDate(),
+            request.downPaymentTransactionReference(),
+            request.downPaymentNotes(),
+            request.clientRequestId());
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(reservationService.createReservation(salleRequest));
   }

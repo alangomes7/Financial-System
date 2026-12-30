@@ -115,6 +115,9 @@ function ReservationDetailContent() {
   const [schedPaymentDay, setSchedPaymentDay] = useState("15");
   const [schedDrafts, setSchedDrafts] = useState<FlexibleInstallmentDraft[]>([]);
   const [schedPreserved, setSchedPreserved] = useState<HistoricalInstallmentItem[]>([]);
+  const [schedDpCents, setSchedDpCents] = useState<number | null>(null);
+  const [schedDpDate, setSchedDpDate] = useState("");
+  const [schedDpMethod, setSchedDpMethod] = useState<PaymentMethod>("PIX");
   const [schedSubmitting, setSchedSubmitting] = useState(false);
 
   // Edit modal state
@@ -269,18 +272,36 @@ function ReservationDetailContent() {
     const firstUnpaidDueDate =
       partition.unpaidDrafts.find((d) => Boolean(d.dueDate))?.dueDate ?? "";
     const initialDay = String(reservation.paymentDay ?? 15);
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     setSchedPreserved(partition.preservedHistoricalInstallments);
     setSchedMode(initialMode);
     setSchedFirstDueDate(firstUnpaidDueDate);
     setSchedPaymentDay(initialDay);
     setSchedDrafts(partition.unpaidDrafts);
     setSchedCount(String(Math.max(1, partition.unpaidDrafts.length)));
+    setSchedDpCents(null);
+    setSchedDpDate(todayStr);
+    setSchedDpMethod("PIX");
     setScheduleOpen(true);
   };
+
+  const existingDownPayment = useMemo(() => {
+    if (!reservation) return null;
+    return (
+      (reservation.payments ?? []).find(
+        (p) => p.status === "CONFIRMED" && Boolean(p.downPayment)
+      ) ?? null
+    );
+  }, [reservation]);
 
   const scheduleModalPreview = useMemo(() => {
     const totalNum = reservation ? Number(reservation.totalAmount) : 0;
     const paidNum = reservation ? Number(reservation.paidAmount ?? 0) : 0;
+    const additionalDpNum =
+      !existingDownPayment && schedDpCents !== null
+        ? centsToApiNumber(schedDpCents)
+        : 0;
     const cnt = Math.max(1, Math.min(120, Number.parseInt(schedCount || "1", 10) || 1));
     return buildReconfigurationSchedulePreview({
       totalSaleAmount: totalNum,
@@ -291,9 +312,12 @@ function ReservationDetailContent() {
       drafts: schedDrafts,
       firstDueDate: schedFirstDueDate,
       paymentDay: clampPaymentDay(Number(schedPaymentDay) || 15),
+      additionalDownPaymentAmount: additionalDpNum,
     });
   }, [
     reservation,
+    existingDownPayment,
+    schedDpCents,
     schedPreserved,
     schedMode,
     schedCount,
@@ -307,9 +331,20 @@ function ReservationDetailContent() {
     e.preventDefault();
     if (!reservation) return;
     if (!scheduleModalPreview.valid) {
-      toast.error(t.reservations.scheduleValidationBlockedToast);
+      toast.error(
+        scheduleModalPreview.downPaymentError === "EXCEEDS_REMAINING_BALANCE"
+          ? t.reservations.downPaymentExceedsRemainingError
+          : scheduleModalPreview.downPaymentError === "NEGATIVE_DOWN_PAYMENT"
+            ? t.reservations.downPaymentNegativeError
+            : t.reservations.scheduleValidationBlockedToast
+      );
       return;
     }
+
+    const additionalDpNum =
+      !existingDownPayment && schedDpCents !== null && schedDpCents > 0
+        ? centsToApiNumber(schedDpCents)
+        : null;
 
     setSchedSubmitting(true);
     try {
@@ -319,10 +354,20 @@ function ReservationDetailContent() {
         paymentDay: Number(schedPaymentDay),
         preservedInstallmentIds: schedPreserved.map((p) => p.id),
         newOutstandingInstallments: scheduleModalCalc.installments,
+        downPaymentAmount: additionalDpNum,
+        downPaymentMethod: additionalDpNum ? schedDpMethod : null,
+        downPaymentDate:
+          additionalDpNum && schedDpDate
+            ? new Date(`${schedDpDate}T12:00:00`).toISOString()
+            : null,
+        isFullyPaidWithDownPayment: scheduleModalPreview.isFullyPaidWithDownPayment,
       });
       const updated = await reservationsApi.updateInstallmentSchedule(
         reservation.id,
-        payload
+        {
+          ...payload,
+          downPaymentMethod: payload.downPaymentMethod as PaymentMethod | null | undefined,
+        }
       );
       setReservation(updated);
       toast.success(t.reservations.scheduleSavedToast);
@@ -1200,9 +1245,15 @@ function ReservationDetailContent() {
                           {payment.paymentNumber != null ? formatPayLabel(payment) : "—"}
                         </td>
                         <td className="px-3 py-3 font-medium text-slate-800">
-                          {payment.installmentNumber != null
-                            ? formatInstLabel(payment)
-                            : t.reservations.unassignedPayment}
+                          {payment.installmentNumber != null ? (
+                            formatInstLabel(payment)
+                          ) : payment.downPayment ? (
+                            <span className="inline-flex items-center rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                              {t.reservations.downPaymentBadge}
+                            </span>
+                          ) : (
+                            t.reservations.unassignedPayment
+                          )}
                         </td>
                         <td className="px-3 py-3 text-slate-700">
                           {formatDateTime(payment.paymentDate, locale)}
@@ -1373,25 +1424,106 @@ function ReservationDetailContent() {
         <form
           id="configure-installment-schedule-form"
           onSubmit={(e) => void handleSaveSchedule(e)}
+          className="space-y-4"
         >
-          <InstallmentScheduleConfigurator
-            totalAmount={reservation ? Number(reservation.outstandingBalance) : 0}
-            isReconfiguration
-            totalSaleAmount={reservation ? Number(reservation.totalAmount) : 0}
-            totalRecordedPayments={reservation ? Number(reservation.paidAmount ?? 0) : 0}
-            preservedInstallments={schedPreserved}
-            mode={schedMode}
-            onModeChange={setSchedMode}
-            installmentCount={schedCount}
-            onInstallmentCountChange={setSchedCount}
-            firstDueDate={schedFirstDueDate}
-            onFirstDueDateChange={setSchedFirstDueDate}
-            paymentDay={schedPaymentDay}
-            onPaymentDayChange={setSchedPaymentDay}
-            drafts={schedDrafts}
-            onDraftsChange={setSchedDrafts}
-            calculation={scheduleModalCalc}
-          />
+          {!existingDownPayment && reservation && Number(reservation.outstandingBalance) > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                {t.reservations.reconfigOptionalDownPaymentTitle}
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                    {t.reservations.downPaymentAmount}
+                  </label>
+                  <CurrencyInput
+                    valueCents={schedDpCents}
+                    onChangeCents={setSchedDpCents}
+                    placeholder="R$ 0,00"
+                    className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none ${
+                      scheduleModalPreview.downPaymentError
+                        ? "border-rose-400 focus:border-rose-600"
+                        : "border-slate-300 focus:border-indigo-500"
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                    {t.reservations.downPaymentDate}
+                  </label>
+                  <input
+                    type="date"
+                    value={schedDpDate}
+                    onChange={(e) => setSchedDpDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                    {t.reservations.downPaymentMethod}
+                  </label>
+                  <select
+                    value={schedDpMethod}
+                    onChange={(e) => setSchedDpMethod(e.target.value as PaymentMethod)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                  >
+                    {PAYMENT_METHODS.map((pm) => (
+                      <option key={pm} value={pm}>
+                        {t.enums.paymentMethod[pm]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {scheduleModalPreview.downPaymentError === "EXCEEDS_REMAINING_BALANCE" && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                  {t.reservations.downPaymentExceedsRemainingError}
+                </p>
+              )}
+              {scheduleModalPreview.downPaymentError === "NEGATIVE_DOWN_PAYMENT" && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                  {t.reservations.downPaymentNegativeError}
+                </p>
+              )}
+            </div>
+          )}
+
+          {scheduleModalPreview.isFullyPaidWithDownPayment ? (
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-3 text-xs font-medium text-emerald-900">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <span>{t.reservations.reconfigDownPaymentFullyPaidNotice}</span>
+            </div>
+          ) : (
+            <InstallmentScheduleConfigurator
+              totalAmount={scheduleModalPreview.effectiveRemainingBalance}
+              isReconfiguration
+              totalSaleAmount={reservation ? Number(reservation.totalAmount) : 0}
+              totalRecordedPayments={
+                reservation
+                  ? Number(reservation.paidAmount ?? 0) +
+                    scheduleModalPreview.additionalDownPaymentAmount
+                  : 0
+              }
+              preservedInstallments={schedPreserved}
+              recordedDownPaymentAmount={
+                existingDownPayment
+                  ? Number(existingDownPayment.amount)
+                  : scheduleModalPreview.additionalDownPaymentAmount
+              }
+              finalInstallmentRounding
+              mode={schedMode}
+              onModeChange={setSchedMode}
+              installmentCount={schedCount}
+              onInstallmentCountChange={setSchedCount}
+              firstDueDate={schedFirstDueDate}
+              onFirstDueDateChange={setSchedFirstDueDate}
+              paymentDay={schedPaymentDay}
+              onPaymentDayChange={setSchedPaymentDay}
+              drafts={schedDrafts}
+              onDraftsChange={setSchedDrafts}
+              calculation={scheduleModalCalc}
+            />
+          )}
         </form>
       </Modal>
 
@@ -1422,6 +1554,33 @@ function ReservationDetailContent() {
         }
       >
         <form id="edit-reservation-form" onSubmit={(e) => void handleEditSave(e)} className="space-y-4">
+          {reservation && Number(reservation.paidAmount ?? 0) > 0 && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs space-y-1.5 text-emerald-900">
+              <p className="font-medium">{t.reservations.editPreservedPaymentsNotice}</p>
+              <div className="flex flex-wrap gap-4 pt-1">
+                <span>
+                  {t.reservations.reconfigPreservedPaidTotal}:{" "}
+                  <strong className="tabular-nums">
+                    {formatCurrency(reservation.paidAmount)}
+                  </strong>
+                </span>
+                {existingDownPayment && (
+                  <span>
+                    {t.reservations.downPaymentRecordedLabel}:{" "}
+                    <strong className="tabular-nums">
+                      {formatCurrency(existingDownPayment.amount)}
+                    </strong>
+                  </span>
+                )}
+                <span>
+                  {t.reservations.remainingBalanceLabel}:{" "}
+                  <strong className="tabular-nums">
+                    {formatCurrency(reservation.outstandingBalance)}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          )}
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
               {t.reservations.agreedTotal} *
