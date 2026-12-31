@@ -76,3 +76,62 @@ jobs:
   desktop-shell-and-export:
     name: Desktop Shell (Next.js static export + Tauri 2)
     uses: ./.github/workflows/desktop-shell.yml
+
+  ci-summary:
+    name: Final CI summary
+    if: always()
+    needs:
+      - secrets
+      - dependency-review
+      - container-scan
+      - backend
+      - frontend
+      - compose
+      - desktop-backend-sqlite
+      - desktop-shell-and-export
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report all CI job results
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          results = json.loads(os.environ["JOB_RESULTS"])
+          event_name = os.environ["EVENT_NAME"]
+          expected_skip = (
+              "dependency-review",
+              event_name != "pull_request",
+          )
+          lines = ["# Final CI result", ""]
+          successful = True
+
+          for job_name, job in results.items():
+              result = job["result"]
+              if result == "success":
+                  status = "PASS"
+              elif job_name == expected_skip[0] and result == "skipped" and expected_skip[1]:
+                  status = "SKIP (not required for this event)"
+              else:
+                  status = result.upper()
+                  successful = False
+              lines.append(f"- **{job_name}: {status}**")
+
+          lines.extend(
+              [
+                  "",
+                  f"## Overall status: {'PASSED' if successful else 'FAILED'}",
+              ]
+          )
+          summary = "\n".join(lines) + "\n"
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write(summary)
+
+          if not successful:
+              sys.exit(1)
+          PY

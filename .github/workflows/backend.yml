@@ -32,7 +32,24 @@ jobs:
           sed -i 's/\r$//' ./mvnw
 
       - name: Build and test
+        id: maven-verify
         env:
           TESTCONTAINERS_RYUK_DISABLED: ${{ env.ACT == 'true' && 'true' || 'false' }}
           TESTCONTAINERS_HOST_OVERRIDE: ${{ env.ACT == 'true' && 'host.docker.internal' || '' }}
         run: ./mvnw -B -ntp verify
+
+      - name: Summarize test results
+        if: always()
+        env:
+          MAVEN_OUTCOME: ${{ steps.maven-verify.outcome }}
+        run: python3 ../scripts/summarize_maven_tests.py target/surefire-reports target/failsafe-reports
+
+      - name: Upload Maven test reports
+        if: always() && steps.maven-verify.outcome != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-maven-test-reports
+          path: |
+            backend/target/surefire-reports/
+            backend/target/failsafe-reports/
+          if-no-files-found: warn
