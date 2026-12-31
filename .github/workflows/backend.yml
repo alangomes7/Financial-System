@@ -46,7 +46,7 @@ jobs:
 
       - name: Upload Maven test reports
         if: always() && steps.maven-verify.outcome != 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-maven-test-reports
           path: |
