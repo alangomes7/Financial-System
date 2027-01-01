@@ -24,7 +24,7 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <springdoc.version>3.2.0</springdoc.version>
         <sqlite-jdbc.version>3.49.1.0</sqlite-jdbc.version>
-        <openpdf.version>2.0.3</openpdf.version>
+        <openpdf.version>4.0.1</openpdf.version>
     </properties>
 
     <dependencies>
