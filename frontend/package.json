@@ -22,7 +22,7 @@
     "@types/node": "^22.13.10",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "eslint-config-next": "^15.5.31",
     "eslint-plugin-react-hooks": "^7.1.1",
     "postcss": "^8.5.3",
