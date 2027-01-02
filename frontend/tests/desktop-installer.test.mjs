@@ -13,7 +13,7 @@ test("Windows installer does not gate installation or attach data cleanup hooks"
   assert.equal(tauriConfig.bundle.windows.nsis.installerHooks, undefined);
   assert.match(
     readFileSync(
-      new URL("../../docs/DESKTOP-RELEASE.md", import.meta.url),
+      new URL("../../docs/infrastructure/README.md", import.meta.url),
       "utf8",
     ),
     /does not check whether Financial System is running/,

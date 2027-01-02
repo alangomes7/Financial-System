@@ -141,6 +141,10 @@ Triggered by pushing a semantic version tag (`v*.*.*`) or manually via `workflow
 
 > **Note:** `publish-draft-release` reads release notes from `body_path: docs/RELEASE-NOTES-DESKTOP.md`. Ensure that file exists on the tagged commit before triggering a release publication.
 
+### 4.3 Windows NSIS Installer Behavior
+
+The Windows NSIS installer (`installMode: "currentUser"`, no `installerHooks` in [`tauri.conf.json`](../../desktop/src-tauri/tauri.conf.json)) does not check whether Financial System is running and does not block installation based on its process. Updates and reinstallations replace application files only; the database, settings, configuration, backups, and user-generated files remain at `%LOCALAPPDATA%\br.com.financial.desktop` and are never removed by the installer or uninstaller. Reinstalling for the same Windows user reuses the existing database, and any pending backward-compatible Flyway migrations run at startup.
+
 ---
 
 ## 5. Automation Scripts (`scripts/`)
